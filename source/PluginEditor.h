@@ -25,15 +25,15 @@ private:
     std::unique_ptr<juce::LookAndFeel> brandLnF;
 
     juce::Slider inTrimKnob, targetKnob, speedKnob, gateKnob,
-                 maxBoostKnob, maxCutKnob, squeezeKnob, ceilingKnob, outTrimKnob;
+                 maxBoostKnob, maxCutKnob, depthKnob, squeezeKnob, ceilingKnob, outTrimKnob;
     juce::Label  inTrimLbl,  targetLbl,  speedLbl,  gateLbl,
-                 maxBoostLbl, maxCutLbl, squeezeLbl, ceilingLbl, outTrimLbl;
+                 maxBoostLbl, maxCutLbl, depthLbl, squeezeLbl, ceilingLbl, outTrimLbl;
     juce::ToggleButton bypassButton { "Bypass" };
 
     using SAttach = juce::AudioProcessorValueTreeState::SliderAttachment;
     using BAttach = juce::AudioProcessorValueTreeState::ButtonAttachment;
     std::unique_ptr<SAttach> inTrimAtt, targetAtt, speedAtt, gateAtt,
-                             maxBoostAtt, maxCutAtt, squeezeAtt, ceilingAtt, outTrimAtt;
+                             maxBoostAtt, maxCutAtt, depthAtt, squeezeAtt, ceilingAtt, outTrimAtt;
     std::unique_ptr<BAttach> bypassAtt;
 
     float currentLufs       {-100.0f};

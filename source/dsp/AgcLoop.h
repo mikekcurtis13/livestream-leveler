@@ -24,6 +24,7 @@ public:
         float maxBoostDb = 12.0f;
         float maxCutDb   = 24.0f;
         float gateLufs   = -55.0f;   // freeze below this loudness
+        float depth      = 1.0f;     // 0..1: how much of the loudness error to correct
     };
 
     void prepare (double sampleRate, int numChannels)
@@ -32,8 +33,11 @@ public:
         nch = numChannels;
         kw.prepare (sampleRate, numChannels);
 
-        // Slow detector for AGC measurement / ballistics (smooth, accurate).
-        msCoef     = (float) std::exp (-1.0 / (sampleRate * 0.030));   // ~30 ms
+        // Slow detector for the AGC's loudness measurement. ~600 ms means the
+        // reading averages over musical phrases instead of tracking every bar,
+        // so chorus-vs-verse density swings don't make the AGC chase the
+        // arrangement — it tracks the section-level arc instead.
+        msCoef     = (float) std::exp (-1.0 / (sampleRate * 0.600));   // ~600 ms
         // Fast detector for the gate decision so we freeze between phrases
         // before the AGC has time to push gain back up.
         gateMsCoef = (float) std::exp (-1.0 / (sampleRate * 0.004));   // ~4 ms
@@ -93,7 +97,11 @@ public:
 
             if (! gated)
             {
-                const float gainTarget  = params.targetLufs - lufs;
+                // Depth scales how much of the loudness error we correct.
+                // depth=1.0 → full leveling (output snaps to target).
+                // depth=0.7 → 70% correction (preserves some original arc).
+                // depth=0.0 → AGC does nothing.
+                const float gainTarget  = (params.targetLufs - lufs) * params.depth;
                 const float gainClamped = std::clamp (gainTarget, -params.maxCutDb, params.maxBoostDb);
                 const bool  reducing    = gainClamped < gainDb;
                 const float c           = reducing ? attCoef : relCoef;

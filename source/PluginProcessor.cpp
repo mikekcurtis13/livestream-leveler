@@ -9,6 +9,7 @@ namespace
     constexpr auto pGate     = "gate";
     constexpr auto pMaxGain  = "maxGain";   // max boost (id kept for state compat)
     constexpr auto pMaxCut   = "maxCut";
+    constexpr auto pDepth    = "depth";   // displayed as "Pressure" — id kept for state compat
     constexpr auto pSqueeze  = "squeeze";
     constexpr auto pCeiling  = "ceiling";
     constexpr auto pOutTrim  = "outTrim";
@@ -54,6 +55,10 @@ StreamLevellerProcessor::createLayout()
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pMaxCut, 1 }, "Max Cut",
         juce::NormalisableRange<float>(-48.0f, 0.0f, 0.1f), -24.0f));
+
+    layout.add (std::make_unique<FParam>(
+        juce::ParameterID { pDepth, 1 }, "Pressure",
+        juce::NormalisableRange<float>(0.0f, 100.0f, 1.0f), 70.0f));
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pSqueeze, 1 }, "Squeeze",
@@ -132,6 +137,7 @@ void StreamLevellerProcessor::processInternal (juce::AudioBuffer<float>& buffer,
     const float gateLufs  = apvts.getRawParameterValue (pGate   )->load();
     const float maxGain   = apvts.getRawParameterValue (pMaxGain)->load();
     const float maxCut    = apvts.getRawParameterValue (pMaxCut )->load();
+    const float depth     = apvts.getRawParameterValue (pDepth  )->load();
     const float squeezeAmt= apvts.getRawParameterValue (pSqueeze)->load();
     const float ceiling   = apvts.getRawParameterValue (pCeiling)->load();
     const float outTrim   = apvts.getRawParameterValue (pOutTrim)->load();
@@ -176,6 +182,7 @@ void StreamLevellerProcessor::processInternal (juce::AudioBuffer<float>& buffer,
     lp.maxBoostDb = maxGain;
     lp.maxCutDb   = std::abs (maxCut);   // param is signed (-48..0), AGC needs magnitude
     lp.gateLufs   = gateLufs;
+    lp.depth      = depth * 0.01f;        // 0..100 percent → 0..1 ratio
     leveller.setParams (lp);
 
     squeeze.setSqueeze (squeezeAmt);

@@ -99,7 +99,7 @@ StreamLevellerEditor::StreamLevellerEditor (StreamLevellerProcessor& p)
     setSize (820, 480);
 
     for (auto* s : { &inTrimKnob, &targetKnob, &speedKnob, &gateKnob,
-                     &maxBoostKnob, &maxCutKnob, &squeezeKnob, &ceilingKnob, &outTrimKnob })
+                     &maxBoostKnob, &maxCutKnob, &depthKnob, &squeezeKnob, &ceilingKnob, &outTrimKnob })
     {
         styleKnob (*s);
         addAndMakeVisible (*s);
@@ -112,11 +112,12 @@ StreamLevellerEditor::StreamLevellerEditor (StreamLevellerProcessor& p)
     styleLabel (gateLbl,     gateKnob,     "Gate");
     styleLabel (maxBoostLbl, maxBoostKnob, "Max Boost");
     styleLabel (maxCutLbl,   maxCutKnob,   "Max Cut");
+    styleLabel (depthLbl,    depthKnob,    "Pressure");
     styleLabel (squeezeLbl,  squeezeKnob,  "Squeeze");
     styleLabel (ceilingLbl,  ceilingKnob,  "True Peak");
     styleLabel (outTrimLbl,  outTrimKnob,  "Output Trim");
     for (auto* l : { &inTrimLbl, &targetLbl, &speedLbl, &gateLbl,
-                     &maxBoostLbl, &maxCutLbl, &squeezeLbl, &ceilingLbl, &outTrimLbl })
+                     &maxBoostLbl, &maxCutLbl, &depthLbl, &squeezeLbl, &ceilingLbl, &outTrimLbl })
         addAndMakeVisible (*l);
 
     inTrimAtt   = std::make_unique<SAttach>(p.apvts, "inTrim",  inTrimKnob);
@@ -125,6 +126,7 @@ StreamLevellerEditor::StreamLevellerEditor (StreamLevellerProcessor& p)
     gateAtt     = std::make_unique<SAttach>(p.apvts, "gate",    gateKnob);
     maxBoostAtt = std::make_unique<SAttach>(p.apvts, "maxGain", maxBoostKnob);
     maxCutAtt   = std::make_unique<SAttach>(p.apvts, "maxCut",  maxCutKnob);
+    depthAtt    = std::make_unique<SAttach>(p.apvts, "depth",   depthKnob);
     squeezeAtt  = std::make_unique<SAttach>(p.apvts, "squeeze", squeezeKnob);
     ceilingAtt  = std::make_unique<SAttach>(p.apvts, "ceiling", ceilingKnob);
     outTrimAtt  = std::make_unique<SAttach>(p.apvts, "outTrim", outTrimKnob);
@@ -384,6 +386,7 @@ void StreamLevellerEditor::resized()
     x = leftX;
     gateKnob    .setBounds (x, row2Y, knobW, knobH); x += knobW + spacing;
     speedKnob   .setBounds (x, row2Y, knobW, knobH); x += knobW + spacing;
+    depthKnob   .setBounds (x, row2Y, knobW, knobH); x += knobW + spacing;
     squeezeKnob .setBounds (x, row2Y, knobW, knobH); x += knobW + spacing;
     ceilingKnob .setBounds (x, row2Y, knobW, knobH);
 
