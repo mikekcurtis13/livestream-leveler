@@ -62,7 +62,7 @@ StreamLevelerProcessor::createLayout()
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pVoiceBias, 1 }, "Voice Bias",
-        juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 0.0f));
+        juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 5.0f));
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pCeiling, 1 }, "True Peak",

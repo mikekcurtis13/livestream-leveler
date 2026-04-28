@@ -53,8 +53,8 @@ public:
         // reaches its working value during a sustained phrase; release a
         // touch quicker too so the pastor isn't held quiet when the band
         // re-enters.
-        biasAttCoef = (float) std::exp (-1.0 / (sampleRate * 1.5));    // ~1.5 s rising
-        biasRelCoef = (float) std::exp (-1.0 / (sampleRate * 1.0));    // ~1.0 s falling
+        biasAttCoef = (float) std::exp (-1.0 / (sampleRate * 1.0));    // ~1.0 s rising
+        biasRelCoef = (float) std::exp (-1.0 / (sampleRate * 0.8));    // ~0.8 s falling
 
         // Voice-detection band: 200 Hz – 4 kHz speech band, one-pole HP and LP
         // chained. Crest factor is computed inside this band so kick drums and
@@ -205,10 +205,10 @@ public:
                 //   2. Modulation depth at syllabic rates (~2–8 Hz): high on
                 //      speech, low on sustained music.
                 // Either one alone → low score. Both high → voice.
-                constexpr float crestLowDb   = 12.0f;
-                constexpr float crestHighDb  = 15.0f;
-                constexpr float modLow       = 0.15f;   // sustained music ~0.05–0.12
-                constexpr float modHigh      = 0.40f;   // sustained speech ~0.30–0.50
+                constexpr float crestLowDb   = 7.0f;    // measured: voice speech-band crest sits ~7–14 dB
+                constexpr float crestHighDb  = 10.0f;   // voice median 9.1 dB → full score around p65
+                constexpr float modLow       = 0.10f;   // measured: voice mod p10 0.30; music ~0.05–0.10
+                constexpr float modHigh      = 0.25f;   // voice median 0.51 → fully clipped at modNorm=1
                 constexpr float maxOffsetDb  = 5.0f;
                 float biasTargetDb = 0.0f;
                 if (params.voiceBias > 0.0f)
