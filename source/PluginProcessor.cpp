@@ -76,7 +76,6 @@ StreamLevellerProcessor::createLayout()
 void StreamLevellerProcessor::prepareToPlay (double sampleRate, int blockSize)
 {
     leveller.prepare (sampleRate, 2);
-    clipper .prepare (sampleRate, 2);
     squeeze .prepare (sampleRate, 2);
     limiter .prepare (sampleRate, 2, blockSize);
     meter   .prepare (sampleRate, 2);
@@ -188,9 +187,6 @@ void StreamLevellerProcessor::processInternal (juce::AudioBuffer<float>& buffer,
     limiter.setParams (tpl);
 
     float* io[2] = { buffer.getWritePointer (0), buffer.getWritePointer (1) };
-
-    // Soft-clip safety against any input-trim driven overs hitting Squeeze.
-    clipper.process (io, numSamples);
 
     // Squeeze first: tame transients and shape dynamics before the AGC measures
     // and corrects the long-term level. Keeps the AGC seeing a tighter signal,

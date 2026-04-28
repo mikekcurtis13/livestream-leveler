@@ -29,5 +29,4 @@ plugin collection by Chris Johnson, used under the MIT License:
   https://github.com/airwindows/airwindows
 
 Specifically:
-  - dsp/AdClipper.h adapts the ClipOnly3 core from ADClip9
   - dsp/ButterCompLoop.h adapts the algorithm from ButterComp2

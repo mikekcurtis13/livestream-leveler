@@ -2,7 +2,6 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
-#include "dsp/AdClipper.h"
 #include "dsp/AgcLoop.h"
 #include "dsp/ButterCompLoop.h"
 #include "dsp/LoudnessMeter.h"
@@ -51,7 +50,6 @@ private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 
     mkc::dsp::AgcLoop         leveller;
-    mkc::dsp::AdClipper       clipper;
     mkc::dsp::ButterCompLoop  squeeze;
     mkc::dsp::TruePeakLimiter limiter;
     mkc::dsp::LoudnessMeter   meter;
