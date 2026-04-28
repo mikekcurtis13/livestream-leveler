@@ -58,11 +58,11 @@ StreamLevelerProcessor::createLayout()
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pDepth, 1 }, "Pressure",
-        juce::NormalisableRange<float>(1.0f, 10.0f, 0.1f), 7.0f));
+        juce::NormalisableRange<float>(1.0f, 10.0f, 0.1f), 5.0f));
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pVoiceBias, 1 }, "Voice Bias",
-        juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 5.0f));
+        juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 0.0f));
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pCeiling, 1 }, "True Peak",
@@ -168,11 +168,14 @@ void StreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, 
         buffer.applyGain (std::exp (ln10over20 * inTrim));
 
     // Speed 0..10 → exponential map of slow-loop attack/release.
-    //   0  : program-brick    (5 s attack / 12 s release)
-    //   10 : responsive       (200 ms attack / 1 s release)
+    //   0  : program-brick    (5 s attack / 8 s release)
+    //   10 : responsive       (200 ms attack / 700 ms release)
+    // Release tightened relative to attack so a quiet dialog passage right
+    // after a loud one climbs back up quickly without losing the smooth
+    // pull-down on transients. Attack untouched.
     const float spd   = juce::jlimit (0.0f, 1.0f, speed * 0.1f);
-    const float attMs = std::pow (10.0f, juce::jmap (spd, std::log10 (5000.0f),  std::log10 (200.0f)));
-    const float relMs = std::pow (10.0f, juce::jmap (spd, std::log10 (12000.0f), std::log10 (1000.0f)));
+    const float attMs = std::pow (10.0f, juce::jmap (spd, std::log10 (5000.0f), std::log10 (200.0f)));
+    const float relMs = std::pow (10.0f, juce::jmap (spd, std::log10 (8000.0f), std::log10 (700.0f)));
 
     mkc::dsp::AgcLoop::Params lp;
     lp.targetLufs = target;
@@ -181,7 +184,13 @@ void StreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, 
     lp.maxBoostDb = maxGain;
     lp.maxCutDb   = std::abs (maxCut);   // param is signed (-48..0), AGC needs magnitude
     lp.gateLufs   = gateLufs;
-    lp.depth      = depth * 0.1f;         // 1..10 → 0.1..1.0 ratio
+    // Pressure 1..10 → depth 0.10..1.00, piecewise-linear:
+    //   1..5  → 0.10..0.75   (broad "looser leveling" region on the lower half)
+    //   5..10 → 0.75..1.00   (precise corrective region spread across the upper half)
+    // Default knob 5 lands at 0.75 — most useful working point gets the most knob travel.
+    lp.depth      = (depth <= 5.0f)
+                       ? juce::jmap (depth, 1.0f, 5.0f,  0.10f, 0.75f)
+                       : juce::jmap (depth, 5.0f, 10.0f, 0.75f, 1.00f);
     lp.voiceBias  = voiceBias * 0.1f;     // 0..10 → 0..1 perceptual offset scale
     leveler.setParams (lp);
 
