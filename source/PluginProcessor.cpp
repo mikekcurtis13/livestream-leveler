@@ -3,17 +3,17 @@
 
 namespace
 {
-    constexpr auto pInTrim   = "inTrim";
-    constexpr auto pTarget   = "target";
-    constexpr auto pSpeed    = "speed";
-    constexpr auto pGate     = "gate";
-    constexpr auto pMaxGain  = "maxGain";   // max boost (id kept for state compat)
-    constexpr auto pMaxCut   = "maxCut";
-    constexpr auto pDepth    = "depth";   // displayed as "Pressure" — id kept for state compat
-    constexpr auto pSqueeze  = "squeeze";
-    constexpr auto pCeiling  = "ceiling";
-    constexpr auto pOutTrim  = "outTrim";
-    constexpr auto pBypass   = "bypass";
+    constexpr auto pInTrim     = "inTrim";
+    constexpr auto pTarget     = "target";
+    constexpr auto pSpeed      = "speed";
+    constexpr auto pGate       = "gate";
+    constexpr auto pMaxGain    = "maxGain";   // max boost (id kept for state compat)
+    constexpr auto pMaxCut     = "maxCut";
+    constexpr auto pDepth      = "depth";     // displayed as "Pressure" — id kept for state compat
+    constexpr auto pVoiceBias  = "voiceBias";
+    constexpr auto pCeiling    = "ceiling";
+    constexpr auto pOutTrim    = "outTrim";
+    constexpr auto pBypass     = "bypass";
 }
 
 StreamLevelerProcessor::StreamLevelerProcessor()
@@ -46,7 +46,7 @@ StreamLevelerProcessor::createLayout()
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pGate, 1 }, "Gate",
-        juce::NormalisableRange<float>(-70.0f, 0.0f, 0.5f), -55.0f));
+        juce::NormalisableRange<float>(-70.0f, 0.0f, 0.5f), -45.0f));
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pMaxGain, 1 }, "Max Boost",
@@ -61,8 +61,8 @@ StreamLevelerProcessor::createLayout()
         juce::NormalisableRange<float>(1.0f, 10.0f, 0.1f), 7.0f));
 
     layout.add (std::make_unique<FParam>(
-        juce::ParameterID { pSqueeze, 1 }, "Squeeze",
-        juce::NormalisableRange<float>(1.0f, 10.0f, 0.1f), 2.0f));
+        juce::ParameterID { pVoiceBias, 1 }, "Voice Bias",
+        juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 5.0f));
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pCeiling, 1 }, "True Peak",
@@ -81,7 +81,6 @@ StreamLevelerProcessor::createLayout()
 void StreamLevelerProcessor::prepareToPlay (double sampleRate, int blockSize)
 {
     leveler.prepare (sampleRate, 2);
-    squeeze .prepare (sampleRate, 2);
     limiter .prepare (sampleRate, 2, blockSize);
     meter   .prepare (sampleRate, 2);
     heldPeakDb = -100.0f;
@@ -131,16 +130,16 @@ void StreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, 
     if (! isBypassed && bypassRamp < 0.05f)
         leveler.reset();
 
-    const float inTrim    = apvts.getRawParameterValue (pInTrim )->load();
-    const float target    = apvts.getRawParameterValue (pTarget )->load();
-    const float speed     = apvts.getRawParameterValue (pSpeed  )->load();
-    const float gateLufs  = apvts.getRawParameterValue (pGate   )->load();
-    const float maxGain   = apvts.getRawParameterValue (pMaxGain)->load();
-    const float maxCut    = apvts.getRawParameterValue (pMaxCut )->load();
-    const float depth     = apvts.getRawParameterValue (pDepth  )->load();
-    const float squeezeAmt= apvts.getRawParameterValue (pSqueeze)->load();
-    const float ceiling   = apvts.getRawParameterValue (pCeiling)->load();
-    const float outTrim   = apvts.getRawParameterValue (pOutTrim)->load();
+    const float inTrim    = apvts.getRawParameterValue (pInTrim   )->load();
+    const float target    = apvts.getRawParameterValue (pTarget   )->load();
+    const float speed     = apvts.getRawParameterValue (pSpeed    )->load();
+    const float gateLufs  = apvts.getRawParameterValue (pGate     )->load();
+    const float maxGain   = apvts.getRawParameterValue (pMaxGain  )->load();
+    const float maxCut    = apvts.getRawParameterValue (pMaxCut   )->load();
+    const float depth     = apvts.getRawParameterValue (pDepth    )->load();
+    const float voiceBias = apvts.getRawParameterValue (pVoiceBias)->load();
+    const float ceiling   = apvts.getRawParameterValue (pCeiling  )->load();
+    const float outTrim   = apvts.getRawParameterValue (pOutTrim  )->load();
 
     constexpr float ln10over20 = 0.11512925465f;
 
@@ -183,9 +182,8 @@ void StreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, 
     lp.maxCutDb   = std::abs (maxCut);   // param is signed (-48..0), AGC needs magnitude
     lp.gateLufs   = gateLufs;
     lp.depth      = depth * 0.1f;         // 1..10 → 0.1..1.0 ratio
+    lp.voiceBias  = voiceBias * 0.1f;     // 0..10 → 0..1 perceptual offset scale
     leveler.setParams (lp);
-
-    squeeze.setSqueeze (squeezeAmt * 0.1f);   // 1..10 → 0.1..1.0
 
     mkc::dsp::TruePeakLimiter::Params tpl;
     tpl.ceilingDb   = ceiling;
@@ -195,16 +193,12 @@ void StreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, 
 
     float* io[2] = { buffer.getWritePointer (0), buffer.getWritePointer (1) };
 
-    // Squeeze first: tame transients and shape dynamics before the AGC measures
-    // and corrects the long-term level. Keeps the AGC seeing a tighter signal,
-    // and the squeeze character stays consistent regardless of how aggressively
-    // the AGC is boosting.
-    const float crvGr = squeeze.process (io, numSamples);
-    curveGrDb.store (crvGr, std::memory_order_relaxed);
-
-    // Long-term loudness AGC drives toward the LUFS target.
+    // Long-term loudness AGC drives toward the LUFS target. Voice Bias inside
+    // the AGC lowers the effective target on high-crest content (voice) so the
+    // pastor doesn't perceptually punch above the band at the same LUFS.
     const float lvlGr = leveler.process (io, numSamples);
     levelerGrDb.store (lvlGr, std::memory_order_relaxed);
+    voiceBiasDb.store (leveler.getLastBiasDb(), std::memory_order_relaxed);
 
     // Output trim before the brickwall so the user can pull headroom.
     if (std::abs (outTrim) > 1.0e-6f)

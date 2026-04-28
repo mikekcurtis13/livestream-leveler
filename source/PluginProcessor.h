@@ -3,7 +3,6 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include "dsp/AgcLoop.h"
-#include "dsp/ButterCompLoop.h"
 #include "dsp/LoudnessMeter.h"
 #include "dsp/TruePeakLimiter.h"
 
@@ -40,22 +39,21 @@ public:
     juce::AudioProcessorValueTreeState apvts;
 
     float getMomentaryLufs() const noexcept { return meter.getMomentaryLufs(); }
-    float getLevelerGrDb()  const noexcept { return levelerGrDb.load (std::memory_order_relaxed); }
-    float getCurveGrDb()     const noexcept { return curveGrDb.load    (std::memory_order_relaxed); }
-    float getLimiterGrDb()   const noexcept { return limiterGrDb.load  (std::memory_order_relaxed); }
-    float getOutputPeakDb()  const noexcept { return outputPeakDb.load (std::memory_order_relaxed); }
+    float getLevelerGrDb()   const noexcept { return levelerGrDb.load (std::memory_order_relaxed); }
+    float getVoiceBiasDb()   const noexcept { return voiceBiasDb.load (std::memory_order_relaxed); }
+    float getLimiterGrDb()   const noexcept { return limiterGrDb.load (std::memory_order_relaxed); }
+    float getOutputPeakDb()  const noexcept { return outputPeakDb.load(std::memory_order_relaxed); }
 
 private:
     void processInternal (juce::AudioBuffer<float>&, bool isBypassed);
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 
     mkc::dsp::AgcLoop         leveler;
-    mkc::dsp::ButterCompLoop  squeeze;
     mkc::dsp::TruePeakLimiter limiter;
     mkc::dsp::LoudnessMeter   meter;
 
-    std::atomic<float> levelerGrDb {0.0f};
-    std::atomic<float> curveGrDb    {0.0f};
+    std::atomic<float> levelerGrDb  {0.0f};
+    std::atomic<float> voiceBiasDb  {0.0f};
     std::atomic<float> limiterGrDb  {0.0f};
     std::atomic<float> outputPeakDb {-100.0f};
 

@@ -25,21 +25,21 @@ private:
     std::unique_ptr<juce::LookAndFeel> brandLnF;
 
     juce::Slider inTrimKnob, targetKnob, speedKnob, gateKnob,
-                 maxBoostKnob, maxCutKnob, depthKnob, squeezeKnob, ceilingKnob, outTrimKnob;
+                 maxBoostKnob, maxCutKnob, depthKnob, voiceBiasKnob, ceilingKnob, outTrimKnob;
     juce::Label  inTrimLbl,  targetLbl,  speedLbl,  gateLbl,
-                 maxBoostLbl, maxCutLbl, depthLbl, squeezeLbl, ceilingLbl, outTrimLbl;
+                 maxBoostLbl, maxCutLbl, depthLbl, voiceBiasLbl, ceilingLbl, outTrimLbl;
     juce::ToggleButton bypassButton { "Bypass" };
 
     using SAttach = juce::AudioProcessorValueTreeState::SliderAttachment;
     using BAttach = juce::AudioProcessorValueTreeState::ButtonAttachment;
     std::unique_ptr<SAttach> inTrimAtt, targetAtt, speedAtt, gateAtt,
-                             maxBoostAtt, maxCutAtt, depthAtt, squeezeAtt, ceilingAtt, outTrimAtt;
+                             maxBoostAtt, maxCutAtt, depthAtt, voiceBiasAtt, ceilingAtt, outTrimAtt;
     std::unique_ptr<BAttach> bypassAtt;
 
     float currentLufs       {-100.0f};
     float currentPeakDb     {-100.0f};
     float currentLvlGr      {0.0f};
-    float currentCrvGr      {0.0f};
+    float currentBiasDb     {0.0f};
     float currentLimGr      {0.0f};
     float currentTargetLufs {-16.0f};
     float currentGateLufs   {-55.0f};

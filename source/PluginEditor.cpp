@@ -99,7 +99,7 @@ StreamLevelerEditor::StreamLevelerEditor (StreamLevelerProcessor& p)
     setSize (820, 480);
 
     for (auto* s : { &inTrimKnob, &targetKnob, &speedKnob, &gateKnob,
-                     &maxBoostKnob, &maxCutKnob, &depthKnob, &squeezeKnob, &ceilingKnob, &outTrimKnob })
+                     &maxBoostKnob, &maxCutKnob, &depthKnob, &voiceBiasKnob, &ceilingKnob, &outTrimKnob })
     {
         styleKnob (*s);
         addAndMakeVisible (*s);
@@ -113,11 +113,11 @@ StreamLevelerEditor::StreamLevelerEditor (StreamLevelerProcessor& p)
     styleLabel (maxBoostLbl, maxBoostKnob, "Max Boost");
     styleLabel (maxCutLbl,   maxCutKnob,   "Max Cut");
     styleLabel (depthLbl,    depthKnob,    "Pressure");
-    styleLabel (squeezeLbl,  squeezeKnob,  "Squeeze");
-    styleLabel (ceilingLbl,  ceilingKnob,  "True Peak");
-    styleLabel (outTrimLbl,  outTrimKnob,  "Output Trim");
+    styleLabel (voiceBiasLbl, voiceBiasKnob, "Voice Bias");
+    styleLabel (ceilingLbl,   ceilingKnob,   "True Peak");
+    styleLabel (outTrimLbl,   outTrimKnob,   "Output Trim");
     for (auto* l : { &inTrimLbl, &targetLbl, &speedLbl, &gateLbl,
-                     &maxBoostLbl, &maxCutLbl, &depthLbl, &squeezeLbl, &ceilingLbl, &outTrimLbl })
+                     &maxBoostLbl, &maxCutLbl, &depthLbl, &voiceBiasLbl, &ceilingLbl, &outTrimLbl })
         addAndMakeVisible (*l);
 
     inTrimAtt   = std::make_unique<SAttach>(p.apvts, "inTrim",  inTrimKnob);
@@ -127,7 +127,7 @@ StreamLevelerEditor::StreamLevelerEditor (StreamLevelerProcessor& p)
     maxBoostAtt = std::make_unique<SAttach>(p.apvts, "maxGain", maxBoostKnob);
     maxCutAtt   = std::make_unique<SAttach>(p.apvts, "maxCut",  maxCutKnob);
     depthAtt    = std::make_unique<SAttach>(p.apvts, "depth",   depthKnob);
-    squeezeAtt  = std::make_unique<SAttach>(p.apvts, "squeeze", squeezeKnob);
+    voiceBiasAtt = std::make_unique<SAttach>(p.apvts, "voiceBias", voiceBiasKnob);
     ceilingAtt  = std::make_unique<SAttach>(p.apvts, "ceiling", ceilingKnob);
     outTrimAtt  = std::make_unique<SAttach>(p.apvts, "outTrim", outTrimKnob);
     bypassAtt   = std::make_unique<BAttach>(p.apvts, "bypass",  bypassButton);
@@ -303,7 +303,7 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
                               (float) (kAgcTabX + kAgcTabW + 2));
     }
 
-    // ---------- Curve GR (orange, fills from top) ----------
+    // ---------- Voice Bias offset (orange, fills from top) ----------
     {
         juce::Rectangle<float> rect ((float) kCurveBarX, (float) kMeterTopY,
                                      (float) kCurveBarW,
@@ -311,8 +311,8 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
         g.setColour (kCol_meterBg);
         g.fillRect (rect);
 
-        constexpr float maxGrDb = 18.0f;
-        const float fillH = juce::jlimit (0.0f, 1.0f, currentCrvGr / maxGrDb)
+        constexpr float maxBiasDb = 5.0f;   // matches AGC's max perceptual offset
+        const float fillH = juce::jlimit (0.0f, 1.0f, currentBiasDb / maxBiasDb)
                           * rect.getHeight();
         g.setColour (kCol_curve);
         g.fillRect (rect.withHeight (fillH));
@@ -362,9 +362,9 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
         g.drawText (s, textX, labelY + 12, kColLabelW, 12, juce::Justification::centred);
     };
 
-    drawColumn (kAgcTabX,   kAgcTabW,   "AGC", -currentLvlGr, true);
-    drawColumn (kCurveBarX, kCurveBarW, "SQZ",  currentCrvGr, false);
-    drawColumn (kLimBarX,   kLimBarW,   "LIM",  currentLimGr, false);
+    drawColumn (kAgcTabX,   kAgcTabW,   "AGC",   -currentLvlGr, true);
+    drawColumn (kCurveBarX, kCurveBarW, "VBIAS",  currentBiasDb, false);
+    drawColumn (kLimBarX,   kLimBarW,   "LIM",    currentLimGr,  false);
 }
 
 void StreamLevelerEditor::resized()
@@ -381,7 +381,7 @@ void StreamLevelerEditor::resized()
     targetKnob  .setBounds (x, row1Y, knobW, knobH); x += knobW + spacing;
     maxBoostKnob.setBounds (x, row1Y, knobW, knobH); x += knobW + spacing;
     maxCutKnob  .setBounds (x, row1Y, knobW, knobH); x += knobW + spacing;
-    squeezeKnob .setBounds (x, row1Y, knobW, knobH);
+    voiceBiasKnob.setBounds (x, row1Y, knobW, knobH);
 
     x = leftX;
     gateKnob    .setBounds (x, row2Y, knobW, knobH); x += knobW + spacing;
@@ -467,7 +467,7 @@ void StreamLevelerEditor::timerCallback()
     const float l   = proc.getMomentaryLufs();
     const float pk  = proc.getOutputPeakDb();
     const float lvl = proc.getLevelerGrDb();
-    const float crv = proc.getCurveGrDb();
+    const float vb  = proc.getVoiceBiasDb();
     const float lim = proc.getLimiterGrDb();
     const float tg  = proc.apvts.getRawParameterValue ("target") ->load();
     const float gt  = proc.apvts.getRawParameterValue ("gate")   ->load();
@@ -477,7 +477,7 @@ void StreamLevelerEditor::timerCallback()
     if (std::abs (l   - currentLufs)       > 0.05f
      || std::abs (pk  - currentPeakDb)     > 0.05f
      || std::abs (lvl - currentLvlGr)      > 0.05f
-     || std::abs (crv - currentCrvGr)      > 0.05f
+     || std::abs (vb  - currentBiasDb)     > 0.05f
      || std::abs (lim - currentLimGr)      > 0.05f
      || std::abs (tg  - currentTargetLufs) > 0.01f
      || std::abs (gt  - currentGateLufs)   > 0.01f
@@ -487,7 +487,7 @@ void StreamLevelerEditor::timerCallback()
         currentLufs       = l;
         currentPeakDb     = pk;
         currentLvlGr      = lvl;
-        currentCrvGr      = crv;
+        currentBiasDb     = vb;
         currentLimGr      = lim;
         currentTargetLufs = tg;
         currentGateLufs   = gt;
