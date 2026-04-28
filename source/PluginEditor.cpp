@@ -381,14 +381,14 @@ void StreamLevellerEditor::resized()
     targetKnob  .setBounds (x, row1Y, knobW, knobH); x += knobW + spacing;
     maxBoostKnob.setBounds (x, row1Y, knobW, knobH); x += knobW + spacing;
     maxCutKnob  .setBounds (x, row1Y, knobW, knobH); x += knobW + spacing;
-    outTrimKnob .setBounds (x, row1Y, knobW, knobH);
+    squeezeKnob .setBounds (x, row1Y, knobW, knobH);
 
     x = leftX;
     gateKnob    .setBounds (x, row2Y, knobW, knobH); x += knobW + spacing;
     speedKnob   .setBounds (x, row2Y, knobW, knobH); x += knobW + spacing;
     depthKnob   .setBounds (x, row2Y, knobW, knobH); x += knobW + spacing;
-    squeezeKnob .setBounds (x, row2Y, knobW, knobH); x += knobW + spacing;
-    ceilingKnob .setBounds (x, row2Y, knobW, knobH);
+    ceilingKnob .setBounds (x, row2Y, knobW, knobH); x += knobW + spacing;
+    outTrimKnob .setBounds (x, row2Y, knobW, knobH);
 
     bypassButton.setBounds (getWidth() - 110, getHeight() - 32, 100, 24);
 }

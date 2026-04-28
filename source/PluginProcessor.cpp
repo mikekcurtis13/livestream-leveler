@@ -42,7 +42,7 @@ StreamLevellerProcessor::createLayout()
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pSpeed, 1 }, "Speed",
-        juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 5.0f));
+        juce::NormalisableRange<float>(1.0f, 10.0f, 0.1f), 5.0f));
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pGate, 1 }, "Gate",
@@ -58,11 +58,11 @@ StreamLevellerProcessor::createLayout()
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pDepth, 1 }, "Pressure",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 1.0f), 70.0f));
+        juce::NormalisableRange<float>(1.0f, 10.0f, 0.1f), 7.0f));
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pSqueeze, 1 }, "Squeeze",
-        juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.20f));
+        juce::NormalisableRange<float>(1.0f, 10.0f, 0.1f), 2.0f));
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pCeiling, 1 }, "True Peak",
@@ -182,10 +182,10 @@ void StreamLevellerProcessor::processInternal (juce::AudioBuffer<float>& buffer,
     lp.maxBoostDb = maxGain;
     lp.maxCutDb   = std::abs (maxCut);   // param is signed (-48..0), AGC needs magnitude
     lp.gateLufs   = gateLufs;
-    lp.depth      = depth * 0.01f;        // 0..100 percent → 0..1 ratio
+    lp.depth      = depth * 0.1f;         // 1..10 → 0.1..1.0 ratio
     leveller.setParams (lp);
 
-    squeeze.setSqueeze (squeezeAmt);
+    squeeze.setSqueeze (squeezeAmt * 0.1f);   // 1..10 → 0.1..1.0
 
     mkc::dsp::TruePeakLimiter::Params tpl;
     tpl.ceilingDb   = ceiling;
