@@ -57,7 +57,7 @@ StreamLevellerProcessor::createLayout()
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pSqueeze, 1 }, "Squeeze",
-        juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.5f));
+        juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.20f));
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pCeiling, 1 }, "True Peak",
