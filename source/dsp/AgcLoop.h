@@ -32,11 +32,23 @@ public:
         nch = numChannels;
         kw.prepare (sampleRate, numChannels);
 
-        msCoef = (float) std::exp (-1.0 / (sampleRate * 0.030));   // ~30 ms detector
-        envMs  = 1.0e-12f;
-        gainDb = 0.0f;
-        gated  = false;
+        // Slow detector for AGC measurement / ballistics (smooth, accurate).
+        msCoef     = (float) std::exp (-1.0 / (sampleRate * 0.030));   // ~30 ms
+        // Fast detector for the gate decision so we freeze between phrases
+        // before the AGC has time to push gain back up.
+        gateMsCoef = (float) std::exp (-1.0 / (sampleRate * 0.004));   // ~4 ms
+
+        reset();
         updateBallistics();
+    }
+
+    void reset()
+    {
+        kw.reset();
+        envMs     = 1.0e-12f;
+        gateEnvMs = 1.0e-12f;
+        gainDb    = 0.0f;
+        gated     = false;
     }
 
     void setParams (const Params& p)
@@ -62,17 +74,21 @@ public:
                 const float k = kw.processSample (ch, io[ch][n]);
                 msInst += k * k;
             }
-            envMs = msCoef * envMs + (1.0f - msCoef) * msInst;
+            envMs     = msCoef     * envMs     + (1.0f - msCoef)     * msInst;
+            gateEnvMs = gateMsCoef * gateEnvMs + (1.0f - gateMsCoef) * msInst;
 
-            const float lufs = -0.691f + 10.0f * std::log10 (std::max (envMs, 1.0e-12f));
+            const float lufs     = -0.691f + 10.0f * std::log10 (std::max (envMs,     1.0e-12f));
+            const float gateLufs = -0.691f + 10.0f * std::log10 (std::max (gateEnvMs, 1.0e-12f));
 
+            // Gate decision uses the FAST detector so we freeze within a few ms
+            // of a phrase ending — before the slow AGC ballistics pull gain up.
             if (gated)
             {
-                if (lufs > params.gateLufs + gateHystDb) gated = false;
+                if (gateLufs > params.gateLufs + gateHystDb) gated = false;
             }
             else
             {
-                if (lufs < params.gateLufs) gated = true;
+                if (gateLufs < params.gateLufs) gated = true;
             }
 
             if (! gated)
@@ -106,8 +122,10 @@ private:
     Params params;
     KWeighting kw;
 
-    float msCoef {0};
-    float envMs  {1.0e-12f};
+    float msCoef     {0};
+    float envMs      {1.0e-12f};
+    float gateMsCoef {0};
+    float gateEnvMs  {1.0e-12f};
 
     float attCoef {0};
     float relCoef {0};

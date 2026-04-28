@@ -59,6 +59,16 @@ public:
         baseLatency = (int) std::ceil (os->getLatencyInSamples()) + (osLookahead / osFactor);
     }
 
+    void reset()
+    {
+        if (os) os->reset();
+        osDelay.clear();
+        delayWritePos = 0;
+        std::fill (reqGainBuffer.begin(), reqGainBuffer.end(), 1.0f);
+        gainWritePos = 0;
+        envelope = 1.0f;
+    }
+
     void setParams (const Params& p)
     {
         params = p;

@@ -26,26 +26,35 @@ public:
 
         for (int i = 0; i < (int) channels.size(); ++i)
         {
-            channels[(size_t) i].lastSample = 0.0;
-            channels[(size_t) i].wasPosClip = false;
-            channels[(size_t) i].wasNegClip = false;
             channels[(size_t) i].intermediate.assign ((size_t)(spacing + 1), 0.0);
             channels[(size_t) i].slew.assign         ((size_t)(2 * spacing + 1), 0.0);
+        }
+        reset();
+    }
+
+    void reset()
+    {
+        for (auto& s : channels)
+        {
+            s.lastSample = 0.0;
+            s.wasPosClip = false;
+            s.wasNegClip = false;
+            std::fill (s.intermediate.begin(), s.intermediate.end(), 0.0);
+            std::fill (s.slew.begin(),         s.slew.end(),         0.0);
         }
         rng = 0xCAFEBABEu;
     }
 
     int getLatencySamples() const noexcept { return spacing; }
 
-    // 0 = bypass, 1 = full effect. Default 0.3 keeps musical mixes intact.
-    void setDrive (float d) noexcept { drive = std::clamp (d, 0.0f, 1.0f); }
-
     void process (float* const* io, int numSamples) noexcept
     {
-        if (drive < 1.0e-3f) return;
-
-        const double ceiling    = 0.99;                      // ~ -0.087 dBFS
-        const double noiseLevel = 0.99 - 0.14 * (double) drive;   // 0.99 → 0.85
+        // Permanent safety net before Curve. Soft-clip onset at -1 dBFS,
+        // hard ceiling just below 0 dBFS. Not user-adjustable — its only
+        // job is to keep the AGC's worst overshoot from slamming Curve's
+        // feedback gain accumulator on isolated transient samples.
+        constexpr double noiseLevel = 0.8912509381;   // -1.0 dBFS
+        constexpr double ceiling    = 0.9885530947;   // -0.1 dBFS
 
         for (int n = 0; n < numSamples; ++n)
             for (int ch = 0; ch < nch; ++ch)
@@ -124,7 +133,6 @@ private:
     double sr {48000.0};
     int    nch {2};
     int    spacing {1};
-    float  drive {0.0f};
     std::array<ChannelState, 2> channels;
     std::uint32_t rng {0xCAFEBABEu};
 };

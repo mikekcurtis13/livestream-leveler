@@ -7,8 +7,9 @@ namespace
     constexpr auto pTarget   = "target";
     constexpr auto pSpeed    = "speed";
     constexpr auto pGate     = "gate";
+    constexpr auto pMaxGain  = "maxGain";   // max boost (id kept for state compat)
+    constexpr auto pMaxCut   = "maxCut";
     constexpr auto pSqueeze  = "squeeze";
-    constexpr auto pClip     = "clip";
     constexpr auto pCeiling  = "ceiling";
     constexpr auto pOutTrim  = "outTrim";
     constexpr auto pBypass   = "bypass";
@@ -47,12 +48,16 @@ StreamLevellerProcessor::createLayout()
         juce::NormalisableRange<float>(-70.0f, 0.0f, 0.5f), -55.0f));
 
     layout.add (std::make_unique<FParam>(
-        juce::ParameterID { pSqueeze, 1 }, "Squeeze",
-        juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.5f));
+        juce::ParameterID { pMaxGain, 1 }, "Max Boost",
+        juce::NormalisableRange<float>(0.0f, 24.0f, 0.1f), 12.0f));
 
     layout.add (std::make_unique<FParam>(
-        juce::ParameterID { pClip, 1 }, "Clip",
-        juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.3f));
+        juce::ParameterID { pMaxCut, 1 }, "Max Cut",
+        juce::NormalisableRange<float>(-48.0f, 0.0f, 0.1f), -24.0f));
+
+    layout.add (std::make_unique<FParam>(
+        juce::ParameterID { pSqueeze, 1 }, "Squeeze",
+        juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.5f));
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pCeiling, 1 }, "True Peak",
@@ -72,9 +77,19 @@ void StreamLevellerProcessor::prepareToPlay (double sampleRate, int blockSize)
 {
     leveller.prepare (sampleRate, 2);
     clipper .prepare (sampleRate, 2);
-    curve   .prepare (2);
+    squeeze .prepare (sampleRate, 2);
     limiter .prepare (sampleRate, 2, blockSize);
     meter   .prepare (sampleRate, 2);
+    heldPeakDb = -100.0f;
+
+    dryDelayLength = std::max (1, limiter.getLatencySamples());
+    dryDelayBuf.setSize (2, dryDelayLength);
+    dryDelayBuf.clear();
+    dryDelayPos = 0;
+    dryScratch.setSize (2, std::max (1, blockSize));
+    dryScratch.clear();
+    bypassRamp = 0.0f;   // start in dry/passthrough until the chain settles
+
     setLatencySamples (limiter.getLatencySamples());
 }
 
@@ -84,7 +99,20 @@ bool StreamLevellerProcessor::isBusesLayoutSupported (const BusesLayout& layouts
         && layouts.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
 }
 
+void StreamLevellerProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+{
+    // Host-level bypass: keep the chain running internally so detectors stay
+    // warm, then output the latency-matched dry passthrough.
+    processInternal (buffer, true);
+}
+
 void StreamLevellerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+{
+    const bool isBypassed = apvts.getRawParameterValue (pBypass)->load() > 0.5f;
+    processInternal (buffer, isBypassed);
+}
+
+void StreamLevellerProcessor::processInternal (juce::AudioBuffer<float>& buffer, bool isBypassed)
 {
     juce::ScopedNoDenormals noDenormals;
 
@@ -92,22 +120,46 @@ void StreamLevellerProcessor::processBlock (juce::AudioBuffer<float>& buffer, ju
     if (numSamples == 0 || buffer.getNumChannels() < 2)
         return;
 
-    if (apvts.getRawParameterValue (pBypass)->load() > 0.5f)
-        return;
+    // Bypass→active edge detection. When we were fully bypassed (output = dry)
+    // and the user toggles the plugin in, reset the AGC's gain integrator so
+    // the chain starts from unity instead of slamming a stale gain onto fresh
+    // audio. The crossfade then handles the rest of the smoothing.
+    if (! isBypassed && bypassRamp < 0.05f)
+        leveller.reset();
 
     const float inTrim    = apvts.getRawParameterValue (pInTrim )->load();
     const float target    = apvts.getRawParameterValue (pTarget )->load();
     const float speed     = apvts.getRawParameterValue (pSpeed  )->load();
     const float gateLufs  = apvts.getRawParameterValue (pGate   )->load();
-    const float squeeze   = apvts.getRawParameterValue (pSqueeze)->load();
-    const float clipDrive = apvts.getRawParameterValue (pClip   )->load();
+    const float maxGain   = apvts.getRawParameterValue (pMaxGain)->load();
+    const float maxCut    = apvts.getRawParameterValue (pMaxCut )->load();
+    const float squeezeAmt= apvts.getRawParameterValue (pSqueeze)->load();
     const float ceiling   = apvts.getRawParameterValue (pCeiling)->load();
     const float outTrim   = apvts.getRawParameterValue (pOutTrim)->load();
 
     constexpr float ln10over20 = 0.11512925465f;
 
+    // Capture the dry input into a latency-matched delay line. We'll use this
+    // as the bit-perfect passthrough during bypass and crossfade through it on
+    // bypass-state changes.
+    if (dryScratch.getNumSamples() < numSamples)
+        dryScratch.setSize (2, numSamples, false, false, true);
+
+    for (int n = 0; n < numSamples; ++n)
+    {
+        for (int ch = 0; ch < 2; ++ch)
+        {
+            float* line = dryDelayBuf.getWritePointer (ch);
+            const float in = buffer.getReadPointer (ch)[n];
+            dryScratch.getWritePointer (ch)[n] = line[dryDelayPos];
+            line[dryDelayPos] = in;
+        }
+        dryDelayPos = (dryDelayPos + 1) % dryDelayLength;
+    }
+
     // Input trim — a static gain to land the program in target's neighbourhood
-    // before the AGC takes over fine-tuning.
+    // before the AGC takes over fine-tuning. Applied to the live (wet) path
+    // only; the dry passthrough is captured pre-trim above.
     if (std::abs (inTrim) > 1.0e-6f)
         buffer.applyGain (std::exp (ln10over20 * inTrim));
 
@@ -122,13 +174,12 @@ void StreamLevellerProcessor::processBlock (juce::AudioBuffer<float>& buffer, ju
     lp.targetLufs = target;
     lp.attackMs   = attMs;
     lp.releaseMs  = relMs;
-    lp.maxBoostDb = 12.0f;
-    lp.maxCutDb   = 24.0f;
+    lp.maxBoostDb = maxGain;
+    lp.maxCutDb   = std::abs (maxCut);   // param is signed (-48..0), AGC needs magnitude
     lp.gateLufs   = gateLufs;
     leveller.setParams (lp);
 
-    clipper.setDrive (clipDrive);
-    curve  .setDepth (squeeze);
+    squeeze.setSqueeze (squeezeAmt);
 
     mkc::dsp::TruePeakLimiter::Params tpl;
     tpl.ceilingDb   = ceiling;
@@ -138,16 +189,19 @@ void StreamLevellerProcessor::processBlock (juce::AudioBuffer<float>& buffer, ju
 
     float* io[2] = { buffer.getWritePointer (0), buffer.getWritePointer (1) };
 
-    // Slow loop: K-weighted AGC drives long-term loudness toward target.
-    const float lvlGr = leveller.process (io, numSamples);
-    levellerGrDb.store (lvlGr, std::memory_order_relaxed);
-
-    // Soft-clip safety net: catches AGC overshoots before Curve sees them.
+    // Soft-clip safety against any input-trim driven overs hitting Squeeze.
     clipper.process (io, numSamples);
 
-    // Fast loop: per-sample nonlinear shaper, smooth and edge-free.
-    const float crvGr = curve.process (io, numSamples);
+    // Squeeze first: tame transients and shape dynamics before the AGC measures
+    // and corrects the long-term level. Keeps the AGC seeing a tighter signal,
+    // and the squeeze character stays consistent regardless of how aggressively
+    // the AGC is boosting.
+    const float crvGr = squeeze.process (io, numSamples);
     curveGrDb.store (crvGr, std::memory_order_relaxed);
+
+    // Long-term loudness AGC drives toward the LUFS target.
+    const float lvlGr = leveller.process (io, numSamples);
+    levellerGrDb.store (lvlGr, std::memory_order_relaxed);
 
     // Output trim before the brickwall so the user can pull headroom.
     if (std::abs (outTrim) > 1.0e-6f)
@@ -156,6 +210,55 @@ void StreamLevellerProcessor::processBlock (juce::AudioBuffer<float>& buffer, ju
     // True-peak brickwall.
     const float limGr = limiter.process (buffer);
     limiterGrDb.store (limGr, std::memory_order_relaxed);
+
+    // Crossfade between the wet chain output and the latency-matched dry copy
+    // based on the smoothed bypass state. 50 ms ramp prevents pops on toggle.
+    {
+        const double srNow = getSampleRate();
+        const float rampStep = (srNow > 0.0)
+            ? (float) (1.0 / (srNow * 0.050))
+            : 0.001f;
+        const float target = isBypassed ? 0.0f : 1.0f;
+
+        for (int n = 0; n < numSamples; ++n)
+        {
+            const float delta = target - bypassRamp;
+            if      (delta >  rampStep) bypassRamp += rampStep;
+            else if (delta < -rampStep) bypassRamp -= rampStep;
+            else                        bypassRamp  = target;
+
+            const float w = bypassRamp;
+            const float d = 1.0f - w;
+            for (int ch = 0; ch < 2; ++ch)
+            {
+                const float wet = buffer.getReadPointer (ch)[n];
+                const float dry = dryScratch.getReadPointer (ch)[n];
+                buffer.getWritePointer (ch)[n] = wet * w + dry * d;
+            }
+        }
+    }
+
+    // Post-everything peak (sample peak — close enough for display).
+    float peak = 0.0f;
+    for (int ch = 0; ch < 2; ++ch)
+    {
+        const float* p = buffer.getReadPointer (ch);
+        for (int n = 0; n < numSamples; ++n)
+            if (std::abs (p[n]) > peak) peak = std::abs (p[n]);
+    }
+    const float peakDb = (peak > 1.0e-6f) ? 20.0f * std::log10 (peak) : -100.0f;
+
+    // Slow-decay hold so the readout is stable enough to read at a glance.
+    // 1 dB/sec release, instant attack on a higher peak.
+    const double sr = getSampleRate();
+    if (sr > 0.0)
+    {
+        const float decayDb = 1.0f * (float) ((double) numSamples / sr);
+        heldPeakDb -= decayDb;
+        if (heldPeakDb < -100.0f) heldPeakDb = -100.0f;
+        if (peakDb > heldPeakDb)  heldPeakDb = peakDb;
+    }
+    outputPeakDb.store (heldPeakDb, std::memory_order_relaxed);
 
     const float* metIn[2] = { buffer.getReadPointer (0), buffer.getReadPointer (1) };
     meter.process (metIn, numSamples);
