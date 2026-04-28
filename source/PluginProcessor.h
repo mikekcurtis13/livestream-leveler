@@ -4,7 +4,7 @@
 
 #include "dsp/AdClipper.h"
 #include "dsp/AgcLoop.h"
-#include "dsp/PodcastLoop.h"
+#include "dsp/ButterCompLoop.h"
 #include "dsp/LoudnessMeter.h"
 #include "dsp/TruePeakLimiter.h"
 
@@ -52,7 +52,7 @@ private:
 
     mkc::dsp::AgcLoop         leveller;
     mkc::dsp::AdClipper       clipper;
-    mkc::dsp::PodcastLoop     squeeze;
+    mkc::dsp::ButterCompLoop  squeeze;
     mkc::dsp::TruePeakLimiter limiter;
     mkc::dsp::LoudnessMeter   meter;
 
