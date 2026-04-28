@@ -4,12 +4,12 @@
 
 #include "PluginProcessor.h"
 
-class StreamLevellerEditor final : public juce::AudioProcessorEditor,
+class StreamLevelerEditor final : public juce::AudioProcessorEditor,
                                    private juce::Timer
 {
 public:
-    explicit StreamLevellerEditor (StreamLevellerProcessor&);
-    ~StreamLevellerEditor() override;
+    explicit StreamLevelerEditor (StreamLevelerProcessor&);
+    ~StreamLevelerEditor() override;
 
     void paint   (juce::Graphics&) override;
     void resized() override;
@@ -21,7 +21,7 @@ public:
 private:
     void timerCallback() override;
 
-    StreamLevellerProcessor& proc;
+    StreamLevelerProcessor& proc;
     std::unique_ptr<juce::LookAndFeel> brandLnF;
 
     juce::Slider inTrimKnob, targetKnob, speedKnob, gateKnob,
@@ -50,5 +50,5 @@ private:
     Drag  activeDrag {Drag::None};
     float dragOffsetY {0.0f};
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (StreamLevellerEditor)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (StreamLevelerEditor)
 };

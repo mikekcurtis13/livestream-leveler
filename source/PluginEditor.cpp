@@ -89,7 +89,7 @@ namespace
     }
 }
 
-StreamLevellerEditor::StreamLevellerEditor (StreamLevellerProcessor& p)
+StreamLevelerEditor::StreamLevelerEditor (StreamLevelerProcessor& p)
     : AudioProcessorEditor (&p), proc (p),
       brandLnF (std::make_unique<BrandLookAndFeel>())
 {
@@ -135,19 +135,19 @@ StreamLevellerEditor::StreamLevellerEditor (StreamLevellerProcessor& p)
     startTimerHz (30);
 }
 
-StreamLevellerEditor::~StreamLevellerEditor()
+StreamLevelerEditor::~StreamLevelerEditor()
 {
     setLookAndFeel (nullptr);
 }
 
-void StreamLevellerEditor::paint (juce::Graphics& g)
+void StreamLevelerEditor::paint (juce::Graphics& g)
 {
     g.fillAll (kCol_panel);
 
     // ---------- Title ----------
     g.setColour (kCol_textBright);
     g.setFont (juce::FontOptions (18.0f).withStyle ("Bold"));
-    g.drawText ("Stream Leveller", getLocalBounds().removeFromTop (32),
+    g.drawText ("Stream Leveler", getLocalBounds().removeFromTop (32),
                 juce::Justification::centred);
 
     // ---------- Top readouts (PEAK + LUFS) ----------
@@ -367,7 +367,7 @@ void StreamLevellerEditor::paint (juce::Graphics& g)
     drawColumn (kLimBarX,   kLimBarW,   "LIM",  currentLimGr, false);
 }
 
-void StreamLevellerEditor::resized()
+void StreamLevelerEditor::resized()
 {
     constexpr int knobW   = 110;
     constexpr int knobH   = 130;
@@ -393,7 +393,7 @@ void StreamLevellerEditor::resized()
     bypassButton.setBounds (getWidth() - 110, getHeight() - 32, 100, 24);
 }
 
-void StreamLevellerEditor::mouseMove (const juce::MouseEvent& e)
+void StreamLevelerEditor::mouseMove (const juce::MouseEvent& e)
 {
     const auto p = e.position;
     const auto tArea = markerHitArea ((float) kTargetMarkerCx, lufsToY (currentTargetLufs));
@@ -405,7 +405,7 @@ void StreamLevellerEditor::mouseMove (const juce::MouseEvent& e)
         setMouseCursor (juce::MouseCursor::NormalCursor);
 }
 
-void StreamLevellerEditor::mouseDown (const juce::MouseEvent& e)
+void StreamLevelerEditor::mouseDown (const juce::MouseEvent& e)
 {
     const auto p = e.position;
     const float ty = lufsToY (currentTargetLufs);
@@ -438,7 +438,7 @@ void StreamLevellerEditor::mouseDown (const juce::MouseEvent& e)
     }
 }
 
-void StreamLevellerEditor::mouseDrag (const juce::MouseEvent& e)
+void StreamLevelerEditor::mouseDrag (const juce::MouseEvent& e)
 {
     if (activeDrag == Drag::None) return;
 
@@ -452,7 +452,7 @@ void StreamLevellerEditor::mouseDrag (const juce::MouseEvent& e)
     param->setValueNotifyingHost (range.convertTo0to1 (clamped));
 }
 
-void StreamLevellerEditor::mouseUp (const juce::MouseEvent&)
+void StreamLevelerEditor::mouseUp (const juce::MouseEvent&)
 {
     if (activeDrag == Drag::Target)
         proc.apvts.getParameter ("target")->endChangeGesture();
@@ -462,11 +462,11 @@ void StreamLevellerEditor::mouseUp (const juce::MouseEvent&)
     activeDrag = Drag::None;
 }
 
-void StreamLevellerEditor::timerCallback()
+void StreamLevelerEditor::timerCallback()
 {
     const float l   = proc.getMomentaryLufs();
     const float pk  = proc.getOutputPeakDb();
-    const float lvl = proc.getLevellerGrDb();
+    const float lvl = proc.getLevelerGrDb();
     const float crv = proc.getCurveGrDb();
     const float lim = proc.getLimiterGrDb();
     const float tg  = proc.apvts.getRawParameterValue ("target") ->load();

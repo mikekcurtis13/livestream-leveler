@@ -16,7 +16,7 @@ namespace
     constexpr auto pBypass   = "bypass";
 }
 
-StreamLevellerProcessor::StreamLevellerProcessor()
+StreamLevelerProcessor::StreamLevelerProcessor()
     : AudioProcessor (BusesProperties()
         .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
         .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
@@ -25,7 +25,7 @@ StreamLevellerProcessor::StreamLevellerProcessor()
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout
-StreamLevellerProcessor::createLayout()
+StreamLevelerProcessor::createLayout()
 {
     using FParam = juce::AudioParameterFloat;
     using BParam = juce::AudioParameterBool;
@@ -78,9 +78,9 @@ StreamLevellerProcessor::createLayout()
     return layout;
 }
 
-void StreamLevellerProcessor::prepareToPlay (double sampleRate, int blockSize)
+void StreamLevelerProcessor::prepareToPlay (double sampleRate, int blockSize)
 {
-    leveller.prepare (sampleRate, 2);
+    leveler.prepare (sampleRate, 2);
     squeeze .prepare (sampleRate, 2);
     limiter .prepare (sampleRate, 2, blockSize);
     meter   .prepare (sampleRate, 2);
@@ -97,26 +97,26 @@ void StreamLevellerProcessor::prepareToPlay (double sampleRate, int blockSize)
     setLatencySamples (limiter.getLatencySamples());
 }
 
-bool StreamLevellerProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
+bool StreamLevelerProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
     return layouts.getMainInputChannelSet()  == juce::AudioChannelSet::stereo()
         && layouts.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
 }
 
-void StreamLevellerProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+void StreamLevelerProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     // Host-level bypass: keep the chain running internally so detectors stay
     // warm, then output the latency-matched dry passthrough.
     processInternal (buffer, true);
 }
 
-void StreamLevellerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+void StreamLevelerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     const bool isBypassed = apvts.getRawParameterValue (pBypass)->load() > 0.5f;
     processInternal (buffer, isBypassed);
 }
 
-void StreamLevellerProcessor::processInternal (juce::AudioBuffer<float>& buffer, bool isBypassed)
+void StreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, bool isBypassed)
 {
     juce::ScopedNoDenormals noDenormals;
 
@@ -129,7 +129,7 @@ void StreamLevellerProcessor::processInternal (juce::AudioBuffer<float>& buffer,
     // the chain starts from unity instead of slamming a stale gain onto fresh
     // audio. The crossfade then handles the rest of the smoothing.
     if (! isBypassed && bypassRamp < 0.05f)
-        leveller.reset();
+        leveler.reset();
 
     const float inTrim    = apvts.getRawParameterValue (pInTrim )->load();
     const float target    = apvts.getRawParameterValue (pTarget )->load();
@@ -183,7 +183,7 @@ void StreamLevellerProcessor::processInternal (juce::AudioBuffer<float>& buffer,
     lp.maxCutDb   = std::abs (maxCut);   // param is signed (-48..0), AGC needs magnitude
     lp.gateLufs   = gateLufs;
     lp.depth      = depth * 0.1f;         // 1..10 → 0.1..1.0 ratio
-    leveller.setParams (lp);
+    leveler.setParams (lp);
 
     squeeze.setSqueeze (squeezeAmt * 0.1f);   // 1..10 → 0.1..1.0
 
@@ -203,8 +203,8 @@ void StreamLevellerProcessor::processInternal (juce::AudioBuffer<float>& buffer,
     curveGrDb.store (crvGr, std::memory_order_relaxed);
 
     // Long-term loudness AGC drives toward the LUFS target.
-    const float lvlGr = leveller.process (io, numSamples);
-    levellerGrDb.store (lvlGr, std::memory_order_relaxed);
+    const float lvlGr = leveler.process (io, numSamples);
+    levelerGrDb.store (lvlGr, std::memory_order_relaxed);
 
     // Output trim before the brickwall so the user can pull headroom.
     if (std::abs (outTrim) > 1.0e-6f)
@@ -267,26 +267,26 @@ void StreamLevellerProcessor::processInternal (juce::AudioBuffer<float>& buffer,
     meter.process (metIn, numSamples);
 }
 
-void StreamLevellerProcessor::getStateInformation (juce::MemoryBlock& destData)
+void StreamLevelerProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
     if (auto xml = std::unique_ptr<juce::XmlElement> (state.createXml()))
         copyXmlToBinary (*xml, destData);
 }
 
-void StreamLevellerProcessor::setStateInformation (const void* data, int sizeInBytes)
+void StreamLevelerProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
     if (auto xml = std::unique_ptr<juce::XmlElement> (getXmlFromBinary (data, sizeInBytes)))
         if (xml->hasTagName (apvts.state.getType()))
             apvts.replaceState (juce::ValueTree::fromXml (*xml));
 }
 
-juce::AudioProcessorEditor* StreamLevellerProcessor::createEditor()
+juce::AudioProcessorEditor* StreamLevelerProcessor::createEditor()
 {
-    return new StreamLevellerEditor (*this);
+    return new StreamLevelerEditor (*this);
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
-    return new StreamLevellerProcessor();
+    return new StreamLevelerProcessor();
 }
