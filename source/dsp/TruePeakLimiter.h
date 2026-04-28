@@ -1,0 +1,141 @@
+#pragma once
+
+#include <juce_audio_basics/juce_audio_basics.h>
+#include <juce_dsp/juce_dsp.h>
+
+#include <algorithm>
+#include <cmath>
+#include <memory>
+#include <vector>
+
+namespace mkc::dsp
+{
+// True-peak limiter with 4× linear-phase oversampled detection.
+// Detection and gain application happen in the oversampled domain so that
+// inter-sample peaks (per ITU-R BS.1770-4 Annex 2) are respected.
+//
+// Total reported latency = oversampler latency + lookahead.
+class TruePeakLimiter
+{
+public:
+    struct Params
+    {
+        float ceilingDb   = -1.0f;
+        float releaseMs   = 60.0f;
+        float lookaheadMs = 1.0f;
+    };
+
+    void prepare (double sampleRate, int numChannels, int maxBlockSize)
+    {
+        sr  = sampleRate;
+        nch = numChannels;
+
+        os = std::make_unique<juce::dsp::Oversampling<float>>(
+                 (size_t) numChannels,
+                 2u,   // 2^2 = 4× oversampling
+                 juce::dsp::Oversampling<float>::filterHalfBandFIREquiripple,
+                 true,
+                 true);
+
+        os->initProcessing ((size_t) std::max (1, maxBlockSize));
+        os->reset();
+
+        osFactor = 4;
+        const double osRate = sampleRate * (double) osFactor;
+
+        const int osLookahead = std::max (1, (int) std::ceil (osRate * params.lookaheadMs * 1.0e-3));
+        lookaheadOsSamples = osLookahead;
+
+        osDelay.setSize (numChannels, osLookahead + 1);
+        osDelay.clear();
+        delayWritePos = 0;
+
+        reqGainBuffer.assign ((size_t)(osLookahead + 1), 1.0f);
+        gainWritePos = 0;
+
+        envelope = 1.0f;
+        relCoef  = (float) std::exp (-1.0 / (osRate * params.releaseMs * 1.0e-3));
+
+        baseLatency = (int) std::ceil (os->getLatencyInSamples()) + (osLookahead / osFactor);
+    }
+
+    void setParams (const Params& p)
+    {
+        params = p;
+        const double osRate = sr * (double) osFactor;
+        relCoef = (float) std::exp (-1.0 / (osRate * params.releaseMs * 1.0e-3));
+    }
+
+    int getLatencySamples() const noexcept { return baseLatency; }
+
+    // Returns peak gain reduction in dB across the block (positive = cut).
+    float process (juce::AudioBuffer<float>& buffer) noexcept
+    {
+        const int n = buffer.getNumSamples();
+        if (n == 0 || os == nullptr) return 0.0f;
+
+        juce::dsp::AudioBlock<float> bbBlock (buffer);
+        auto osBlock = os->processSamplesUp (bbBlock);
+
+        const int   osN     = (int) osBlock.getNumSamples();
+        const float ceiling = std::exp (0.11512925465f * params.ceilingDb);
+        float       maxGrDb = 0.0f;
+
+        for (int i = 0; i < osN; ++i)
+        {
+            float peak = 0.0f;
+            for (int ch = 0; ch < nch; ++ch)
+                peak = std::max (peak, std::abs (osBlock.getSample (ch, i)));
+
+            const float reqGain = (peak > ceiling) ? (ceiling / peak) : 1.0f;
+
+            reqGainBuffer[(size_t) gainWritePos] = reqGain;
+
+            float minReq = 1.0f;
+            for (float g : reqGainBuffer)
+                if (g < minReq) minReq = g;
+
+            if (minReq < envelope) envelope = minReq;
+            else                   envelope = relCoef * envelope + (1.0f - relCoef) * minReq;
+
+            const int readPos = (delayWritePos + 1) % (lookaheadOsSamples + 1);
+            for (int ch = 0; ch < nch; ++ch)
+            {
+                float* d = osDelay.getWritePointer (ch);
+                const float delayed = d[readPos];
+                d[delayWritePos] = osBlock.getSample (ch, i);
+                osBlock.setSample (ch, i, delayed * envelope);
+            }
+
+            delayWritePos = (delayWritePos + 1) % (lookaheadOsSamples + 1);
+            gainWritePos  = (gainWritePos  + 1) % (lookaheadOsSamples + 1);
+
+            if (envelope < 1.0f)
+            {
+                const float grDb = -20.0f * std::log10 (std::max (envelope, 1.0e-6f));
+                if (grDb > maxGrDb) maxGrDb = grDb;
+            }
+        }
+
+        os->processSamplesDown (bbBlock);
+        return maxGrDb;
+    }
+
+private:
+    double sr {48000.0};
+    int    nch {2};
+    int    osFactor {4};
+    int    lookaheadOsSamples {0};
+    int    delayWritePos {0};
+    int    gainWritePos {0};
+    int    baseLatency {0};
+
+    Params params;
+    std::unique_ptr<juce::dsp::Oversampling<float>> os;
+    juce::AudioBuffer<float> osDelay;
+    std::vector<float>       reqGainBuffer;
+
+    float envelope {1.0f};
+    float relCoef  {0};
+};
+} // namespace mkc::dsp

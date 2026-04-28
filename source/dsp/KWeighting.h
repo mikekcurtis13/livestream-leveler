@@ -1,0 +1,87 @@
+#pragma once
+
+#include <array>
+#include <cmath>
+#include <vector>
+
+namespace mkc::dsp
+{
+// Two-stage K-weighting filter per ITU-R BS.1770-4.
+// Coefficients are derived per sample-rate from the analog prototype using the
+// bilinear transform with prewarping at the listed corner frequencies.
+class KWeighting
+{
+public:
+    void prepare (double sampleRate, int numChannels)
+    {
+        designStage1 (sampleRate);
+        designStage2 (sampleRate);
+        channels.assign ((size_t) numChannels, ChannelState{});
+    }
+
+    void reset()
+    {
+        for (auto& c : channels)
+            c = {};
+    }
+
+    inline float processSample (int ch, float x) noexcept
+    {
+        auto& s = channels[(size_t) ch];
+
+        const float y1 = s1.b0 * x + s1.b1 * s.x1_1 + s1.b2 * s.x1_2
+                       - s1.a1 * s.y1_1 - s1.a2 * s.y1_2;
+        s.x1_2 = s.x1_1; s.x1_1 = x;
+        s.y1_2 = s.y1_1; s.y1_1 = y1;
+
+        const float y2 = s2.b0 * y1 + s2.b1 * s.x2_1 + s2.b2 * s.x2_2
+                       - s2.a1 * s.y2_1 - s2.a2 * s.y2_2;
+        s.x2_2 = s.x2_1; s.x2_1 = y1;
+        s.y2_2 = s.y2_1; s.y2_1 = y2;
+
+        return y2;
+    }
+
+private:
+    struct Coefs { float b0 {1}, b1 {0}, b2 {0}, a1 {0}, a2 {0}; };
+    struct ChannelState
+    {
+        float x1_1 {0}, x1_2 {0}, y1_1 {0}, y1_2 {0};
+        float x2_1 {0}, x2_2 {0}, y2_1 {0}, y2_2 {0};
+    };
+
+    Coefs s1, s2;
+    std::vector<ChannelState> channels;
+
+    void designStage1 (double fs)
+    {
+        // High-shelf @ 1681.974450955533 Hz, +3.999843853973347 dB, Q=0.7071752369554196
+        constexpr double f0 = 1681.974450955533;
+        constexpr double G  = 3.999843853973347;
+        constexpr double Q  = 0.7071752369554196;
+        const double K  = std::tan (M_PI * f0 / fs);
+        const double Vh = std::pow (10.0, G / 20.0);
+        const double Vb = std::pow (Vh, 0.499666774155);
+        const double a0 = 1.0 + K / Q + K * K;
+        s1.b0 = (float) ((Vh + Vb * K / Q + K * K) / a0);
+        s1.b1 = (float) ((2.0 * (K * K - Vh)) / a0);
+        s1.b2 = (float) ((Vh - Vb * K / Q + K * K) / a0);
+        s1.a1 = (float) ((2.0 * (K * K - 1.0)) / a0);
+        s1.a2 = (float) ((1.0 - K / Q + K * K) / a0);
+    }
+
+    void designStage2 (double fs)
+    {
+        // High-pass @ 38.13547087602444 Hz, Q=0.5003270373238773
+        constexpr double f0 = 38.13547087602444;
+        constexpr double Q  = 0.5003270373238773;
+        const double K  = std::tan (M_PI * f0 / fs);
+        const double a0 = 1.0 + K / Q + K * K;
+        s2.b0 = (float) (1.0 / a0);
+        s2.b1 = (float) (-2.0 / a0);
+        s2.b2 = (float) (1.0 / a0);
+        s2.a1 = (float) ((2.0 * (K * K - 1.0)) / a0);
+        s2.a2 = (float) ((1.0 - K / Q + K * K) / a0);
+    }
+};
+} // namespace mkc::dsp

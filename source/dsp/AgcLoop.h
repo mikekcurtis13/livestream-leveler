@@ -1,0 +1,118 @@
+#pragma once
+
+#include "KWeighting.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace mkc::dsp
+{
+// Single broadband AGC loop:
+//   K-weighted detector  →  smoothed mean-square  →  dB-domain ballistics  →  gain.
+//
+// A built-in noise gate freezes the gain integrator when the K-weighted
+// loudness falls below `gateLufs` (with a small hysteresis). This stops the
+// AGC from "sucking up" room ambience between cues.
+class AgcLoop
+{
+public:
+    struct Params
+    {
+        float targetLufs = -16.0f;
+        float attackMs   = 800.0f;
+        float releaseMs  = 3000.0f;
+        float maxBoostDb = 12.0f;
+        float maxCutDb   = 24.0f;
+        float gateLufs   = -55.0f;   // freeze below this loudness
+    };
+
+    void prepare (double sampleRate, int numChannels)
+    {
+        sr  = sampleRate;
+        nch = numChannels;
+        kw.prepare (sampleRate, numChannels);
+
+        msCoef = (float) std::exp (-1.0 / (sampleRate * 0.030));   // ~30 ms detector
+        envMs  = 1.0e-12f;
+        gainDb = 0.0f;
+        gated  = false;
+        updateBallistics();
+    }
+
+    void setParams (const Params& p)
+    {
+        params = p;
+        updateBallistics();
+    }
+
+    const Params& getParams() const noexcept { return params; }
+
+    // Returns most recent gain reduction in dB (positive = attenuating).
+    float process (float* const* io, int numSamples) noexcept
+    {
+        constexpr float ln10over20 = 0.11512925465f;
+        constexpr float gateHystDb = 3.0f;
+        float lastGrDb = 0.0f;
+
+        for (int n = 0; n < numSamples; ++n)
+        {
+            float msInst = 0.0f;
+            for (int ch = 0; ch < nch; ++ch)
+            {
+                const float k = kw.processSample (ch, io[ch][n]);
+                msInst += k * k;
+            }
+            envMs = msCoef * envMs + (1.0f - msCoef) * msInst;
+
+            const float lufs = -0.691f + 10.0f * std::log10 (std::max (envMs, 1.0e-12f));
+
+            if (gated)
+            {
+                if (lufs > params.gateLufs + gateHystDb) gated = false;
+            }
+            else
+            {
+                if (lufs < params.gateLufs) gated = true;
+            }
+
+            if (! gated)
+            {
+                const float gainTarget  = params.targetLufs - lufs;
+                const float gainClamped = std::clamp (gainTarget, -params.maxCutDb, params.maxBoostDb);
+                const bool  reducing    = gainClamped < gainDb;
+                const float c           = reducing ? attCoef : relCoef;
+                gainDb = c * gainDb + (1.0f - c) * gainClamped;
+            }
+
+            const float gainLin = std::exp (ln10over20 * gainDb);
+            for (int ch = 0; ch < nch; ++ch)
+                io[ch][n] *= gainLin;
+
+            lastGrDb = -gainDb;
+        }
+        return lastGrDb;
+    }
+
+private:
+    void updateBallistics()
+    {
+        attCoef = (float) std::exp (-1.0 / (sr * params.attackMs  * 0.001));
+        relCoef = (float) std::exp (-1.0 / (sr * params.releaseMs * 0.001));
+    }
+
+    double sr {48000.0};
+    int    nch {2};
+
+    Params params;
+    KWeighting kw;
+
+    float msCoef {0};
+    float envMs  {1.0e-12f};
+
+    float attCoef {0};
+    float relCoef {0};
+    float gainDb  {0};
+
+    bool gated {false};
+};
+} // namespace mkc::dsp

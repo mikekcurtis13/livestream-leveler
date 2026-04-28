@@ -1,0 +1,13 @@
+build/
+cmake-build-*/
+.vs/
+.vscode/
+.idea/
+*.user
+*.exp
+*.pdb
+*.aps
+.DS_Store
+JuceLibraryCode/
+_deps/
+out/
