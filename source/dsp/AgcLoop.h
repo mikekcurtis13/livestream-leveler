@@ -209,7 +209,7 @@ public:
                 constexpr float crestHighDb  = 10.0f;   // voice median 9.1 dB → full score around p65
                 constexpr float modLow       = 0.10f;   // measured: voice mod p10 0.30; music ~0.05–0.10
                 constexpr float modHigh      = 0.25f;   // voice median 0.51 → fully clipped at modNorm=1
-                constexpr float maxOffsetDb  = 5.0f;
+                constexpr float maxOffsetDb  = 6.0f;
                 float biasTargetDb = 0.0f;
                 if (params.voiceBias > 0.0f)
                 {
