@@ -48,6 +48,12 @@ public:
         // across a phrase so the crest reading reflects the program, not the
         // last sample.
         peakRelCoef = (float) std::exp (-1.0 / (sampleRate * 0.500));  // ~500 ms
+        // Voice Bias smoothing — keeps the bias offset from chasing every
+        // momentary crest swing. Slow on the way up so the perceptual
+        // pull-down eases in over a phrase; quicker on the way down so the
+        // pastor isn't held quiet when the band kicks back in.
+        biasAttCoef = (float) std::exp (-1.0 / (sampleRate * 3.0));    // ~3 s rising
+        biasRelCoef = (float) std::exp (-1.0 / (sampleRate * 1.5));    // ~1.5 s falling
 
         reset();
         updateBallistics();
@@ -128,17 +134,18 @@ public:
                 // factor (peak above RMS, both K-weighted) is ~8 dB on dense
                 // music, ~16-18 dB on dialog. Map that span to up to 5 LU of
                 // target offset, scaled by the voiceBias amount.
-                constexpr float crestLowDb   = 8.0f;
-                constexpr float crestHighDb  = 18.0f;
+                constexpr float crestLowDb   = 11.0f;   // dense / compressed music sits at ~6–10 dB
+                constexpr float crestHighDb  = 18.0f;   // sustained dialog
                 constexpr float maxOffsetDb  = 5.0f;
                 const float peakDb     = 20.0f * std::log10 (std::max (peakKLin, 1.0e-6f));
                 const float rmsDb      = 10.0f * std::log10 (std::max (envMs,    1.0e-12f));
                 const float crestDb    = peakDb - rmsDb;
                 const float crestNorm  = std::clamp ((crestDb - crestLowDb)
                                                        / (crestHighDb - crestLowDb), 0.0f, 1.0f);
-                const float biasDb     = maxOffsetDb * params.voiceBias * crestNorm;
-                lastBiasDb             = biasDb;
-                const float effTarget  = params.targetLufs - biasDb;
+                const float biasTargetDb = maxOffsetDb * params.voiceBias * crestNorm;
+                const float biasC        = (biasTargetDb > lastBiasDb) ? biasAttCoef : biasRelCoef;
+                lastBiasDb               = biasC * lastBiasDb + (1.0f - biasC) * biasTargetDb;
+                const float effTarget    = params.targetLufs - lastBiasDb;
 
                 // Depth scales how much of the loudness error we correct.
                 // depth=1.0 → full leveling (output snaps to target).
@@ -184,6 +191,8 @@ private:
     float gateEnvMs  {1.0e-12f};
     float peakRelCoef{0};
     float peakKLin   {1.0e-6f};
+    float biasAttCoef{0};
+    float biasRelCoef{0};
 
     float attCoef    {0};
     float relCoef    {0};
