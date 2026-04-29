@@ -47,6 +47,7 @@ private:
     float currentGateLufs   {-55.0f};
     float currentMaxGain    {12.0f};
     float currentMaxCut     {-24.0f};
+    float currentVoiceBiasLu{5.0f};   // raw VBIAS knob value (LU offset target)
     bool  currentGateActive {false};
 
     // Peak meter ballistics (display-only, run in timerCallback at 30 Hz).

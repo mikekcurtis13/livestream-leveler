@@ -26,7 +26,7 @@ public:
         float gateLufs   = -45.0f;   // freeze below this loudness
         float gateHoldMs = 250.0f;   // once gated, stay gated at least this long
         float depth      = 1.0f;     // 0..1: how much of the loudness error to correct
-        float voiceBias  = 0.5f;     // 0..1: how much to lower target on high-crest content
+        float voiceBias  = 5.0f;     // 0..10 LU: max offset applied to AGC target on detected voice
     };
 
     void prepare (double sampleRate, int numChannels)
@@ -48,13 +48,13 @@ public:
         // across a phrase so the crest reading reflects the program, not the
         // last sample.
         peakRelCoef = (float) std::exp (-1.0 / (sampleRate * 0.500));  // ~500 ms
-        // Voice Bias smoothing — keeps the bias offset from chasing every
-        // momentary crest swing. Quicker rise than before so VBIAS actually
-        // reaches its working value during a sustained phrase; release a
-        // touch quicker too so the pastor isn't held quiet when the band
-        // re-enters.
-        biasAttCoef = (float) std::exp (-1.0 / (sampleRate * 1.0));    // ~1.0 s rising
-        biasRelCoef = (float) std::exp (-1.0 / (sampleRate * 0.8));    // ~0.8 s falling
+        // Voice Bias smoothing — fast attack so VBIAS reaches its working
+        // value within the first phrase, moderate release so a syllable gap
+        // or short breath doesn't drop the bias and force a re-ramp on the
+        // next phrase. Release stays short of 1.5 s so when the band comes
+        // back in, the pastor's bias clears in well under a bar.
+        biasAttCoef = (float) std::exp (-1.0 / (sampleRate * 0.4));    // ~0.4 s rising
+        biasRelCoef = (float) std::exp (-1.0 / (sampleRate * 1.2));    // ~1.2 s falling
 
         // Voice-detection band: 200 Hz – 4 kHz speech band, one-pole HP and LP
         // chained. Crest factor is computed inside this band so kick drums and
@@ -200,32 +200,49 @@ public:
             {
                 // Voice Bias: lower the effective target when the program is
                 // voice-dominant so a soloed pastor doesn't punch perceptually
-                // above the band at the same LUFS reading. Two features
-                // combine multiplicatively the way broadcast voice detectors
-                // gate dialnorm:
+                // above the band at the same LUFS reading. Two features:
                 //   1. Speech-band crest factor (peak vs RMS, 200–4000 Hz):
-                //      ~10–12 dB on music, ~15–16 dB on dialog.
-                //   2. Modulation depth at syllabic rates (~2–8 Hz): high on
-                //      speech, low on sustained music.
-                // Either one alone → low score. Both high → voice.
-                constexpr float crestLowDb   = 7.0f;    // measured: voice speech-band crest sits ~7–14 dB
-                constexpr float crestHighDb  = 10.0f;   // voice median 9.1 dB → full score around p65
-                constexpr float modLow       = 0.10f;   // measured: voice mod p10 0.30; music ~0.05–0.10
-                constexpr float modHigh      = 0.25f;   // voice median 0.51 → fully clipped at modNorm=1
-                constexpr float maxOffsetDb  = 12.0f;
+                //      voice runs ~7–14 dB; sparse music can also reach ~9 dB,
+                //      so crest alone is weak.
+                //   2. Modulation depth at syllabic rates (~2–8 Hz): voice
+                //      sits 0.30–0.50; music + sustained accompaniment caps
+                //      at ~0.18. Mod is the strong discriminator.
+                //
+                // Combiner: crest acts as a soft gate (clamp(cN * 3, 0, 1)),
+                // mod drives the strength once the gate is open. This matches
+                // the rationale "lean on mod as the gate" — once the gate is
+                // open (crest qualifies as voice-like), score = modNorm
+                // directly, which lets a typical voice file saturate the
+                // score. Music with high crest but low mod still scores 0.
+                //
+                // The Voice Bias knob is a literal LU offset (0..10): knob 5
+                // means "voice should sit 5 LU under target". Score = 1.0 on
+                // sustained dialog so the bias actually reaches the knob
+                // value rather than hanging halfway.
+                //
+                // Saturation thresholds calibrated to median voice features
+                // measured against a real reference: voice crest p25 ≈ 8 dB,
+                // mod p10 ≈ 0.37. The mod floor 0.18 sits exactly at the
+                // music ceiling — sustained accompaniment scores 0.
+                constexpr float crestLowDb   = 6.0f;    // soft gate floor
+                constexpr float crestHighDb  = 7.5f;    // gate fully open at crestNorm = 1/3 ≈ 6.5 dB
+                constexpr float modLow       = 0.18f;   // = music max; voice clears with margin
+                constexpr float modHigh      = 0.30f;   // saturate well below voice median (0.50)
                 float biasTargetDb = 0.0f;
                 if (params.voiceBias > 0.0f)
                 {
-                    const float peakDb     = 20.0f * std::log10 (std::max (bpPeakLin, 1.0e-6f));
-                    const float rmsDb      = 10.0f * std::log10 (std::max (bpMs,     1.0e-12f));
-                    const float crestDb    = peakDb - rmsDb;
-                    const float crestNorm  = std::clamp ((crestDb - crestLowDb)
-                                                           / (crestHighDb - crestLowDb), 0.0f, 1.0f);
-                    const float modNorm    = std::clamp ((modAvg - modLow)
-                                                           / (modHigh - modLow), 0.0f, 1.0f);
-                    const float voiceScore = crestNorm * modNorm;
-                    biasTargetDb = maxOffsetDb * params.voiceBias * voiceScore;
+                    const float peakDb    = 20.0f * std::log10 (std::max (bpPeakLin, 1.0e-6f));
+                    const float rmsDb     = 10.0f * std::log10 (std::max (bpMs,     1.0e-12f));
+                    const float crestDb   = peakDb - rmsDb;
+                    const float crestNorm = std::clamp ((crestDb - crestLowDb)
+                                                          / (crestHighDb - crestLowDb), 0.0f, 1.0f);
+                    const float modNorm   = std::clamp ((modAvg - modLow)
+                                                          / (modHigh - modLow), 0.0f, 1.0f);
+                    const float gate       = std::clamp (crestNorm * 3.0f, 0.0f, 1.0f);
+                    const float voiceScore = modNorm * gate;
+                    biasTargetDb = params.voiceBias * voiceScore;
                 }
+
                 // VBIAS = 0 short-circuits to a hard zero offset — no smoothing
                 // tail, no detector influence on the AGC target. Pull the knob
                 // to 0 and the perceptual layer is fully out of the chain.

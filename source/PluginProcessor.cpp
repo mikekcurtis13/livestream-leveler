@@ -188,7 +188,7 @@ void StreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, 
     // Adherence 0..10 → depth 0.0..1.0 (linear). Knob displays "8.0 (80%)" at
     // default, which matches a literal depth of 0.80.
     lp.depth      = juce::jlimit (0.0f, 1.0f, depth * 0.1f);
-    lp.voiceBias  = voiceBias * 0.1f;     // 0..10 → 0..1 perceptual offset scale
+    lp.voiceBias  = voiceBias;            // 0..10 LU offset directly (= max bias amount)
     leveler.setParams (lp);
 
     mkc::dsp::TruePeakLimiter::Params tpl;

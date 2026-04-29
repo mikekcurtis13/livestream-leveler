@@ -590,6 +590,30 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
                         juce::Rectangle<int> (kLufsBarX + kLufsBarW + 4, (int) ty - 8, kTrgtSpaceW - 6, 16),
                         juce::Justification::centredLeft);
         }
+
+        // VOX marker (teal) — sits at TRGT − VBIAS knob LU. Moves with the
+        // knob: at knob 5 it's 5 LU under TRGT, at knob 3 it's 3 LU under,
+        // and so on. This is the operator-set "where dialog should land"
+        // goal post. The VBIAS column meter shows the live amount of bias
+        // actually being applied (between 0 and the knob value). Drawn in
+        // teal (matching the VBIAS bar) so it stands off the cream LUFS
+        // fill — tan blended into the bar.
+        if (currentVoiceBiasLu > 0.1f)
+        {
+            const float vy = lufsToY (currentTargetLufs - currentVoiceBiasLu);
+            const float dashes[] = { 3.0f, 2.5f };
+            g.setColour (kCol_agcTeal.withAlpha (0.9f));
+            g.drawDashedLine (juce::Line<float> (lufsBar.getX() - 2.0f, vy,
+                                                  lufsBar.getRight() + 2.0f, vy),
+                              dashes, 2, 1.5f);
+
+            auto lf = sansFont (10.5f, true);
+            g.setColour (kCol_agcTeal);
+            g.setFont (lf);
+            g.drawText ("VOX",
+                        juce::Rectangle<int> (kLufsBarX + kLufsBarW + 4, (int) vy - 8, kTrgtSpaceW - 6, 16),
+                        juce::Justification::centredLeft);
+        }
     }
 
     // ── AGC floating bar ──────────────────────────────────────────────────
@@ -671,12 +695,12 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
         g.drawRect (rect, 1.0f);
     }
 
-    // ── VBIAS bar (tan, fills from top) ───────────────────────────────────
+    // ── VBIAS bar (teal, fills from top) ──────────────────────────────────
     {
-        constexpr float maxBiasDb = 12.0f;
+        constexpr float maxBiasDb = 10.0f;
         const float frac = juce::jlimit (0.0f, 1.0f, currentBiasDb / maxBiasDb);
         const auto vbiasStr = juce::String (currentBiasDb, 1);
-        const auto vbiasLabelCol = kCol_brandTan.brighter (0.35f);
+        const auto vbiasLabelCol = kCol_agcTeal;
         drawColLabel   (kVBiasColX, kThinColW, "VBIAS",  vbiasLabelCol);
         drawColReadout (kVBiasColX, kThinColW, vbiasStr, vbiasLabelCol);
 
@@ -692,7 +716,7 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
             juce::Path clip;
             clip.addRoundedRectangle (rect, 2.0f);
             g.reduceClipRegion (clip);
-            g.setColour (kCol_brandTan);
+            g.setColour (kCol_peakMid);
             g.fillRect (rect.withHeight (fillH));
         }
 
@@ -729,14 +753,12 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
         g.drawRoundedRectangle (rect, 2.0f, 1.0f);
     }
 
-    // ── PEAK ballistics meter (RMS deep teal + inst peak mid teal + hold) ─
+    // ── PEAK ballistics meter (RMS deep tan + inst peak tan + cream hold) ─
     {
         const bool clipping = peakHoldDb > 0.0f;
         const auto holdStr = juce::String (peakHoldDb, 1);
 
-        // brandTeal is too dark to read on the panel — use the brighter AGC
-        // teal for the column label so it pops against the well background.
-        const auto peakLabelCol = kCol_agcTeal;
+        const auto peakLabelCol = kCol_brandTan.brighter (0.35f);
         drawColLabel   (kPeakColX, kThinColW, "PEAK",  peakLabelCol);
         drawColReadout (kPeakColX, kThinColW, holdStr,
                         clipping ? kCol_brandCoral.brighter (0.25f) : peakLabelCol);
@@ -746,7 +768,7 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
         g.setColour (kCol_well);
         g.fillRoundedRectangle (rect, 2.0f);
 
-        // RMS fill (deep teal)
+        // RMS fill (deep tan)
         {
             const float ry = peakToY (rmsSmoothDb);
             const float fillH = (float) kBarBottomY - ry;
@@ -756,12 +778,12 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
                 juce::Path clip;
                 clip.addRoundedRectangle (rect, 2.0f);
                 g.reduceClipRegion (clip);
-                g.setColour (kCol_brandTeal);
+                g.setColour (kCol_brandTan.darker (0.45f));
                 g.fillRect (juce::Rectangle<float> (rect.getX(), ry, rect.getWidth(), fillH));
             }
         }
 
-        // Instant peak fill (mid teal) — drawn over RMS
+        // Instant peak fill (brand tan) — drawn over RMS
         {
             const float py = peakToY (currentPeakDb);
             const float fillH = (float) kBarBottomY - py;
@@ -771,12 +793,12 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
                 juce::Path clip;
                 clip.addRoundedRectangle (rect, 2.0f);
                 g.reduceClipRegion (clip);
-                g.setColour (kCol_peakMid);
+                g.setColour (kCol_brandTan);
                 g.fillRect (juce::Rectangle<float> (rect.getX(), py, rect.getWidth(), fillH));
             }
         }
 
-        // Peak hold line — cream by default, coral if held above 0 dBFS
+        // Peak hold line — cream reads cleanly on tan; coral when held above 0
         {
             const float hy = peakToY (peakHoldDb);
             g.setColour (clipping ? kCol_brandCoral : kCol_brandCream);
@@ -1024,10 +1046,11 @@ void StreamLevelerEditor::timerCallback()
     const float lvl = proc.getLevelerGrDb();
     const float vb  = proc.getVoiceBiasDb();
     const float lim = proc.getLimiterGrDb();
-    const float tg  = proc.apvts.getRawParameterValue ("target") ->load();
-    const float gt  = proc.apvts.getRawParameterValue ("gate")   ->load();
-    const float mb  = proc.apvts.getRawParameterValue ("maxGain")->load();
-    const float mc  = proc.apvts.getRawParameterValue ("maxCut") ->load();
+    const float tg  = proc.apvts.getRawParameterValue ("target")   ->load();
+    const float gt  = proc.apvts.getRawParameterValue ("gate")     ->load();
+    const float mb  = proc.apvts.getRawParameterValue ("maxGain")  ->load();
+    const float mc  = proc.apvts.getRawParameterValue ("maxCut")   ->load();
+    const float vbk = proc.apvts.getRawParameterValue ("voiceBias")->load();
     const bool  ga  = proc.isGateActive();
 
     // Peak-hold ballistics: instant attack, 1.5s hold, 12 dB/s decay.
@@ -1055,8 +1078,9 @@ void StreamLevelerEditor::timerCallback()
      || std::abs (lim - currentLimGr)      > 0.05f
      || std::abs (tg  - currentTargetLufs) > 0.01f
      || std::abs (gt  - currentGateLufs)   > 0.01f
-     || std::abs (mb  - currentMaxGain)    > 0.01f
-     || std::abs (mc  - currentMaxCut)     > 0.01f
+     || std::abs (mb  - currentMaxGain)     > 0.01f
+     || std::abs (mc  - currentMaxCut)      > 0.01f
+     || std::abs (vbk - currentVoiceBiasLu) > 0.01f
      || ga != currentGateActive
      // Always repaint while peak hold is decaying so the line moves smoothly.
      || peakHoldTimer > 0.0f)
@@ -1071,6 +1095,7 @@ void StreamLevelerEditor::timerCallback()
         currentGateLufs   = gt;
         currentMaxGain    = mb;
         currentMaxCut     = mc;
+        currentVoiceBiasLu = vbk;
         currentGateActive = ga;
         repaint();
     }
