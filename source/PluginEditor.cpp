@@ -311,7 +311,7 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
         g.setColour (kCol_meterBg);
         g.fillRect (rect);
 
-        constexpr float maxBiasDb = 6.0f;   // matches AGC's max perceptual offset
+        constexpr float maxBiasDb = 10.0f;  // matches AGC's max perceptual offset
         const float fillH = juce::jlimit (0.0f, 1.0f, currentBiasDb / maxBiasDb)
                           * rect.getHeight();
         g.setColour (kCol_curve);
@@ -329,7 +329,7 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
         g.setColour (kCol_meterBg);
         g.fillRect (rect);
 
-        constexpr float maxGrDb = 6.0f;
+        constexpr float maxGrDb = 10.0f;
         const float fillH = juce::jlimit (0.0f, 1.0f, currentLimGr / maxGrDb)
                           * rect.getHeight();
         g.setColour (kCol_limiter);
