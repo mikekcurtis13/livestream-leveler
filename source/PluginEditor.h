@@ -45,6 +45,7 @@ private:
     float currentGateLufs   {-55.0f};
     float currentMaxGain    {12.0f};
     float currentMaxCut     {-24.0f};
+    bool  currentGateActive {false};
 
     enum class Drag { None, Target, Gate };
     Drag  activeDrag {Drag::None};

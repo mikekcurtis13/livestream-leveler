@@ -43,6 +43,7 @@ public:
     float getVoiceBiasDb()   const noexcept { return voiceBiasDb.load (std::memory_order_relaxed); }
     float getLimiterGrDb()   const noexcept { return limiterGrDb.load (std::memory_order_relaxed); }
     float getOutputPeakDb()  const noexcept { return outputPeakDb.load(std::memory_order_relaxed); }
+    bool  isGateActive()     const noexcept { return gateActive.load (std::memory_order_relaxed); }
 
 private:
     void processInternal (juce::AudioBuffer<float>&, bool isBypassed);
@@ -56,6 +57,7 @@ private:
     std::atomic<float> voiceBiasDb  {0.0f};
     std::atomic<float> limiterGrDb  {0.0f};
     std::atomic<float> outputPeakDb {-100.0f};
+    std::atomic<bool>  gateActive   {false};
 
     // Slow-decay peak hold for the True Peak readout (audio thread only).
     float heldPeakDb {-100.0f};

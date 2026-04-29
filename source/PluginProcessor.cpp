@@ -54,7 +54,7 @@ StreamLevelerProcessor::createLayout()
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pMaxCut, 1 }, "Max Cut",
-        juce::NormalisableRange<float>(-48.0f, 0.0f, 0.1f), -24.0f));
+        juce::NormalisableRange<float>(-36.0f, 0.0f, 0.1f), -24.0f));
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pDepth, 1 }, "Pressure",
@@ -208,6 +208,7 @@ void StreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, 
     const float lvlGr = leveler.process (io, numSamples);
     levelerGrDb.store (lvlGr, std::memory_order_relaxed);
     voiceBiasDb.store (leveler.getLastBiasDb(), std::memory_order_relaxed);
+    gateActive .store (leveler.isGated(),       std::memory_order_relaxed);
 
     // Output trim before the brickwall so the user can pull headroom.
     if (std::abs (outTrim) > 1.0e-6f)

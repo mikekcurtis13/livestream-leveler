@@ -19,19 +19,19 @@ namespace
     constexpr float kLufsBottom = -60.0f;    // bottom of meter scale
 
     // Meter geometry (within getLocalBounds()).
-    constexpr int kMeterTopY        = 120;
-    constexpr int kMeterBottomY     = 400;
-    constexpr int kLufsBarX         = 28;
+    constexpr int kMeterTopY        = 72;
+    constexpr int kMeterBottomY     = 380;
+    constexpr int kLufsBarX         = 38;
     constexpr int kLufsBarW         = 50;
-    constexpr int kGateMarkerCx     = 14;        // left of LUFS bar (extra padding)
-    constexpr int kTargetMarkerCx   = 94;        // right of LUFS bar (extra padding)
-    constexpr int kAgcTabX          = 110;
+    constexpr int kGateMarkerCx     = 24;        // left of LUFS bar (extra padding)
+    constexpr int kTargetMarkerCx   = 104;       // right of LUFS bar (extra padding)
+    constexpr int kAgcTabX          = 120;
     constexpr int kAgcTabW          = 12;
-    constexpr int kCurveBarX        = 134;
+    constexpr int kCurveBarX        = 150;
     constexpr int kCurveBarW        = 14;
-    constexpr int kLimBarX          = 158;
+    constexpr int kLimBarX          = 180;
     constexpr int kLimBarW          = 14;
-    constexpr int kColLabelW        = 26;
+    constexpr int kColLabelW        = 28;
 
     // mkc brand palette
     const auto kCol_brandTeal   = juce::Colour::fromRGB (0x01, 0x41, 0x4c);  // #01414c
@@ -66,6 +66,36 @@ namespace
             setColour (juce::ToggleButton::textColourId,           kCol_brandCream);
             setColour (juce::ToggleButton::tickColourId,           kCol_brandCoral);
             setColour (juce::ToggleButton::tickDisabledColourId,   kCol_brandCream.withAlpha (0.35f));
+        }
+
+        // Coral pill: filled when bypassed, outlined when active.
+        // The active label says "BYPASSED" so the dry passthrough state is
+        // unmistakable at a glance.
+        void drawToggleButton (juce::Graphics& g, juce::ToggleButton& b,
+                               bool shouldDrawButtonAsHighlighted,
+                               bool shouldDrawButtonAsDown) override
+        {
+            const auto bounds = b.getLocalBounds().toFloat().reduced (1.0f);
+            const float radius = bounds.getHeight() * 0.5f;
+            const bool  on     = b.getToggleState();
+
+            const auto fill   = on ? kCol_brandCoral
+                                   : kCol_brandCoral.withAlpha (0.18f);
+            const auto stroke = kCol_brandCoral;
+            const auto text   = on ? kCol_brandCream : kCol_brandCoral;
+
+            if (shouldDrawButtonAsDown)        g.setColour (fill.darker (0.15f));
+            else if (shouldDrawButtonAsHighlighted) g.setColour (fill.brighter (0.10f));
+            else                               g.setColour (fill);
+            g.fillRoundedRectangle (bounds, radius);
+
+            g.setColour (stroke);
+            g.drawRoundedRectangle (bounds, radius, 1.6f);
+
+            g.setColour (text);
+            g.setFont (juce::FontOptions (13.0f).withStyle ("Bold"));
+            g.drawText (on ? "BYPASSED" : "BYPASS", bounds.toNearestInt(),
+                        juce::Justification::centred);
         }
     };
 
@@ -146,8 +176,8 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
 
     // ---------- Title ----------
     g.setColour (kCol_textBright);
-    g.setFont (juce::FontOptions (18.0f).withStyle ("Bold"));
-    g.drawText ("Stream Leveler", getLocalBounds().removeFromTop (32),
+    g.setFont (juce::FontOptions (24.0f).withStyle ("Bold"));
+    g.drawText ("Stream Leveler", getLocalBounds().removeFromTop (40),
                 juce::Justification::centred);
 
     // ---------- Top readouts (PEAK + LUFS) ----------
@@ -161,22 +191,24 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
     auto drawReadout = [&] (juce::Rectangle<int> r, const juce::String& label, const juce::String& value)
     {
         g.setColour (kCol_meterBg);
-        g.fillRoundedRectangle (r.toFloat(), 3.0f);
-        g.setColour (kCol_textBright);
-        g.setFont (juce::FontOptions (16.0f).withStyle ("Bold"));
-        g.drawText (value, r, juce::Justification::centred);
+        g.fillRoundedRectangle (r.toFloat(), 4.0f);
+
+        auto labelArea = r.removeFromTop (12);
         g.setColour (kCol_textDim);
-        g.setFont (9.0f);
-        // Allow the label to extend beyond the box width so longer names ("TRUE PEAK") fit.
-        g.drawText (label, juce::Rectangle<int>(r.getX() - 12, r.getBottom(),
-                                                r.getWidth() + 24, 12),
-                    juce::Justification::centred);
+        g.setFont (juce::FontOptions (9.5f).withStyle ("Bold"));
+        g.drawText (label, labelArea, juce::Justification::centred);
+
+        g.setColour (kCol_textBright);
+        g.setFont (juce::FontOptions (18.0f).withStyle ("Bold"));
+        g.drawText (value, r, juce::Justification::centred);
     };
 
-    // Stacked vertically in the LUFS-bar x range so the floating AGC tab can
-    // extend up freely without colliding with the readout text.
-    drawReadout (juce::Rectangle<int>(14, 32, 64, 20), "TRUE PEAK", peakStr);
-    drawReadout (juce::Rectangle<int>(14, 76, 64, 20), "LUFS",      lufsStr);
+    // Side-by-side: LUFS centered over the main LUFS bar, TRUE PEAK centered
+    // over the VBIAS/LIM pair (the AGC tab gets the live numeric below).
+    // Label sits inside the box at the top so each readout fits in the strip
+    // between the title and the meter top.
+    drawReadout (juce::Rectangle<int>(27,  20, 72, 32), "LUFS",      lufsStr);
+    drawReadout (juce::Rectangle<int>(136, 20, 72, 32), "TRUE PEAK", peakStr);
 
     // ---------- LUFS bar ----------
     const juce::Rectangle<float> lufsBar ((float) kLufsBarX, (float) kMeterTopY,
@@ -208,6 +240,15 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
     {
         const float y  = lufsToY (currentGateLufs);
         const float cx = (float) kGateMarkerCx;
+
+        // When the gate is active, wash the LUFS-bar region below the
+        // threshold with a translucent sage tint. The audio is "submerged"
+        // under the line and the AGC integrator is frozen.
+        if (currentGateActive)
+        {
+            g.setColour (kCol_gate.withAlpha (0.35f));
+            g.fillRect (lufsBar.withTop (y));
+        }
 
         const float dashes[] = { 4.0f, 3.0f };
         g.setColour (kCol_gate);
@@ -253,11 +294,10 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
 
         const float gainDb = -currentLvlGr;   // +ve = AGC boosting, -ve = cutting
 
-        // The AGC tab is allowed to extend above the LUFS meter top (up to just
-        // below the title bar) and below the meter bottom — its scale is the
-        // AGC's own ±dB range, not the LUFS scale.
-        constexpr float kAgcTopBound    = 38.0f;     // just under title
-        constexpr float kAgcBottomBound = 408.0f;    // just under meter labels area
+        // AGC tab is clamped to the meter rectangle so it can't pop into the
+        // readout strip above or the column-labels below at extreme settings.
+        constexpr float kAgcTopBound    = (float) kMeterTopY;
+        constexpr float kAgcBottomBound = (float) kMeterBottomY;
 
         const float boostTop  = juce::jmax (kAgcTopBound,
                                             targetY - currentMaxGain * pixelsPerDb);
@@ -311,7 +351,7 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
         g.setColour (kCol_meterBg);
         g.fillRect (rect);
 
-        constexpr float maxBiasDb = 10.0f;  // matches AGC's max perceptual offset
+        constexpr float maxBiasDb = 12.0f;  // matches AGC's max perceptual offset
         const float fillH = juce::jlimit (0.0f, 1.0f, currentBiasDb / maxBiasDb)
                           * rect.getHeight();
         g.setColour (kCol_curve);
@@ -329,7 +369,7 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
         g.setColour (kCol_meterBg);
         g.fillRect (rect);
 
-        constexpr float maxGrDb = 10.0f;
+        constexpr float maxGrDb = 12.0f;
         const float fillH = juce::jlimit (0.0f, 1.0f, currentLimGr / maxGrDb)
                           * rect.getHeight();
         g.setColour (kCol_limiter);
@@ -347,9 +387,9 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
         const int cx = colX + colW / 2;
         const int textX = cx - kColLabelW / 2;
 
-        g.setFont (9.0f);
-        g.setColour (kCol_textDim);
-        g.drawText (name, textX, labelY, kColLabelW, 12, juce::Justification::centred);
+        g.setFont (juce::FontOptions (11.0f).withStyle ("Bold"));
+        g.setColour (kCol_textBright);
+        g.drawText (name, textX, labelY, kColLabelW, 13, juce::Justification::centred);
 
         const juce::String s = bipolar
             ? (std::abs (value) < 0.05f
@@ -357,9 +397,9 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
                   : juce::String (value >= 0.0f ? "+" : "") + juce::String (value, 1))
             : juce::String (value, 1);
 
-        g.setFont (10.0f);
+        g.setFont (11.5f);
         g.setColour (kCol_textBright);
-        g.drawText (s, textX, labelY + 12, kColLabelW, 12, juce::Justification::centred);
+        g.drawText (s, textX, labelY + 13, kColLabelW, 14, juce::Justification::centred);
     };
 
     drawColumn (kAgcTabX,   kAgcTabW,   "AGC",   -currentLvlGr, true);
@@ -372,7 +412,7 @@ void StreamLevelerEditor::resized()
     constexpr int knobW   = 110;
     constexpr int knobH   = 130;
     constexpr int spacing = 10;
-    constexpr int leftX   = 194;
+    constexpr int leftX   = 216;
     constexpr int row1Y   = 90;
     const     int row2Y   = row1Y + knobH + 30;
 
@@ -390,7 +430,7 @@ void StreamLevelerEditor::resized()
     ceilingKnob .setBounds (x, row2Y, knobW, knobH); x += knobW + spacing;
     outTrimKnob .setBounds (x, row2Y, knobW, knobH);
 
-    bypassButton.setBounds (getWidth() - 110, getHeight() - 32, 100, 24);
+    bypassButton.setBounds (getWidth() - 144, getHeight() - 50, 128, 34);
 }
 
 void StreamLevelerEditor::mouseMove (const juce::MouseEvent& e)
@@ -473,6 +513,7 @@ void StreamLevelerEditor::timerCallback()
     const float gt  = proc.apvts.getRawParameterValue ("gate")   ->load();
     const float mb  = proc.apvts.getRawParameterValue ("maxGain")->load();
     const float mc  = proc.apvts.getRawParameterValue ("maxCut") ->load();
+    const bool  ga  = proc.isGateActive();
 
     if (std::abs (l   - currentLufs)       > 0.05f
      || std::abs (pk  - currentPeakDb)     > 0.05f
@@ -482,7 +523,8 @@ void StreamLevelerEditor::timerCallback()
      || std::abs (tg  - currentTargetLufs) > 0.01f
      || std::abs (gt  - currentGateLufs)   > 0.01f
      || std::abs (mb  - currentMaxGain)    > 0.01f
-     || std::abs (mc  - currentMaxCut)     > 0.01f)
+     || std::abs (mc  - currentMaxCut)     > 0.01f
+     || ga != currentGateActive)
     {
         currentLufs       = l;
         currentPeakDb     = pk;
@@ -493,6 +535,7 @@ void StreamLevelerEditor::timerCallback()
         currentGateLufs   = gt;
         currentMaxGain    = mb;
         currentMaxCut     = mc;
+        currentGateActive = ga;
         repaint();
     }
 }
