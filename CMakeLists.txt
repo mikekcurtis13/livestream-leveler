@@ -40,6 +40,16 @@ target_sources(StreamLeveler PRIVATE
     source/PluginEditor.cpp
 )
 
+juce_add_binary_data(StreamLevelerAssets SOURCES
+    resources/mkc_logo.png
+    resources/fonts/DMSansRegular.ttf
+    resources/fonts/DMSansMedium.ttf
+    resources/fonts/DMSansBold.ttf
+    resources/fonts/DMMonoRegular.ttf
+    resources/fonts/DMMonoMedium.ttf
+    resources/fonts/CormorantGaramond.ttf
+)
+
 target_include_directories(StreamLeveler PRIVATE source)
 
 target_compile_definitions(StreamLeveler PRIVATE
@@ -50,6 +60,7 @@ target_compile_definitions(StreamLeveler PRIVATE
 )
 
 target_link_libraries(StreamLeveler PRIVATE
+    StreamLevelerAssets
     juce::juce_audio_utils
     juce::juce_dsp
     juce::juce_audio_plugin_client

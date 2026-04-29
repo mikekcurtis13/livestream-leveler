@@ -38,15 +38,15 @@ StreamLevelerProcessor::createLayout()
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pTarget, 1 }, "Target LUFS",
-        juce::NormalisableRange<float>(-24.0f, -8.0f, 0.1f), -16.0f));
+        juce::NormalisableRange<float>(-32.0f, -8.0f, 0.1f), -16.0f));
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pSpeed, 1 }, "Speed",
-        juce::NormalisableRange<float>(1.0f, 10.0f, 0.1f), 5.0f));
+        juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 5.0f));
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pGate, 1 }, "Gate",
-        juce::NormalisableRange<float>(-70.0f, 0.0f, 0.5f), -45.0f));
+        juce::NormalisableRange<float>(-60.0f, -20.0f, 0.5f), -55.0f));
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pMaxGain, 1 }, "Max Boost",
@@ -54,11 +54,11 @@ StreamLevelerProcessor::createLayout()
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pMaxCut, 1 }, "Max Cut",
-        juce::NormalisableRange<float>(-36.0f, 0.0f, 0.1f), -24.0f));
+        juce::NormalisableRange<float>(-48.0f, 0.0f, 0.1f), -24.0f));
 
     layout.add (std::make_unique<FParam>(
-        juce::ParameterID { pDepth, 1 }, "Pressure",
-        juce::NormalisableRange<float>(1.0f, 10.0f, 0.1f), 5.0f));
+        juce::ParameterID { pDepth, 1 }, "Adherence",
+        juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 8.0f));
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pVoiceBias, 1 }, "Voice Bias",
@@ -66,11 +66,11 @@ StreamLevelerProcessor::createLayout()
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pCeiling, 1 }, "True Peak",
-        juce::NormalisableRange<float>(-6.0f, 0.0f, 0.05f), -1.0f));
+        juce::NormalisableRange<float>(-6.0f, -0.5f, 0.05f), -1.0f));
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pOutTrim, 1 }, "Output Trim",
-        juce::NormalisableRange<float>(-24.0f, 12.0f, 0.1f), 0.0f));
+        juce::NormalisableRange<float>(-12.0f, 12.0f, 0.1f), 0.0f));
 
     layout.add (std::make_unique<BParam>(
         juce::ParameterID { pBypass, 1 }, "Bypass", false));
@@ -82,7 +82,8 @@ void StreamLevelerProcessor::prepareToPlay (double sampleRate, int blockSize)
 {
     leveler.prepare (sampleRate, 2);
     limiter .prepare (sampleRate, 2, blockSize);
-    meter   .prepare (sampleRate, 2);
+    momentaryMeter.prepare (sampleRate, 2, 0.4);
+    shortTermMeter.prepare (sampleRate, 2, 3.0);
     heldPeakDb = -100.0f;
 
     dryDelayLength = std::max (1, limiter.getLatencySamples());
@@ -184,13 +185,9 @@ void StreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, 
     lp.maxBoostDb = maxGain;
     lp.maxCutDb   = std::abs (maxCut);   // param is signed (-48..0), AGC needs magnitude
     lp.gateLufs   = gateLufs;
-    // Pressure 1..10 → depth 0.10..1.00, piecewise-linear:
-    //   1..5  → 0.10..0.75   (broad "looser leveling" region on the lower half)
-    //   5..10 → 0.75..1.00   (precise corrective region spread across the upper half)
-    // Default knob 5 lands at 0.75 — most useful working point gets the most knob travel.
-    lp.depth      = (depth <= 5.0f)
-                       ? juce::jmap (depth, 1.0f, 5.0f,  0.10f, 0.75f)
-                       : juce::jmap (depth, 5.0f, 10.0f, 0.75f, 1.00f);
+    // Adherence 0..10 → depth 0.0..1.0 (linear). Knob displays "8.0 (80%)" at
+    // default, which matches a literal depth of 0.80.
+    lp.depth      = juce::jlimit (0.0f, 1.0f, depth * 0.1f);
     lp.voiceBias  = voiceBias * 0.1f;     // 0..10 → 0..1 perceptual offset scale
     leveler.setParams (lp);
 
@@ -268,7 +265,8 @@ void StreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, 
     outputPeakDb.store (heldPeakDb, std::memory_order_relaxed);
 
     const float* metIn[2] = { buffer.getReadPointer (0), buffer.getReadPointer (1) };
-    meter.process (metIn, numSamples);
+    momentaryMeter.process (metIn, numSamples);
+    shortTermMeter.process (metIn, numSamples);
 }
 
 void StreamLevelerProcessor::getStateInformation (juce::MemoryBlock& destData)

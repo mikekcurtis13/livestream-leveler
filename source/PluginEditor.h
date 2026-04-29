@@ -23,20 +23,22 @@ private:
 
     StreamLevelerProcessor& proc;
     std::unique_ptr<juce::LookAndFeel> brandLnF;
+    juce::Image logoImage;
 
-    juce::Slider inTrimKnob, targetKnob, speedKnob, gateKnob,
-                 maxBoostKnob, maxCutKnob, depthKnob, voiceBiasKnob, ceilingKnob, outTrimKnob;
-    juce::Label  inTrimLbl,  targetLbl,  speedLbl,  gateLbl,
-                 maxBoostLbl, maxCutLbl, depthLbl, voiceBiasLbl, ceilingLbl, outTrimLbl;
+    juce::Slider inTrimKnob, targetKnob, maxBoostKnob, maxCutKnob, outTrimKnob;
+    juce::Slider voiceBiasKnob, speedKnob, depthKnob, gateKnob, ceilingKnob;
+    juce::Label  inTrimLbl,  targetLbl,  maxBoostLbl, maxCutLbl, outTrimLbl;
+    juce::Label  voiceBiasLbl, speedLbl, depthLbl, gateLbl, ceilingLbl;
     juce::ToggleButton bypassButton { "Bypass" };
 
     using SAttach = juce::AudioProcessorValueTreeState::SliderAttachment;
     using BAttach = juce::AudioProcessorValueTreeState::ButtonAttachment;
-    std::unique_ptr<SAttach> inTrimAtt, targetAtt, speedAtt, gateAtt,
-                             maxBoostAtt, maxCutAtt, depthAtt, voiceBiasAtt, ceilingAtt, outTrimAtt;
+    std::unique_ptr<SAttach> inTrimAtt, targetAtt, maxBoostAtt, maxCutAtt, outTrimAtt;
+    std::unique_ptr<SAttach> voiceBiasAtt, speedAtt, depthAtt, gateAtt, ceilingAtt;
     std::unique_ptr<BAttach> bypassAtt;
 
-    float currentLufs       {-100.0f};
+    float currentLufs       {-100.0f};   // short-term (3 s) — drives bar fill + AGC reference
+    float currentLufsM      {-100.0f};   // momentary  (400 ms) — drives the M hero readout
     float currentPeakDb     {-100.0f};
     float currentLvlGr      {0.0f};
     float currentBiasDb     {0.0f};
@@ -46,6 +48,11 @@ private:
     float currentMaxGain    {12.0f};
     float currentMaxCut     {-24.0f};
     bool  currentGateActive {false};
+
+    // Peak meter ballistics (display-only, run in timerCallback at 30 Hz).
+    float peakHoldDb     {-24.0f};
+    float peakHoldTimer  {0.0f};
+    float rmsSmoothDb    {-24.0f};
 
     enum class Drag { None, Target, Gate };
     Drag  activeDrag {Drag::None};

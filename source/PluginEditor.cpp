@@ -1,166 +1,381 @@
 #include "PluginEditor.h"
 
+#include <BinaryData.h>
+
 namespace
 {
-    void styleKnob (juce::Slider& s)
-    {
-        s.setSliderStyle  (juce::Slider::RotaryHorizontalVerticalDrag);
-        s.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 64, 18);
-    }
-
-    void styleLabel (juce::Label& l, juce::Component& target, const juce::String& text)
-    {
-        l.setText (text, juce::dontSendNotification);
-        l.setJustificationType (juce::Justification::centred);
-        l.attachToComponent (&target, false);
-    }
-
-    constexpr float kLufsTop    = 0.0f;      // top of meter scale (0 dBFS)
-    constexpr float kLufsBottom = -60.0f;    // bottom of meter scale
-
-    // Meter geometry (within getLocalBounds()).
-    constexpr int kMeterTopY        = 72;
-    constexpr int kMeterBottomY     = 380;
-    constexpr int kLufsBarX         = 38;
-    constexpr int kLufsBarW         = 50;
-    constexpr int kGateMarkerCx     = 24;        // left of LUFS bar (extra padding)
-    constexpr int kTargetMarkerCx   = 104;       // right of LUFS bar (extra padding)
-    constexpr int kAgcTabX          = 120;
-    constexpr int kAgcTabW          = 12;
-    constexpr int kCurveBarX        = 150;
-    constexpr int kCurveBarW        = 14;
-    constexpr int kLimBarX          = 180;
-    constexpr int kLimBarW          = 14;
-    constexpr int kColLabelW        = 28;
-
-    // mkc brand palette
+    // ── Brand palette (matches handoff design tokens) ──────────────────────
     const auto kCol_brandTeal   = juce::Colour::fromRGB (0x01, 0x41, 0x4c);  // #01414c
     const auto kCol_brandCoral  = juce::Colour::fromRGB (0xe5, 0x5a, 0x53);  // #e55a53
     const auto kCol_brandSage   = juce::Colour::fromRGB (0x83, 0xad, 0xa3);  // #83ada3
     const auto kCol_brandTan    = juce::Colour::fromRGB (0xa1, 0x8d, 0x6c);  // #a18d6c
     const auto kCol_brandCream  = juce::Colour::fromRGB (0xec, 0xe3, 0xd2);  // #ece3d2
+    const auto kCol_agcTeal     = juce::Colour::fromRGB (0x2a, 0xab, 0xbd);  // #2aabbd
+    const auto kCol_peakMid     = juce::Colour::fromRGB (0x0f, 0x68, 0x78);  // #0f6878
+    const auto kCol_gateBright  = juce::Colour::fromRGB (0xb0, 0xd8, 0xd0);  // brightened sage
+    const auto kCol_nearBlack   = juce::Colour::fromRGB (0x08, 0x0e, 0x10);  // window bg
+    const auto kCol_well        = juce::Colour::fromRGB (0x05, 0x0b, 0x0d);  // panel bg
+    const auto kCol_deepBlack   = juce::Colour::fromRGB (0x04, 0x07, 0x09);  // knob center / readout bg
 
-    const auto kCol_panel       = kCol_brandTeal;
-    const auto kCol_meterBg     = juce::Colour::fromRGB (0x01, 0x28, 0x30);  // darker teal
-    const auto kCol_meterEdge   = kCol_brandCream.withAlpha (0.25f);
-    const auto kCol_lufsFill    = kCol_brandCream;
-    const auto kCol_target      = kCol_brandCoral;
-    const auto kCol_gate        = kCol_brandSage;
-    const auto kCol_curve       = kCol_brandTan;
-    const auto kCol_limiter     = juce::Colour::fromRGB (0xe8, 0x40, 0x38);  // hotter coral
-    const auto kCol_textDim     = kCol_brandCream.withAlpha (0.55f);
-    const auto kCol_textBright  = kCol_brandCream;
-    const auto kCol_tickLabel   = kCol_brandSage;                            // readable on both fill and bg
+    const auto kCol_border      = kCol_brandCream.withAlpha (0.15f);
+    const auto kCol_dimText     = kCol_brandCream.withAlpha (0.42f);
+    const auto kCol_midText     = kCol_brandCream.withAlpha (0.65f);
+    const auto kCol_knobLabel   = kCol_brandCream.withAlpha (0.72f);
 
-    struct BrandLookAndFeel : juce::LookAndFeel_V4
+    // ── LUFS scale ─────────────────────────────────────────────────────────
+    constexpr float kLufsTop    = 0.0f;
+    constexpr float kLufsBottom = -60.0f;
+
+    // ── Layout constants ──────────────────────────────────────────────────
+    constexpr int kWinW = 960;
+    constexpr int kWinH = 580;
+
+    constexpr int kHeaderH      = 64;
+    constexpr int kPadX         = 22;
+
+    constexpr int kMeterPanelX  = 14;
+    constexpr int kMeterPanelY  = 74;
+    constexpr int kMeterPanelW  = 270;
+    constexpr int kMeterPanelB  = 14;     // bottom margin
+
+    constexpr int kKnobAreaX    = 294;
+    constexpr int kKnobAreaY    = 74;
+    constexpr int kKnobAreaR    = 14;     // right margin
+    constexpr int kKnobAreaB    = 14;     // bottom margin
+    constexpr int kRowGap       = 12;
+    constexpr int kHeaderBarH   = 28;
+
+    constexpr int kBarH         = 300;
+    constexpr int kBarTopOffset = 76;     // panel top → banner (28) + col label (15) + readout (16) + gaps
+    constexpr int kBarTopY      = kMeterPanelY + kBarTopOffset;
+    constexpr int kBarBottomY   = kBarTopY + kBarH;
+
+    constexpr int kThinBarW     = 14;
+    constexpr int kLufsTickW    = 26;
+    constexpr int kLufsBarW     = 44;
+
+    // Meter panel inner = 270 - 12 = 258.
+    //   GATE label / tick strip    20 .. 46    (26 wide)
+    //   LUFS bar                   46 .. 90    (44 wide)
+    //   TRGT label space           90 .. 122   (32 wide)
+    //   AGC col                   122 .. 154   (32 wide)
+    //   VBIAS col                 160 .. 192
+    //   LIM col                   198 .. 230
+    //   PEAK col                  236 .. 268   (panel right edge = 278)
+    constexpr int kPanelPadL    = 6;
+    constexpr int kInnerLeft    = kMeterPanelX + kPanelPadL;     // 20
+    constexpr int kColGroupX    = kInnerLeft;                    // 20
+
+    constexpr int kColGap       = 6;
+    constexpr int kLufsColW     = kLufsTickW + kLufsBarW;        // 70
+    constexpr int kThinColW     = 32;
+    constexpr int kTrgtSpaceW   = 32;
+
+    constexpr int kLufsColX     = kColGroupX;                                     // 20
+    constexpr int kLufsTickX    = kLufsColX;                                      // 20
+    constexpr int kLufsBarX     = kLufsTickX + kLufsTickW;                        // 46
+
+    constexpr int kAgcColX      = kLufsBarX + kLufsBarW + kTrgtSpaceW;            // 122
+    constexpr int kVBiasColX    = kAgcColX + kThinColW + kColGap;                 // 160
+    constexpr int kLimColX      = kVBiasColX + kThinColW + kColGap;               // 198
+    constexpr int kPeakColX     = kLimColX + kThinColW + kColGap;                 // 236
+
+    // Bars are centered within each thin column.
+    constexpr int kAgcBarX      = kAgcColX   + (kThinColW - kThinBarW) / 2;       // 131
+    constexpr int kVBiasBarX    = kVBiasColX + (kThinColW - kThinBarW) / 2;       // 169
+    constexpr int kLimBarX      = kLimColX   + (kThinColW - kThinBarW) / 2;       // 207
+    constexpr int kPeakBarX     = kPeakColX  + (kThinColW - kThinBarW) / 2;       // 245
+
+    constexpr int kColTopY      = kMeterPanelY + kHeaderBarH + 8;  // below the "METERS" banner
+    constexpr int kReadoutY     = kColTopY;
+    constexpr int kReadoutH     = 16;
+    constexpr int kLabelLineH   = 15;
+
+    // Marker hit area — centered on marker Y, 26 wide × 18 tall.
+    constexpr int kGateMarkerCx   = kLufsBarX - 8;
+    constexpr int kTargetMarkerCx = kLufsBarX + kLufsBarW + 8;
+
+    // Peak meter scale: -24 .. 0 dBFS
+    constexpr float kPeakTop    = 0.0f;
+    constexpr float kPeakBottom = -24.0f;
+
+    // ── Helpers ────────────────────────────────────────────────────────────
+    inline float lufsToY (float lufs)
     {
-        BrandLookAndFeel()
+        const float clamped = juce::jlimit (kLufsBottom, kLufsTop, lufs);
+        return juce::jmap (clamped, kLufsBottom, kLufsTop,
+                           (float) kBarBottomY, (float) kBarTopY);
+    }
+
+    inline float yToLufs (float y)
+    {
+        const float clamped = juce::jlimit ((float) kBarTopY, (float) kBarBottomY, y);
+        return juce::jmap (clamped, (float) kBarBottomY, (float) kBarTopY,
+                           kLufsBottom, kLufsTop);
+    }
+
+    inline float peakToY (float pkDb)
+    {
+        const float clamped = juce::jlimit (kPeakBottom, kPeakTop, pkDb);
+        return juce::jmap (clamped, kPeakBottom, kPeakTop,
+                           (float) kBarBottomY, (float) kBarTopY);
+    }
+
+    inline juce::Rectangle<float> markerHitArea (float cx, float markerY)
+    {
+        return { cx - 13.0f, markerY - 9.0f, 26.0f, 18.0f };
+    }
+
+    // ── Embedded font typefaces ────────────────────────────────────────────
+    // Loaded once from BinaryData on first editor construction. Static so any
+    // subsequent editor instance reuses the same Typeface (cheap to share).
+    juce::Typeface::Ptr g_sansReg, g_sansMed, g_sansBold;
+    juce::Typeface::Ptr g_monoReg, g_monoMed;
+    juce::Typeface::Ptr g_serif;
+
+    void ensureFontsLoaded()
+    {
+        if (g_sansReg != nullptr) return;
+        g_sansReg  = juce::Typeface::createSystemTypefaceFor (BinaryData::DMSansRegular_ttf,    BinaryData::DMSansRegular_ttfSize);
+        g_sansMed  = juce::Typeface::createSystemTypefaceFor (BinaryData::DMSansMedium_ttf,     BinaryData::DMSansMedium_ttfSize);
+        g_sansBold = juce::Typeface::createSystemTypefaceFor (BinaryData::DMSansBold_ttf,       BinaryData::DMSansBold_ttfSize);
+        g_monoReg  = juce::Typeface::createSystemTypefaceFor (BinaryData::DMMonoRegular_ttf,    BinaryData::DMMonoRegular_ttfSize);
+        g_monoMed  = juce::Typeface::createSystemTypefaceFor (BinaryData::DMMonoMedium_ttf,     BinaryData::DMMonoMedium_ttfSize);
+        g_serif    = juce::Typeface::createSystemTypefaceFor (BinaryData::CormorantGaramond_ttf, BinaryData::CormorantGaramond_ttfSize);
+    }
+
+    inline juce::Font serifFont (float size, bool /*bold*/ = true)
+    {
+        // Cormorant Garamond is a variable font; the GitHub static is shipped at
+        // SemiBold weight which is what the design specifies for the title.
+        return juce::Font (juce::FontOptions (g_serif).withHeight (size));
+    }
+
+    inline juce::Font sansFont (float size, bool bold = false, bool /*tight*/ = false)
+    {
+        return juce::Font (juce::FontOptions (bold ? g_sansBold : g_sansReg).withHeight (size));
+    }
+
+    inline juce::Font sansFontMedium (float size)
+    {
+        return juce::Font (juce::FontOptions (g_sansMed).withHeight (size));
+    }
+
+    inline juce::Font monoFont (float size)
+    {
+        return juce::Font (juce::FontOptions (g_monoReg).withHeight (size));
+    }
+
+    // ── Look-and-feel ─────────────────────────────────────────────────────
+    struct StreamLevelerLookAndFeel : juce::LookAndFeel_V4
+    {
+        StreamLevelerLookAndFeel()
         {
-            setColour (juce::Slider::thumbColourId,                kCol_brandCream);
-            setColour (juce::Slider::rotarySliderFillColourId,     kCol_brandTan);
-            setColour (juce::Slider::rotarySliderOutlineColourId,  kCol_brandCream.withAlpha (0.18f));
-            setColour (juce::Slider::textBoxTextColourId,          kCol_brandCream);
-            setColour (juce::Slider::textBoxBackgroundColourId,    kCol_meterBg);
-            setColour (juce::Slider::textBoxOutlineColourId,       kCol_brandCream.withAlpha (0.20f));
-            setColour (juce::Label::textColourId,                  kCol_brandCream);
-            setColour (juce::ToggleButton::textColourId,           kCol_brandCream);
-            setColour (juce::ToggleButton::tickColourId,           kCol_brandCoral);
-            setColour (juce::ToggleButton::tickDisabledColourId,   kCol_brandCream.withAlpha (0.35f));
+            ensureFontsLoaded();
+            setDefaultSansSerifTypeface (g_sansReg);
+
+            setColour (juce::Slider::textBoxTextColourId,        kCol_midText);
+            setColour (juce::Slider::textBoxBackgroundColourId,  kCol_deepBlack);
+            setColour (juce::Slider::textBoxOutlineColourId,     juce::Colours::transparentBlack);
+            setColour (juce::Label::textColourId,                kCol_knobLabel);
+            setColour (juce::ToggleButton::textColourId,         kCol_brandCream);
         }
 
-        // Coral pill: filled when bypassed, outlined when active.
-        // The active label says "BYPASSED" so the dry passthrough state is
-        // unmistakable at a glance.
+        // 270° arc knob with dot indicator and deep-black center.
+        void drawRotarySlider (juce::Graphics& g,
+                               int x, int y, int width, int height,
+                               float sliderPos,
+                               float /*startAngle*/, float /*endAngle*/,
+                               juce::Slider& slider) override
+        {
+            const float side    = (float) juce::jmin (width, height);
+            const float cx      = (float) x + width  * 0.5f;
+            const float cy      = (float) y + height * 0.5f;
+            const float radius  = side * 0.5f - 6.0f;
+
+            // Arc spans 270° centered on bottom (12 o'clock at top of sweep).
+            // Match the design: SVG-space start = -225°, end = +45°.
+            const float startAngle = juce::degreesToRadians (-225.0f);
+            const float endAngle   = juce::degreesToRadians (   45.0f);
+            const float valueAngle = startAngle + sliderPos * (endAngle - startAngle);
+
+            // Track
+            {
+                juce::Path p;
+                p.addCentredArc (cx, cy, radius, radius,
+                                 0.0f, startAngle + juce::MathConstants<float>::halfPi,
+                                 endAngle + juce::MathConstants<float>::halfPi, true);
+                g.setColour (juce::Colour::fromFloatRGBA (1.0f, 1.0f, 1.0f, 0.07f));
+                g.strokePath (p, juce::PathStrokeType (5.0f, juce::PathStrokeType::curved,
+                                                              juce::PathStrokeType::rounded));
+            }
+
+            // Filled arc
+            const auto fillCol = slider.findColour (juce::Slider::rotarySliderFillColourId, true);
+            {
+                juce::Path p;
+                p.addCentredArc (cx, cy, radius, radius,
+                                 0.0f, startAngle + juce::MathConstants<float>::halfPi,
+                                 valueAngle + juce::MathConstants<float>::halfPi, true);
+                g.setColour (fillCol);
+                g.strokePath (p, juce::PathStrokeType (5.0f, juce::PathStrokeType::curved,
+                                                              juce::PathStrokeType::rounded));
+            }
+
+            // Center disc
+            const float innerR = radius * 0.52f;
+            g.setColour (kCol_deepBlack);
+            g.fillEllipse (cx - innerR, cy - innerR, innerR * 2.0f, innerR * 2.0f);
+
+            // Subtle inner ring
+            g.setColour (juce::Colour::fromFloatRGBA (1.0f, 1.0f, 1.0f, 0.04f));
+            g.drawEllipse (cx - (innerR - 1.0f), cy - (innerR - 1.0f),
+                           (innerR - 1.0f) * 2.0f, (innerR - 1.0f) * 2.0f, 1.0f);
+
+            // Dot indicator
+            const float dotR = 2.5f;
+            const float dr   = radius - 3.0f;
+            const float dx   = cx + dr * std::cos (valueAngle);
+            const float dy   = cy + dr * std::sin (valueAngle);
+            g.setColour (fillCol);
+            g.fillEllipse (dx - dotR, dy - dotR, dotR * 2.0f, dotR * 2.0f);
+        }
+
+        // Bypass pill — outlined coral when active (processing), filled when bypassed.
         void drawToggleButton (juce::Graphics& g, juce::ToggleButton& b,
                                bool shouldDrawButtonAsHighlighted,
                                bool shouldDrawButtonAsDown) override
         {
-            const auto bounds = b.getLocalBounds().toFloat().reduced (1.0f);
+            const auto bounds = b.getLocalBounds().toFloat().reduced (0.75f);
             const float radius = bounds.getHeight() * 0.5f;
             const bool  on     = b.getToggleState();
 
             const auto fill   = on ? kCol_brandCoral
-                                   : kCol_brandCoral.withAlpha (0.18f);
+                                   : kCol_brandCoral.withAlpha (0.08f);
             const auto stroke = kCol_brandCoral;
             const auto text   = on ? kCol_brandCream : kCol_brandCoral;
 
-            if (shouldDrawButtonAsDown)        g.setColour (fill.darker (0.15f));
-            else if (shouldDrawButtonAsHighlighted) g.setColour (fill.brighter (0.10f));
-            else                               g.setColour (fill);
+            auto fillCol = fill;
+            if      (shouldDrawButtonAsDown)        fillCol = fill.darker (0.15f);
+            else if (shouldDrawButtonAsHighlighted) fillCol = fill.brighter (0.10f);
+
+            g.setColour (fillCol);
             g.fillRoundedRectangle (bounds, radius);
 
             g.setColour (stroke);
-            g.drawRoundedRectangle (bounds, radius, 1.6f);
+            g.drawRoundedRectangle (bounds, radius, 1.5f);
 
             g.setColour (text);
-            g.setFont (juce::FontOptions (13.0f).withStyle ("Bold"));
-            g.drawText (on ? "BYPASSED" : "BYPASS", bounds.toNearestInt(),
-                        juce::Justification::centred);
+            auto f = sansFont (12.5f, true);
+            f.setExtraKerningFactor (0.10f);
+            g.setFont (f);
+            const auto label = on ? juce::String ("BYPASSED") : juce::String ("BYPASS");
+            g.drawText (label, bounds.toNearestInt(), juce::Justification::centred);
+        }
+
+        // Force the slider's text-box font to mono so the value reads as instrument.
+        juce::Font getLabelFont (juce::Label& l) override
+        {
+            if (auto* parent = l.getParentComponent())
+                if (dynamic_cast<juce::Slider*> (parent) != nullptr)
+                    return monoFont (16.0f);
+            return juce::LookAndFeel_V4::getLabelFont (l);
         }
     };
 
-    float lufsToY (float lufs)
+    // Apply per-knob arc color and standard slider styling.
+    void styleKnob (juce::Slider& s, juce::Colour arcColour)
     {
-        const float clamped = juce::jlimit (kLufsBottom, kLufsTop, lufs);
-        return juce::jmap (clamped, kLufsBottom, kLufsTop,
-                           (float) kMeterBottomY, (float) kMeterTopY);
+        s.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+        s.setRotaryParameters (juce::degreesToRadians (-135.0f),
+                               juce::degreesToRadians ( 135.0f), true);
+        s.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 100, 26);
+        s.setColour (juce::Slider::rotarySliderFillColourId, arcColour);
+        s.setColour (juce::Slider::textBoxBackgroundColourId, kCol_deepBlack);
+        s.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+        s.setColour (juce::Slider::textBoxTextColourId, kCol_midText);
     }
 
-    float yToLufs (float y)
+    // Knob labels sit *below* the slider's text-box value. We position them
+    // manually in resized() — attachToComponent() always places labels above,
+    // which would invert the design.
+    void styleLabel (juce::Label& l, const juce::String& text)
     {
-        const float clamped = juce::jlimit ((float) kMeterTopY, (float) kMeterBottomY, y);
-        return juce::jmap (clamped, (float) kMeterBottomY, (float) kMeterTopY,
-                           kLufsBottom, kLufsTop);
-    }
-
-    juce::Rectangle<float> markerHitArea (float cx, float markerY)
-    {
-        return { cx - 13.0f, markerY - 9.0f, 26.0f, 18.0f };
+        auto f = sansFontMedium (15.0f);
+        f.setExtraKerningFactor (0.06f);
+        l.setText (text.toUpperCase(), juce::dontSendNotification);
+        l.setJustificationType (juce::Justification::centred);
+        l.setColour (juce::Label::textColourId, kCol_knobLabel);
+        l.setFont (f);
     }
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+
 StreamLevelerEditor::StreamLevelerEditor (StreamLevelerProcessor& p)
     : AudioProcessorEditor (&p), proc (p),
-      brandLnF (std::make_unique<BrandLookAndFeel>())
+      brandLnF (std::make_unique<StreamLevelerLookAndFeel>())
 {
     setLookAndFeel (brandLnF.get());
 
     setResizable (false, false);
-    setSize (820, 480);
+    setSize (kWinW, kWinH);
 
-    for (auto* s : { &inTrimKnob, &targetKnob, &speedKnob, &gateKnob,
-                     &maxBoostKnob, &maxCutKnob, &depthKnob, &voiceBiasKnob, &ceilingKnob, &outTrimKnob })
-    {
-        styleKnob (*s);
+    logoImage = juce::ImageFileFormat::loadFrom (BinaryData::mkc_logo_png,
+                                                 BinaryData::mkc_logo_pngSize);
+
+    // ── Configure knobs with handoff color assignments ────────────────────
+    // Row 1 — Leveler
+    styleKnob (inTrimKnob,    kCol_brandSage);
+    styleKnob (targetKnob,    kCol_brandCoral);
+    styleKnob (maxBoostKnob,  kCol_brandCoral);
+    styleKnob (maxCutKnob,    kCol_brandCoral);
+    styleKnob (outTrimKnob,   kCol_brandSage);
+
+    // Row 2 — Tweaks
+    styleKnob (voiceBiasKnob, kCol_brandTan);
+    styleKnob (speedKnob,     kCol_brandTan);
+    styleKnob (depthKnob,     kCol_brandCoral);
+    styleKnob (gateKnob,      kCol_brandSage);
+    styleKnob (ceilingKnob,   kCol_brandTan);
+
+    for (auto* s : { &inTrimKnob, &targetKnob, &maxBoostKnob, &maxCutKnob, &outTrimKnob,
+                     &voiceBiasKnob, &speedKnob, &depthKnob, &gateKnob, &ceilingKnob })
         addAndMakeVisible (*s);
-    }
+
     addAndMakeVisible (bypassButton);
 
-    styleLabel (inTrimLbl,   inTrimKnob,   "Input Trim");
-    styleLabel (targetLbl,   targetKnob,   "Target LUFS");
-    styleLabel (speedLbl,    speedKnob,    "Speed");
-    styleLabel (gateLbl,     gateKnob,     "Gate");
-    styleLabel (maxBoostLbl, maxBoostKnob, "Max Boost");
-    styleLabel (maxCutLbl,   maxCutKnob,   "Max Cut");
-    styleLabel (depthLbl,    depthKnob,    "Pressure");
-    styleLabel (voiceBiasLbl, voiceBiasKnob, "Voice Bias");
-    styleLabel (ceilingLbl,   ceilingKnob,   "True Peak");
-    styleLabel (outTrimLbl,   outTrimKnob,   "Output Trim");
-    for (auto* l : { &inTrimLbl, &targetLbl, &speedLbl, &gateLbl,
-                     &maxBoostLbl, &maxCutLbl, &depthLbl, &voiceBiasLbl, &ceilingLbl, &outTrimLbl })
+    // Labels — positioned manually in resized() so they sit below value text.
+    styleLabel (inTrimLbl,    "Input Trim");
+    styleLabel (targetLbl,    "Target LUFS");
+    styleLabel (maxBoostLbl,  "Max Boost");
+    styleLabel (maxCutLbl,    "Max Cut");
+    styleLabel (outTrimLbl,   "Output Trim");
+
+    styleLabel (voiceBiasLbl, "Voice Bias");
+    styleLabel (speedLbl,     "Speed");
+    styleLabel (depthLbl,     "Adherence");
+    styleLabel (gateLbl,      "Gate");
+    styleLabel (ceilingLbl,   "True Peak");
+
+    for (auto* l : { &inTrimLbl, &targetLbl, &maxBoostLbl, &maxCutLbl, &outTrimLbl,
+                     &voiceBiasLbl, &speedLbl, &depthLbl, &gateLbl, &ceilingLbl })
         addAndMakeVisible (*l);
 
-    inTrimAtt   = std::make_unique<SAttach>(p.apvts, "inTrim",  inTrimKnob);
-    targetAtt   = std::make_unique<SAttach>(p.apvts, "target",  targetKnob);
-    speedAtt    = std::make_unique<SAttach>(p.apvts, "speed",   speedKnob);
-    gateAtt     = std::make_unique<SAttach>(p.apvts, "gate",    gateKnob);
-    maxBoostAtt = std::make_unique<SAttach>(p.apvts, "maxGain", maxBoostKnob);
-    maxCutAtt   = std::make_unique<SAttach>(p.apvts, "maxCut",  maxCutKnob);
-    depthAtt    = std::make_unique<SAttach>(p.apvts, "depth",   depthKnob);
+    // APVTS attachments — preserve existing parameter IDs for state compat.
+    inTrimAtt    = std::make_unique<SAttach>(p.apvts, "inTrim",    inTrimKnob);
+    targetAtt    = std::make_unique<SAttach>(p.apvts, "target",    targetKnob);
+    maxBoostAtt  = std::make_unique<SAttach>(p.apvts, "maxGain",   maxBoostKnob);
+    maxCutAtt    = std::make_unique<SAttach>(p.apvts, "maxCut",    maxCutKnob);
+    outTrimAtt   = std::make_unique<SAttach>(p.apvts, "outTrim",   outTrimKnob);
+
     voiceBiasAtt = std::make_unique<SAttach>(p.apvts, "voiceBias", voiceBiasKnob);
-    ceilingAtt  = std::make_unique<SAttach>(p.apvts, "ceiling", ceilingKnob);
-    outTrimAtt  = std::make_unique<SAttach>(p.apvts, "outTrim", outTrimKnob);
-    bypassAtt   = std::make_unique<BAttach>(p.apvts, "bypass",  bypassButton);
+    speedAtt     = std::make_unique<SAttach>(p.apvts, "speed",     speedKnob);
+    depthAtt     = std::make_unique<SAttach>(p.apvts, "depth",     depthKnob);
+    gateAtt      = std::make_unique<SAttach>(p.apvts, "gate",      gateKnob);
+    ceilingAtt   = std::make_unique<SAttach>(p.apvts, "ceiling",   ceilingKnob);
+
+    bypassAtt    = std::make_unique<BAttach>(p.apvts, "bypass",    bypassButton);
 
     startTimerHz (30);
 }
@@ -170,268 +385,565 @@ StreamLevelerEditor::~StreamLevelerEditor()
     setLookAndFeel (nullptr);
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+
 void StreamLevelerEditor::paint (juce::Graphics& g)
 {
-    g.fillAll (kCol_panel);
+    g.fillAll (kCol_nearBlack);
 
-    // ---------- Title ----------
-    g.setColour (kCol_textBright);
-    g.setFont (juce::FontOptions (24.0f).withStyle ("Bold"));
-    g.drawText ("Stream Leveler", getLocalBounds().removeFromTop (40),
-                juce::Justification::centred);
-
-    // ---------- Top readouts (PEAK + LUFS) ----------
-    const auto peakStr = currentPeakDb > -90.0f
-                            ? juce::String (currentPeakDb, 1)
-                            : juce::String ("-inf");
-    const auto lufsStr = currentLufs > -90.0f
-                            ? juce::String (currentLufs, 1)
-                            : juce::String ("-inf");
-
-    auto drawReadout = [&] (juce::Rectangle<int> r, const juce::String& label, const juce::String& value)
+    // ── Header ────────────────────────────────────────────────────────────
     {
-        g.setColour (kCol_meterBg);
-        g.fillRoundedRectangle (r.toFloat(), 4.0f);
+        // Title — vertically centered within the header
+        g.setColour (kCol_brandCream);
+        g.setFont (sansFontMedium (35.0f));
+        g.drawText ("Stream Leveler",
+                    juce::Rectangle<int> (kPadX, 0, 480, kHeaderH),
+                    juce::Justification::centredLeft);
 
-        auto labelArea = r.removeFromTop (12);
-        g.setColour (kCol_textDim);
-        g.setFont (juce::FontOptions (9.5f).withStyle ("Bold"));
-        g.drawText (label, labelArea, juce::Justification::centred);
+        // Header bottom border
+        g.setColour (kCol_border);
+        g.fillRect (juce::Rectangle<int> (0, kHeaderH, kWinW, 1));
 
-        g.setColour (kCol_textBright);
-        g.setFont (juce::FontOptions (18.0f).withStyle ("Bold"));
-        g.drawText (value, r, juce::Justification::centred);
+        // Logo (right of header, 36px tall, just left of bypass button)
+        if (logoImage.isValid())
+        {
+            const float logoH = 36.0f;
+            const float logoW = logoH * (float) logoImage.getWidth() / (float) logoImage.getHeight();
+            const float logoX = (float) (kWinW - kPadX - 128 - 12) - logoW;
+            const float logoY = (kHeaderH - logoH) * 0.5f;
+            g.setOpacity (0.88f);
+            g.drawImage (logoImage,
+                         juce::Rectangle<float> (logoX, logoY, logoW, logoH),
+                         juce::RectanglePlacement::xLeft | juce::RectanglePlacement::yMid
+                         | juce::RectanglePlacement::onlyReduceInSize);
+            g.setOpacity (1.0f);
+        }
+    }
+
+    // ── Meter panel: rounded well with a teal banner header ──────────────
+    const auto panelBounds = juce::Rectangle<float> ((float) kMeterPanelX, (float) kMeterPanelY,
+                                                     (float) kMeterPanelW,
+                                                     (float) (kWinH - kMeterPanelY - kMeterPanelB));
+    g.setColour (kCol_well);
+    g.fillRoundedRectangle (panelBounds, 4.0f);
+
+    // Teal banner across the top of the panel, clipped to the rounded shape
+    {
+        juce::Graphics::ScopedSaveState s (g);
+        juce::Path clip;
+        clip.addRoundedRectangle (panelBounds, 4.0f);
+        g.reduceClipRegion (clip);
+        g.setColour (kCol_brandTeal);
+        g.fillRect (panelBounds.withHeight ((float) kHeaderBarH));
+    }
+
+    g.setColour (kCol_border);
+    g.drawRoundedRectangle (panelBounds, 4.0f, 1.0f);
+
+    // "METERS" banner content — same treatment as the LEVELER / TWEAKS bars,
+    // with a tan accent rect on the left so each section's accent reads as
+    // a different sub-brand.
+    {
+        g.setColour (kCol_brandTan);
+        g.fillRect (juce::Rectangle<float> (panelBounds.getX() + 16.0f,
+                                            panelBounds.getY() + 7.0f,
+                                            3.0f,
+                                            (float) (kHeaderBarH - 14)));
+
+        auto f = sansFont (16.0f, true);
+        f.setExtraKerningFactor (0.16f);
+        g.setColour (kCol_brandCream);
+        g.setFont (f);
+        g.drawText ("METERS",
+                    juce::Rectangle<int> ((int) panelBounds.getX() + 28, (int) panelBounds.getY(),
+                                          (int) panelBounds.getWidth() - 28, kHeaderBarH),
+                    juce::Justification::centredLeft);
+    }
+
+    // ── Meter columns ─────────────────────────────────────────────────────
+    // colX/colW define the *column* footprint; bar geometry is centered within.
+    auto drawColLabel = [&] (int colX, int colW, const juce::String& label, juce::Colour col)
+    {
+        auto f = sansFont (11.5f, true);
+        f.setExtraKerningFactor (0.06f);
+        g.setColour (col);
+        g.setFont (f);
+        g.drawText (label,
+                    juce::Rectangle<int> (colX, kReadoutY, colW, kLabelLineH),
+                    juce::Justification::centred);
     };
 
-    // Side-by-side: LUFS centered over the main LUFS bar, TRUE PEAK centered
-    // over the VBIAS/LIM pair (the AGC tab gets the live numeric below).
-    // Label sits inside the box at the top so each readout fits in the strip
-    // between the title and the meter top.
-    drawReadout (juce::Rectangle<int>(27,  20, 72, 32), "LUFS",      lufsStr);
-    drawReadout (juce::Rectangle<int>(136, 20, 72, 32), "TRUE PEAK", peakStr);
-
-    // ---------- LUFS bar ----------
-    const juce::Rectangle<float> lufsBar ((float) kLufsBarX, (float) kMeterTopY,
-                                          (float) kLufsBarW,
-                                          (float) (kMeterBottomY - kMeterTopY));
-
-    g.setColour (kCol_meterBg);
-    g.fillRect (lufsBar);
-
-    if (currentLufs > -90.0f)
+    auto drawColReadout = [&] (int colX, int colW, const juce::String& value, juce::Colour col)
     {
-        const float y = lufsToY (currentLufs);
-        g.setColour (kCol_lufsFill);
-        g.fillRect (lufsBar.withTop (y));
-    }
+        g.setColour (col);
+        g.setFont (monoFont (12.5f));
+        g.drawText (value,
+                    juce::Rectangle<int> (colX, kReadoutY + kLabelLineH + 3, colW, kReadoutH),
+                    juce::Justification::centred);
+    };
 
-    // Tick labels inside bar
-    g.setFont (10.0f);
-    g.setColour (kCol_tickLabel);
-    for (float lvl : { 0.0f, -10.0f, -20.0f, -30.0f, -40.0f, -50.0f })
+    // ── LUFS bar + dB scale strip + GT/TG markers ─────────────────────────
     {
-        const float y = lufsToY (lvl);
-        g.drawText (juce::String ((int) lvl),
-                    (int) lufsBar.getX() + 4, (int) y - 7, 24, 14,
-                    juce::Justification::left);
-    }
-
-    // ---------- Gate marker (sage circle, LEFT of LUFS bar) ----------
-    {
-        const float y  = lufsToY (currentGateLufs);
-        const float cx = (float) kGateMarkerCx;
-
-        // When the gate is active, wash the LUFS-bar region below the
-        // threshold with a translucent sage tint. The audio is "submerged"
-        // under the line and the AGC integrator is frozen.
-        if (currentGateActive)
+        // "LUFS" header centered over the bar — the numeric readout itself
+        // lives in the hero callout below the meters. Drawn larger and
+        // brighter than the GR column labels so the LUFS column reads as
+        // the headline meter.
         {
-            g.setColour (kCol_gate.withAlpha (0.35f));
-            g.fillRect (lufsBar.withTop (y));
+            auto f = sansFont (14.0f, true);
+            f.setExtraKerningFactor (0.10f);
+            g.setColour (kCol_brandCream);
+            g.setFont (f);
+            g.drawText ("LUFS",
+                        juce::Rectangle<int> (kLufsBarX, kReadoutY,
+                                              kLufsBarW, kLabelLineH + 4),
+                        juce::Justification::centred);
         }
 
-        const float dashes[] = { 4.0f, 3.0f };
-        g.setColour (kCol_gate);
-        g.drawDashedLine (juce::Line<float>(lufsBar.getX(), y,
-                                            lufsBar.getRight(), y),
-                          dashes, 2, 2.0f);
+        // Tick numbers in tick strip on bar's left
+        g.setColour (kCol_dimText);
+        g.setFont (monoFont (11.0f));
+        for (float lvl : { 0.0f, -10.0f, -20.0f, -30.0f, -40.0f, -50.0f })
+        {
+            const float ty = lufsToY (lvl);
+            g.drawText (juce::String ((int) lvl),
+                        juce::Rectangle<int> (kLufsTickX, (int) ty - 8, kLufsTickW - 3, 16),
+                        juce::Justification::centredRight);
+        }
 
-        g.fillEllipse (cx - 5.0f, y - 5.0f, 10.0f, 10.0f);
+        // Bar background + outline
+        const juce::Rectangle<float> lufsBar ((float) kLufsBarX, (float) kBarTopY,
+                                              (float) kLufsBarW, (float) kBarH);
 
-        g.setColour (kCol_textBright);
-        g.setFont (juce::FontOptions (9.0f).withStyle ("Bold"));
-        g.drawText ("GATE", (int) cx - 16, (int) y - 18, 32, 12,
-                    juce::Justification::centred);
+        g.setColour (kCol_well);
+        g.fillRoundedRectangle (lufsBar, 3.0f);
+
+        // Gate-active sage tint (under threshold)
+        if (currentGateActive)
+        {
+            const float gy = lufsToY (currentGateLufs);
+            juce::Graphics::ScopedSaveState s (g);
+            juce::Path clip;
+            clip.addRoundedRectangle (lufsBar, 3.0f);
+            g.reduceClipRegion (clip);
+            g.setColour (kCol_brandSage.withAlpha (0.13f));
+            g.fillRect (lufsBar.withTop (gy));
+        }
+
+        // Cream gradient fill from bottom to current LUFS
+        if (currentLufs > -90.0f)
+        {
+            const float fillTop = lufsToY (currentLufs);
+            juce::Graphics::ScopedSaveState s (g);
+            juce::Path clip;
+            clip.addRoundedRectangle (lufsBar, 3.0f);
+            g.reduceClipRegion (clip);
+
+            juce::ColourGradient grad (kCol_brandCream.withAlpha (0.5f), lufsBar.getX(), fillTop,
+                                       kCol_brandCream,                  lufsBar.getX(), lufsBar.getBottom(),
+                                       false);
+            g.setGradientFill (grad);
+            g.fillRect (lufsBar.withTop (fillTop));
+        }
+
+        // Tick lines across bar
+        g.setColour (juce::Colour::fromFloatRGBA (1.0f, 1.0f, 1.0f, 0.06f));
+        for (float lvl : { 0.0f, -10.0f, -20.0f, -30.0f, -40.0f, -50.0f })
+        {
+            const float ty = lufsToY (lvl);
+            g.drawHorizontalLine ((int) ty, lufsBar.getX(), lufsBar.getRight());
+        }
+
+        // Bar border
+        g.setColour (kCol_border);
+        g.drawRoundedRectangle (lufsBar, 3.0f, 1.0f);
+
+        // GATE marker (sage) — line + "GATE" label to the LEFT
+        {
+            const float gy = lufsToY (currentGateLufs);
+            const auto col = currentGateActive ? kCol_gateBright : kCol_brandSage;
+            const float th = currentGateActive ? 2.0f : 1.5f;
+            g.setColour (col);
+            g.fillRect (juce::Rectangle<float> (lufsBar.getX() - 2.0f, gy - th * 0.5f,
+                                                kLufsBarW + 4.0f, th));
+
+            // Label sits in the tick-strip column. Tick numbers are on integer
+            // 10-dB rows; gate is typically at -55, so the two don't collide.
+            auto lf = sansFont (10.5f, true);
+            g.setFont (lf);
+            const int labelW = kLufsBarX - kColGroupX - 2;
+            g.drawText ("GATE",
+                        juce::Rectangle<int> (kColGroupX, (int) gy - 8, labelW, 16),
+                        juce::Justification::centredRight);
+        }
+
+        // TRGT marker (coral) — line + "TRGT" label to the RIGHT
+        {
+            const float ty = lufsToY (currentTargetLufs);
+            g.setColour (kCol_brandCoral.withAlpha (0.9f));
+            g.fillRect (juce::Rectangle<float> (lufsBar.getX() - 2.0f, ty - 0.75f,
+                                                kLufsBarW + 4.0f, 1.5f));
+
+            auto lf = sansFont (10.5f, true);
+            g.setColour (kCol_brandCoral);
+            g.setFont (lf);
+            g.drawText ("TRGT",
+                        juce::Rectangle<int> (kLufsBarX + kLufsBarW + 4, (int) ty - 8, kTrgtSpaceW - 6, 16),
+                        juce::Justification::centredLeft);
+        }
     }
 
-    // ---------- Target marker (coral circle, RIGHT of LUFS bar) ----------
+    // ── AGC floating bar ──────────────────────────────────────────────────
+    // Scaled to the LUFS bar (1 dB AGC = 1 dB LUFS in pixels). Max boost and
+    // max cut draw as outlined "headroom" zones above and below the target
+    // line, and the live AGC gain fills upward (boost / teal) or downward
+    // (cut / coral) within them. Everything stays within the LUFS bar's
+    // vertical span so the AGC tab always reads in the same space as the
+    // material it's correcting.
     {
-        const float y  = lufsToY (currentTargetLufs);
-        const float cx = (float) kTargetMarkerCx;
+        const float agcDb = -currentLvlGr;   // +ve = boost, -ve = cut
 
-        const float dashes[] = { 4.0f, 3.0f };
-        g.setColour (kCol_target);
-        g.drawDashedLine (juce::Line<float>(lufsBar.getX(), y,
-                                            lufsBar.getRight(), y),
-                          dashes, 2, 2.0f);
+        // Animated label color: dim → fully colored as |agcDb| approaches ~1.5
+        const float fade = juce::jlimit (0.0f, 1.0f, std::abs (agcDb) / 1.5f);
+        const auto baseRgb = agcDb >= 0.0f ? kCol_agcTeal : kCol_brandCoral;
+        const auto dimCol = kCol_brandCream.withAlpha (0.75f);
+        const auto labelCol = dimCol.interpolatedWith (baseRgb.withAlpha (0.75f + fade * 0.25f), fade * 0.7f + 0.3f);
 
-        g.fillEllipse (cx - 5.0f, y - 5.0f, 10.0f, 10.0f);
+        const auto agcStr = (agcDb >= 0.0f ? juce::String ("+") : juce::String())
+                          + juce::String (agcDb, 1);
+        drawColLabel   (kAgcColX, kThinColW, "AGC",   labelCol);
+        drawColReadout (kAgcColX, kThinColW, agcStr,  labelCol);
 
-        g.setColour (kCol_textBright);
-        g.setFont (juce::FontOptions (9.0f).withStyle ("Bold"));
-        g.drawText ("TRGT", (int) cx - 16, (int) y - 18, 32, 12,
-                    juce::Justification::centred);
-    }
+        const juce::Rectangle<float> rect ((float) kAgcBarX, (float) kBarTopY,
+                                           (float) kThinBarW, (float) kBarH);
 
-    g.setColour (kCol_meterEdge);
-    g.drawRect (lufsBar, 1.0f);
+        // Background well across the AGC tab (shows where there's no zone)
+        g.setColour (kCol_well);
+        g.fillRect (rect);
 
-    // ---------- AGC zone (empty boost/cut bars + filled gain change) ----------
-    {
-        const float targetY = lufsToY (currentTargetLufs);
-        const float pixelsPerDb = (float) (kMeterBottomY - kMeterTopY)
-                                / (kLufsTop - kLufsBottom);
+        const float centerY  = lufsToY (currentTargetLufs);
+        const float pixPerDb = (float) kBarH / (kLufsTop - kLufsBottom);   // 4.67 px/dB
 
-        const float gainDb = -currentLvlGr;   // +ve = AGC boosting, -ve = cutting
-
-        // AGC tab is clamped to the meter rectangle so it can't pop into the
-        // readout strip above or the column-labels below at extreme settings.
-        constexpr float kAgcTopBound    = (float) kMeterTopY;
-        constexpr float kAgcBottomBound = (float) kMeterBottomY;
+        constexpr float kAgcTopBound    = (float) kBarTopY;
+        constexpr float kAgcBottomBound = (float) kBarBottomY;
 
         const float boostTop  = juce::jmax (kAgcTopBound,
-                                            targetY - currentMaxGain * pixelsPerDb);
+                                            centerY - currentMaxGain * pixPerDb);
         const float cutBottom = juce::jmin (kAgcBottomBound,
-                                            targetY - currentMaxCut * pixelsPerDb);  // currentMaxCut is negative
+                                            centerY - currentMaxCut * pixPerDb);   // currentMaxCut < 0
 
-        const juce::Rectangle<float> boostZone ((float) kAgcTabX, boostTop,
-                                                (float) kAgcTabW, targetY - boostTop);
-        const juce::Rectangle<float> cutZone   ((float) kAgcTabX, targetY,
-                                                (float) kAgcTabW, cutBottom - targetY);
+        const juce::Rectangle<float> boostZone (rect.getX(), boostTop,
+                                                rect.getWidth(), centerY - boostTop);
+        const juce::Rectangle<float> cutZone   (rect.getX(), centerY,
+                                                rect.getWidth(), cutBottom - centerY);
 
-        // 1. Empty zones (near-black) for max boost / max cut range
+        // 1 — empty headroom rectangles (slightly lifted off the well)
         const auto agcZoneBg = juce::Colour::fromRGB (0x05, 0x10, 0x14);
         g.setColour (agcZoneBg);
         if (currentMaxGain  >  0.05f) g.fillRect (boostZone);
         if (currentMaxCut   < -0.05f) g.fillRect (cutZone);
 
-        // 2. Filled gain motion — boost in sage, cut in coral
-        if (gainDb > 0.05f && currentMaxGain > 0.05f)
+        // 2 — live gain motion within those zones
+        if (agcDb > 0.05f && currentMaxGain > 0.05f)
         {
-            const float h = std::min (gainDb * pixelsPerDb, boostZone.getHeight());
-            g.setColour (kCol_brandSage);
-            g.fillRect (juce::Rectangle<float>((float) kAgcTabX, targetY - h,
-                                               (float) kAgcTabW, h));
+            const float h = std::min (agcDb * pixPerDb, boostZone.getHeight());
+            g.setColour (kCol_agcTeal);
+            g.fillRect (juce::Rectangle<float> (rect.getX(), centerY - h, rect.getWidth(), h));
         }
-        else if (gainDb < -0.05f && currentMaxCut < -0.05f)
+        else if (agcDb < -0.05f && currentMaxCut < -0.05f)
         {
-            const float h = std::min (-gainDb * pixelsPerDb, cutZone.getHeight());
+            const float h = std::min (-agcDb * pixPerDb, cutZone.getHeight());
             g.setColour (kCol_brandCoral);
-            g.fillRect (juce::Rectangle<float>((float) kAgcTabX, targetY,
-                                               (float) kAgcTabW, h));
+            g.fillRect (juce::Rectangle<float> (rect.getX(), centerY, rect.getWidth(), h));
         }
 
-        // 3. Bright cream outline so the bars read against the panel
-        g.setColour (kCol_brandCream.withAlpha (0.55f));
+        // 3 — cream outline around each zone so they read against the panel
+        g.setColour (kCol_brandCream.withAlpha (0.4f));
         if (currentMaxGain  >  0.05f) g.drawRect (boostZone, 1.0f);
         if (currentMaxCut   < -0.05f) g.drawRect (cutZone,   1.0f);
 
-        // 4. Target line accent across the boost/cut boundary
+        // 4 — target line crossing the zone boundary
         g.setColour (kCol_brandCream);
-        g.drawHorizontalLine ((int) targetY,
-                              (float) kAgcTabX - 2.0f,
-                              (float) (kAgcTabX + kAgcTabW + 2));
-    }
+        g.fillRect (juce::Rectangle<float> (rect.getX() - 1.0f, centerY - 0.75f,
+                                            rect.getWidth() + 2.0f, 1.5f));
 
-    // ---------- Voice Bias offset (orange, fills from top) ----------
-    {
-        juce::Rectangle<float> rect ((float) kCurveBarX, (float) kMeterTopY,
-                                     (float) kCurveBarW,
-                                     (float) (kMeterBottomY - kMeterTopY));
-        g.setColour (kCol_meterBg);
-        g.fillRect (rect);
-
-        constexpr float maxBiasDb = 12.0f;  // matches AGC's max perceptual offset
-        const float fillH = juce::jlimit (0.0f, 1.0f, currentBiasDb / maxBiasDb)
-                          * rect.getHeight();
-        g.setColour (kCol_curve);
-        g.fillRect (rect.withHeight (fillH));
-
-        g.setColour (kCol_meterEdge);
+        // 5 — outer border of the AGC tab
+        g.setColour (kCol_border);
         g.drawRect (rect, 1.0f);
     }
 
-    // ---------- Limiter GR (red, fills from top) ----------
+    // ── VBIAS bar (tan, fills from top) ───────────────────────────────────
     {
-        juce::Rectangle<float> rect ((float) kLimBarX, (float) kMeterTopY,
-                                     (float) kLimBarW,
-                                     (float) (kMeterBottomY - kMeterTopY));
-        g.setColour (kCol_meterBg);
-        g.fillRect (rect);
+        constexpr float maxBiasDb = 12.0f;
+        const float frac = juce::jlimit (0.0f, 1.0f, currentBiasDb / maxBiasDb);
+        const auto vbiasStr = juce::String (currentBiasDb, 1);
+        const auto vbiasLabelCol = kCol_brandTan.brighter (0.35f);
+        drawColLabel   (kVBiasColX, kThinColW, "VBIAS",  vbiasLabelCol);
+        drawColReadout (kVBiasColX, kThinColW, vbiasStr, vbiasLabelCol);
 
+        const juce::Rectangle<float> rect ((float) kVBiasBarX, (float) kBarTopY,
+                                           (float) kThinBarW, (float) kBarH);
+        g.setColour (kCol_well);
+        g.fillRoundedRectangle (rect, 2.0f);
+
+        const float fillH = frac * (float) kBarH;
+        if (fillH > 0.5f)
+        {
+            juce::Graphics::ScopedSaveState s (g);
+            juce::Path clip;
+            clip.addRoundedRectangle (rect, 2.0f);
+            g.reduceClipRegion (clip);
+            g.setColour (kCol_brandTan);
+            g.fillRect (rect.withHeight (fillH));
+        }
+
+        g.setColour (kCol_border);
+        g.drawRoundedRectangle (rect, 2.0f, 1.0f);
+    }
+
+    // ── LIM bar (coral, fills from top) ───────────────────────────────────
+    {
         constexpr float maxGrDb = 12.0f;
-        const float fillH = juce::jlimit (0.0f, 1.0f, currentLimGr / maxGrDb)
-                          * rect.getHeight();
-        g.setColour (kCol_limiter);
-        g.fillRect (rect.withHeight (fillH));
+        const float frac = juce::jlimit (0.0f, 1.0f, currentLimGr / maxGrDb);
+        const auto limStr = juce::String (currentLimGr, 1);
+        const auto limLabelCol = kCol_brandCoral.brighter (0.25f);
+        drawColLabel   (kLimColX, kThinColW, "LIM",   limLabelCol);
+        drawColReadout (kLimColX, kThinColW, limStr,  limLabelCol);
 
-        g.setColour (kCol_meterEdge);
-        g.drawRect (rect, 1.0f);
+        const juce::Rectangle<float> rect ((float) kLimBarX, (float) kBarTopY,
+                                           (float) kThinBarW, (float) kBarH);
+        g.setColour (kCol_well);
+        g.fillRoundedRectangle (rect, 2.0f);
+
+        const float fillH = frac * (float) kBarH;
+        if (fillH > 0.5f)
+        {
+            juce::Graphics::ScopedSaveState s (g);
+            juce::Path clip;
+            clip.addRoundedRectangle (rect, 2.0f);
+            g.reduceClipRegion (clip);
+            g.setColour (kCol_brandCoral);
+            g.fillRect (rect.withHeight (fillH));
+        }
+
+        g.setColour (kCol_border);
+        g.drawRoundedRectangle (rect, 2.0f, 1.0f);
     }
 
-    // ---------- Bottom labels & numeric GR readouts ----------
-    const int labelY = kMeterBottomY + 4;
-
-    auto drawColumn = [&] (int colX, int colW, const juce::String& name, float value, bool bipolar)
+    // ── PEAK ballistics meter (RMS deep teal + inst peak mid teal + hold) ─
     {
-        const int cx = colX + colW / 2;
-        const int textX = cx - kColLabelW / 2;
+        const bool clipping = peakHoldDb > 0.0f;
+        const auto holdStr = juce::String (peakHoldDb, 1);
 
-        g.setFont (juce::FontOptions (11.0f).withStyle ("Bold"));
-        g.setColour (kCol_textBright);
-        g.drawText (name, textX, labelY, kColLabelW, 13, juce::Justification::centred);
+        // brandTeal is too dark to read on the panel — use the brighter AGC
+        // teal for the column label so it pops against the well background.
+        const auto peakLabelCol = kCol_agcTeal;
+        drawColLabel   (kPeakColX, kThinColW, "PEAK",  peakLabelCol);
+        drawColReadout (kPeakColX, kThinColW, holdStr,
+                        clipping ? kCol_brandCoral.brighter (0.25f) : peakLabelCol);
 
-        const juce::String s = bipolar
-            ? (std::abs (value) < 0.05f
-                  ? juce::String ("0.0")
-                  : juce::String (value >= 0.0f ? "+" : "") + juce::String (value, 1))
-            : juce::String (value, 1);
+        const juce::Rectangle<float> rect ((float) kPeakBarX, (float) kBarTopY,
+                                           (float) kThinBarW, (float) kBarH);
+        g.setColour (kCol_well);
+        g.fillRoundedRectangle (rect, 2.0f);
 
-        g.setFont (11.5f);
-        g.setColour (kCol_textBright);
-        g.drawText (s, textX, labelY + 13, kColLabelW, 14, juce::Justification::centred);
+        // RMS fill (deep teal)
+        {
+            const float ry = peakToY (rmsSmoothDb);
+            const float fillH = (float) kBarBottomY - ry;
+            if (fillH > 0.5f)
+            {
+                juce::Graphics::ScopedSaveState s (g);
+                juce::Path clip;
+                clip.addRoundedRectangle (rect, 2.0f);
+                g.reduceClipRegion (clip);
+                g.setColour (kCol_brandTeal);
+                g.fillRect (juce::Rectangle<float> (rect.getX(), ry, rect.getWidth(), fillH));
+            }
+        }
+
+        // Instant peak fill (mid teal) — drawn over RMS
+        {
+            const float py = peakToY (currentPeakDb);
+            const float fillH = (float) kBarBottomY - py;
+            if (fillH > 0.5f)
+            {
+                juce::Graphics::ScopedSaveState s (g);
+                juce::Path clip;
+                clip.addRoundedRectangle (rect, 2.0f);
+                g.reduceClipRegion (clip);
+                g.setColour (kCol_peakMid);
+                g.fillRect (juce::Rectangle<float> (rect.getX(), py, rect.getWidth(), fillH));
+            }
+        }
+
+        // Peak hold line — cream by default, coral if held above 0 dBFS
+        {
+            const float hy = peakToY (peakHoldDb);
+            g.setColour (clipping ? kCol_brandCoral : kCol_brandCream);
+            g.fillRect (juce::Rectangle<float> (rect.getX(), hy - 1.0f, rect.getWidth(), 2.0f));
+        }
+
+        g.setColour (kCol_border);
+        g.drawRoundedRectangle (rect, 2.0f, 1.0f);
+    }
+
+    // ── LUFS hero callout — below the meter bars ──────────────────────────
+    // Two big readouts side by side: momentary (M, 400 ms) and short-term
+    // (S, 3 s). Coral accent for M (faster, "live"), sage accent for S
+    // (slower, "operator reference"). These are the numbers the engineer
+    // wants to glance at from across the room.
+    {
+        const int boxX = kInnerLeft + 4;
+        const int boxY = kBarBottomY + 22;
+        const int boxW = kMeterPanelW - 2 * (kPanelPadL + 4);
+        const int boxH = juce::jmin (104, kWinH - kMeterPanelB - boxY - 4);
+        const juce::Rectangle<float> box ((float) boxX, (float) boxY, (float) boxW, (float) boxH);
+
+        g.setColour (kCol_deepBlack);
+        g.fillRoundedRectangle (box, 5.0f);
+        g.setColour (kCol_brandCream.withAlpha (0.22f));
+        g.drawRoundedRectangle (box, 5.0f, 1.5f);
+
+        // Vertical divider down the middle
+        g.setColour (kCol_brandCream.withAlpha (0.10f));
+        g.fillRect (juce::Rectangle<float> (box.getCentreX() - 0.5f,
+                                            box.getY() + 12.0f,
+                                            1.0f,
+                                            box.getHeight() - 24.0f));
+
+        auto drawHalf = [&] (juce::Rectangle<float> half,
+                              const juce::String& caption,
+                              juce::Colour accent,
+                              float valueDb)
+        {
+            // Accent rect on the left edge of this half
+            g.setColour (accent);
+            g.fillRect (juce::Rectangle<float> (half.getX() + 10.0f,
+                                                half.getY() + 12.0f,
+                                                3.0f,
+                                                half.getHeight() - 24.0f));
+
+            // Caption
+            auto headF = sansFont (11.0f, true);
+            headF.setExtraKerningFactor (0.18f);
+            g.setColour (kCol_brandCream.withAlpha (0.95f));
+            g.setFont (headF);
+            g.drawText (caption,
+                        juce::Rectangle<int> ((int) half.getX() + 20, (int) half.getY() + 10,
+                                              (int) half.getWidth() - 24, 14),
+                        juce::Justification::centredLeft);
+
+            // Big number
+            const auto str = valueDb > -90.0f
+                              ? juce::String (valueDb, 1)
+                              : juce::String ("-inf");
+            g.setColour (kCol_brandCream);
+            g.setFont (monoFont (27.0f));
+            g.drawText (str,
+                        juce::Rectangle<int> ((int) half.getX() + 4, (int) half.getY() + 28,
+                                              (int) half.getWidth() - 8, (int) half.getHeight() - 34),
+                        juce::Justification::centred);
+        };
+
+        const auto leftHalf  = juce::Rectangle<float> (box.getX(), box.getY(),
+                                                        box.getWidth() * 0.5f, box.getHeight());
+        const auto rightHalf = juce::Rectangle<float> (box.getCentreX(), box.getY(),
+                                                        box.getWidth() * 0.5f, box.getHeight());
+
+        drawHalf (leftHalf,  "MOMENTARY",  kCol_brandCoral, currentLufsM);
+        drawHalf (rightHalf, "SHORT TERM", kCol_brandSage,  currentLufs);
+    }
+
+    // ── Knob area: section panels + header bars ───────────────────────────
+    const int knobAreaW = kWinW - kKnobAreaX - kKnobAreaR;
+    const int knobAreaH = kWinH - kKnobAreaY - kKnobAreaB;
+    const int rowH      = (knobAreaH - kRowGap) / 2;
+
+    auto drawKnobPanel = [&] (int rowY, const juce::String& title, juce::Colour accent)
+    {
+        const juce::Rectangle<float> body ((float) kKnobAreaX, (float) (rowY + kHeaderBarH),
+                                            (float) knobAreaW, (float) (rowH - kHeaderBarH));
+        g.setColour (kCol_well);
+        g.fillRect (body);
+        g.setColour (kCol_border);
+        g.drawRect (body, 1.0f);
+
+        const juce::Rectangle<float> header ((float) kKnobAreaX, (float) rowY,
+                                              (float) knobAreaW, (float) kHeaderBarH);
+        juce::Path headerPath;
+        headerPath.addRoundedRectangle (header.getX(), header.getY(),
+                                        header.getWidth(), header.getHeight(),
+                                        3.0f, 3.0f, true, true, false, false);
+        g.setColour (kCol_brandTeal);
+        g.fillPath (headerPath);
+
+        g.setColour (accent);
+        g.fillRect (juce::Rectangle<float> (header.getX() + 16.0f, header.getY() + 7.0f,
+                                            3.0f, header.getHeight() - 14.0f));
+
+        auto f = sansFont (16.0f, true);
+        f.setExtraKerningFactor (0.16f);
+        g.setColour (kCol_brandCream);
+        g.setFont (f);
+        g.drawText (title.toUpperCase(),
+                    juce::Rectangle<int> ((int) header.getX() + 28, (int) header.getY(),
+                                          (int) header.getWidth() - 28, (int) header.getHeight()),
+                    juce::Justification::centredLeft);
     };
 
-    drawColumn (kAgcTabX,   kAgcTabW,   "AGC",   -currentLvlGr, true);
-    drawColumn (kCurveBarX, kCurveBarW, "VBIAS",  currentBiasDb, false);
-    drawColumn (kLimBarX,   kLimBarW,   "LIM",    currentLimGr,  false);
+    drawKnobPanel (kKnobAreaY,                  "Leveler", kCol_brandCoral);
+    drawKnobPanel (kKnobAreaY + rowH + kRowGap, "Tweaks",  kCol_brandSage);
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
 
 void StreamLevelerEditor::resized()
 {
-    constexpr int knobW   = 110;
-    constexpr int knobH   = 130;
-    constexpr int spacing = 10;
-    constexpr int leftX   = 216;
-    constexpr int row1Y   = 90;
-    const     int row2Y   = row1Y + knobH + 30;
+    const int knobAreaW = kWinW - kKnobAreaX - kKnobAreaR;
+    const int knobAreaH = kWinH - kKnobAreaY - kKnobAreaB;
+    const int rowH      = (knobAreaH - kRowGap) / 2;
 
-    int x = leftX;
-    inTrimKnob  .setBounds (x, row1Y, knobW, knobH); x += knobW + spacing;
-    targetKnob  .setBounds (x, row1Y, knobW, knobH); x += knobW + spacing;
-    maxBoostKnob.setBounds (x, row1Y, knobW, knobH); x += knobW + spacing;
-    maxCutKnob  .setBounds (x, row1Y, knobW, knobH); x += knobW + spacing;
-    voiceBiasKnob.setBounds (x, row1Y, knobW, knobH);
+    constexpr int kKnobsPerRow = 5;
+    const int cellW   = knobAreaW / kKnobsPerRow;
 
-    x = leftX;
-    gateKnob    .setBounds (x, row2Y, knobW, knobH); x += knobW + spacing;
-    speedKnob   .setBounds (x, row2Y, knobW, knobH); x += knobW + spacing;
-    depthKnob   .setBounds (x, row2Y, knobW, knobH); x += knobW + spacing;
-    ceilingKnob .setBounds (x, row2Y, knobW, knobH); x += knobW + spacing;
-    outTrimKnob .setBounds (x, row2Y, knobW, knobH);
+    // Each knob "cell" is laid out as:
+    //   [arc + value text-box]  (slider bounds)
+    //   small gap
+    //   [label]
+    constexpr int kSliderW = 130;
+    constexpr int kSliderH = 132;   // arc area + 26 px text-box
+    constexpr int kLabelH  = 22;
+    constexpr int kLabelGap = 4;
 
-    bypassButton.setBounds (getWidth() - 144, getHeight() - 50, 128, 34);
+    auto layoutRow = [&] (juce::Slider* knobs[kKnobsPerRow], juce::Label* labels[kKnobsPerRow], int rowY)
+    {
+        const int bodyTop  = rowY + kHeaderBarH;
+        const int bodyH    = rowH - kHeaderBarH;
+        const int blockH   = kSliderH + kLabelGap + kLabelH;
+        const int blockY   = bodyTop + (bodyH - blockH) / 2;
+
+        for (int i = 0; i < kKnobsPerRow; ++i)
+        {
+            const int cellX = kKnobAreaX + i * cellW;
+            const int sx    = cellX + (cellW - kSliderW) / 2;
+            knobs[i]->setBounds  (sx, blockY, kSliderW, kSliderH);
+            labels[i]->setBounds (cellX, blockY + kSliderH + kLabelGap, cellW, kLabelH);
+        }
+    };
+
+    juce::Slider* row1Knobs[5]  = { &inTrimKnob,    &targetKnob, &maxBoostKnob, &maxCutKnob, &outTrimKnob };
+    juce::Label*  row1Labels[5] = { &inTrimLbl,     &targetLbl,  &maxBoostLbl,  &maxCutLbl,  &outTrimLbl  };
+    juce::Slider* row2Knobs[5]  = { &voiceBiasKnob, &speedKnob,  &depthKnob,    &gateKnob,   &ceilingKnob };
+    juce::Label*  row2Labels[5] = { &voiceBiasLbl,  &speedLbl,   &depthLbl,     &gateLbl,    &ceilingLbl  };
+
+    layoutRow (row1Knobs, row1Labels, kKnobAreaY);
+    layoutRow (row2Knobs, row2Labels, kKnobAreaY + rowH + kRowGap);
+
+    // Bypass pill — top-right of header
+    bypassButton.setBounds (kWinW - kPadX - 128, (kHeaderH - 34) / 2, 128, 34);
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
 
 void StreamLevelerEditor::mouseMove (const juce::MouseEvent& e)
 {
@@ -502,9 +1014,12 @@ void StreamLevelerEditor::mouseUp (const juce::MouseEvent&)
     activeDrag = Drag::None;
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+
 void StreamLevelerEditor::timerCallback()
 {
-    const float l   = proc.getMomentaryLufs();
+    const float l   = proc.getShortTermLufs();    // smooth — drives bar + AGC center
+    const float lm  = proc.getMomentaryLufs();    // bouncy — drives the M hero readout
     const float pk  = proc.getOutputPeakDb();
     const float lvl = proc.getLevelerGrDb();
     const float vb  = proc.getVoiceBiasDb();
@@ -515,7 +1030,25 @@ void StreamLevelerEditor::timerCallback()
     const float mc  = proc.apvts.getRawParameterValue ("maxCut") ->load();
     const bool  ga  = proc.isGateActive();
 
+    // Peak-hold ballistics: instant attack, 1.5s hold, 12 dB/s decay.
+    if (pk >= peakHoldDb)
+    {
+        peakHoldDb = pk;
+        peakHoldTimer = 0.0f;
+    }
+    else
+    {
+        peakHoldTimer += 1.0f / 30.0f;
+        if (peakHoldTimer > 1.5f)
+            peakHoldDb = juce::jmax (-24.0f, peakHoldDb - 12.0f / 30.0f);
+    }
+
+    // RMS smoother — display ballistics only. Not a true RMS, just a slow
+    // follow of (peak - 3) so the peak meter shows a stable underbar.
+    rmsSmoothDb += (pk - 3.0f - rmsSmoothDb) * 0.08f;
+
     if (std::abs (l   - currentLufs)       > 0.05f
+     || std::abs (lm  - currentLufsM)      > 0.05f
      || std::abs (pk  - currentPeakDb)     > 0.05f
      || std::abs (lvl - currentLvlGr)      > 0.05f
      || std::abs (vb  - currentBiasDb)     > 0.05f
@@ -524,9 +1057,12 @@ void StreamLevelerEditor::timerCallback()
      || std::abs (gt  - currentGateLufs)   > 0.01f
      || std::abs (mb  - currentMaxGain)    > 0.01f
      || std::abs (mc  - currentMaxCut)     > 0.01f
-     || ga != currentGateActive)
+     || ga != currentGateActive
+     // Always repaint while peak hold is decaying so the line moves smoothly.
+     || peakHoldTimer > 0.0f)
     {
         currentLufs       = l;
+        currentLufsM      = lm;
         currentPeakDb     = pk;
         currentLvlGr      = lvl;
         currentBiasDb     = vb;

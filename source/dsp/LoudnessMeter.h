@@ -8,19 +8,20 @@
 
 namespace mkc::dsp
 {
-// Short-term loudness meter (3-second rectangular window) per BS.1770-4.
-// Uses its own K-weighting filter so the meter is independent of the AGC loop.
-// 3 s gives a much more stable readout than the 400 ms momentary window.
+// Rectangular-window LUFS meter per BS.1770-4. Window length is configurable
+// at prepare() time — pass 0.4 for a "momentary" (M) meter, 3.0 for a
+// "short-term" (S) meter. Uses its own K-weighting filter so the meter is
+// independent of the AGC loop.
 class LoudnessMeter
 {
 public:
-    void prepare (double sampleRate, int numChannels)
+    void prepare (double sampleRate, int numChannels, double windowSeconds = 3.0)
     {
         sr  = sampleRate;
         nch = numChannels;
         kw.prepare (sampleRate, numChannels);
 
-        const int windowSamples = std::max (1, (int) std::round (sampleRate * 3.0));
+        const int windowSamples = std::max (1, (int) std::round (sampleRate * windowSeconds));
         buffer.assign ((size_t) windowSamples, 0.0f);
         writeIdx = 0;
         sumSq    = 0.0;

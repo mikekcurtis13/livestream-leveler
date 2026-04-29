@@ -38,7 +38,8 @@ public:
 
     juce::AudioProcessorValueTreeState apvts;
 
-    float getMomentaryLufs() const noexcept { return meter.getMomentaryLufs(); }
+    float getMomentaryLufs() const noexcept { return momentaryMeter.getMomentaryLufs(); }   // 400 ms (M)
+    float getShortTermLufs() const noexcept { return shortTermMeter.getMomentaryLufs(); }   // 3 s (S)
     float getLevelerGrDb()   const noexcept { return levelerGrDb.load (std::memory_order_relaxed); }
     float getVoiceBiasDb()   const noexcept { return voiceBiasDb.load (std::memory_order_relaxed); }
     float getLimiterGrDb()   const noexcept { return limiterGrDb.load (std::memory_order_relaxed); }
@@ -51,7 +52,8 @@ private:
 
     mkc::dsp::AgcLoop         leveler;
     mkc::dsp::TruePeakLimiter limiter;
-    mkc::dsp::LoudnessMeter   meter;
+    mkc::dsp::LoudnessMeter   momentaryMeter;   // 400 ms — for the bouncing M readout
+    mkc::dsp::LoudnessMeter   shortTermMeter;   // 3 s   — for the smoother S readout (and the LUFS bar fill)
 
     std::atomic<float> levelerGrDb  {0.0f};
     std::atomic<float> voiceBiasDb  {0.0f};
