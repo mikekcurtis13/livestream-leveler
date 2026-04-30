@@ -80,11 +80,14 @@ public:
         // Broadband music gate filters: LP at 150 Hz, HP at 5 kHz, with
         // mean-square smoothing matched to the speech-band ms (~250 ms) so the
         // ratio is stable.
-        constexpr float fcSub = 150.0f;
+        constexpr float fcSub = 80.0f;   // below male vocal fundamental band — voice's chest resonance counts as speech-band, not "music sub"
         constexpr float fcHi  = 5000.0f;
         subLpCoef  = (float) std::exp (-2.0 * M_PI * fcSub / sampleRate);
         hiHpCoef   = (float) std::exp (-2.0 * M_PI * fcHi  / sampleRate);
         bandMsCoef = (float) std::exp (-1.0 / (sampleRate * 0.250));
+        // Slow smoother on subFrac so brief bass hits don't trip the
+        // spectral-collapse freeze; a real lowpass effect lasts seconds.
+        subFracSlowCoef = (float) std::exp (-1.0 / (sampleRate * 1.5));
 
         reset();
         updateBallistics();
@@ -114,6 +117,10 @@ public:
         for (auto& v : hiX)     v = 0.0f;
         subMs        = 1.0e-12f;
         hiMs         = 1.0e-12f;
+        subFracSlow  = 0.0f;
+        spectrallyCollapsed = false;
+        MbpMs        = 1.0e-12f;
+        SbpMs        = 1.0e-12f;
     }
 
     void setParams (const Params& p)
@@ -187,6 +194,36 @@ public:
             subMs     = bandMsCoef * subMs     + (1.0f - bandMsCoef) * subMsInst;
             hiMs      = bandMsCoef * hiMs      + (1.0f - bandMsCoef) * hiMsInst;
 
+            // M/S in the speech band, derived from the per-channel bp outputs
+            // we already computed (linear filter → M=(L+R)/2, S=(L-R)/2 are
+            // valid post-filter). Mono input → S=0 → centerDom=1.0, gate
+            // becomes a no-op which is the right behavior for mono plugin
+            // instances.
+            const float Lbp = lpY[0];
+            const float Rbp = (nch >= 2) ? lpY[1] : Lbp;
+            const float Mbp = 0.5f * (Lbp + Rbp);
+            const float Sbp = 0.5f * (Lbp - Rbp);
+            MbpMs = bandMsCoef * MbpMs + (1.0f - bandMsCoef) * (Mbp * Mbp);
+            SbpMs = bandMsCoef * SbpMs + (1.0f - bandMsCoef) * (Sbp * Sbp);
+
+            // Spectral-collapse detection: when the spectrum collapses to LF
+            // (lowpass effect / outro pad / kick-only breakdown), LUFS
+            // underreads perceptual loudness by 4–8 dB and the AGC would
+            // otherwise apply a large boost — then slam down when the full
+            // band returns. We freeze the AGC integrator the same way the
+            // silence gate does so the section plays at whatever gain we had
+            // entering it. The instantaneous subFrac swings on every kick
+            // hit, so we threshold off a 1.5 s smoothed version — a real
+            // lowpass effect sustains, a kick does not. Threshold sits well
+            // above any tested non-effect music (Storm Tamer p95 ≈ 0.68);
+            // a true lowpass-to-pad section reads 0.85+.
+            constexpr float collapseEnter = 0.75f;
+            constexpr float collapseExit  = 0.55f;
+            const float subFracInst = subMs / std::max (subMs + bpMs + hiMs, 1.0e-12f);
+            subFracSlow = subFracSlowCoef * subFracSlow + (1.0f - subFracSlowCoef) * subFracInst;
+            if (spectrallyCollapsed) { if (subFracSlow < collapseExit)  spectrallyCollapsed = false; }
+            else                     { if (subFracSlow > collapseEnter) spectrallyCollapsed = true;  }
+
             // K-weighted peak: instant attack, exponential release.
             if (peakInst > peakKLin) peakKLin = peakInst;
             else                     peakKLin = peakRelCoef * peakKLin;
@@ -227,7 +264,7 @@ public:
                 if (gateLufs < params.gateLufs) { gated = true; gatedSamples = 0; }
             }
 
-            if (! gated)
+            if (! gated && ! spectrallyCollapsed)
             {
                 // Voice Bias: lower the effective target when the program is
                 // voice-dominant so a soloed pastor doesn't punch perceptually
@@ -263,8 +300,8 @@ public:
                 // median ≈ 0.50, so we still saturate on real dialog.
                 constexpr float crestLowDb   = 6.0f;    // voice-permissive: voice p25 ≈ 8 dB
                 constexpr float crestHighDb  = 7.5f;    // gate opens around music+voice overlap
-                constexpr float modLow       = 0.40f;   // above music p95 on tested mixes
-                constexpr float modHigh      = 0.50f;   // saturate at dry-voice median
+                constexpr float modLow       = 0.35f;   // above music p95 on tested mixes (TMM 0.33, JHTW 0.29)
+                constexpr float modHigh      = 0.45f;   // saturate just below voice p25 (0.44) so quieter dialog moments still hit 1.0
                 float biasTargetDb = 0.0f;
                 if (params.voiceBias > 0.0f)
                 {
@@ -283,13 +320,29 @@ public:
                     // around 0.70–0.75 even on chorus peaks where mod alone
                     // mistakenly clears. Multiplicative gate so a powerful
                     // vocal in music can't drive bias high regardless of mod.
-                    constexpr float speechFracLow  = 0.70f;
-                    constexpr float speechFracHigh = 0.85f;
+                    // speechFrac thresholds loosened (was 0.70/0.85): with
+                    // centerWeight providing additional discrimination on
+                    // stereo material, musicGate can be a softer floor that
+                    // doesn't choke real voice with room ambience.
+                    constexpr float speechFracLow  = 0.55f;
+                    constexpr float speechFracHigh = 0.75f;
                     const float speechFrac = bpMs / std::max (bpMs + subMs + hiMs, 1.0e-12f);
                     const float musicGate  = std::clamp ((speechFrac - speechFracLow)
                                                           / (speechFracHigh - speechFracLow), 0.0f, 1.0f);
 
-                    const float voiceScore = modNorm * gate * musicGate;
+                    // Soft side-energy penalty (stereo only; mono → 1.0).
+                    // Music typically reads centerDom 0.75–0.88 in the speech
+                    // band; voice 0.95+. Soft thresholds + 0.5 floor so a
+                    // center-panned BGV layer or stereo voice with ambience
+                    // is not weaponized — at most 0.5x reduction.
+                    constexpr float centerDomLow  = 0.85f;
+                    constexpr float centerDomHigh = 0.95f;
+                    const float centerDom = MbpMs / std::max (MbpMs + SbpMs, 1.0e-12f);
+                    const float centerGate = std::clamp ((centerDom - centerDomLow)
+                                                          / (centerDomHigh - centerDomLow), 0.0f, 1.0f);
+                    const float centerWeight = 0.5f + 0.5f * centerGate;
+
+                    const float voiceScore = modNorm * gate * musicGate * centerWeight;
                     biasTargetDb = params.voiceBias * voiceScore;
                 }
 
@@ -382,6 +435,17 @@ private:
     float bandMsCoef   {0};
     float subMs        {1.0e-12f};
     float hiMs         {1.0e-12f};
+    float subFracSlowCoef {0};
+    float subFracSlow  {0};
+    bool  spectrallyCollapsed {false};
+
+    // M/S center-dominance for the speech band. Voice is mono and centered
+    // (centerDom ~1.0); keys, pads, cymbals carry side energy. Used as a
+    // soft penalty (centerWeight = 0.5 + 0.5*gate), not a hard gate, so
+    // center-panned BGVs and stereo room ambience aren't fully zeroed and
+    // a mono plugin instance (S=0 → centerDom=1.0) is unaffected.
+    float MbpMs        {1.0e-12f};
+    float SbpMs        {1.0e-12f};
 
     float attCoef    {0};
     float relCoef    {0};
