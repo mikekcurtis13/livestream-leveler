@@ -54,17 +54,24 @@ public:
         // next phrase. Release stays short of 1.5 s so when the band comes
         // back in, the pastor's bias clears in well under a bar.
         biasAttCoef = (float) std::exp (-1.0 / (sampleRate * 1.5));    // ~1.5 s rising — brief mod spikes can't push bias far
-        biasRelCoef = (float) std::exp (-1.0 / (sampleRate * 1.2));    // ~1.2 s falling
+        biasRelCoef = (float) std::exp (-1.0 / (sampleRate * 2.5));    // ~2.5 s falling — sustains through brief pastor pauses
 
         // Voice-detection band: 200 Hz – 4 kHz speech band, one-pole HP and LP
         // chained. Crest factor is computed inside this band so kick drums and
         // bass synths don't disguise music as voice, and high-frequency
         // sibilance doesn't dominate either. K-weighting is preserved upstream
         // for the LUFS-spec detector — these filters are crest-path only.
-        constexpr float fcHp = 200.0f;
-        constexpr float fcLp = 4000.0f;
-        hpCoef = (float) std::exp (-2.0 * M_PI * fcHp / sampleRate);
-        lpCoef = (float) std::exp (-2.0 * M_PI * fcLp / sampleRate);
+        // Two parallel speech-band filters:
+        //   bp (200-4000 Hz) drives speechFrac / M/S center-dominance.
+        //   det (500-4000 Hz) drives mod and crest measurements. Tighter
+        //     band excludes pad warmth and low-mid resonance that would
+        //     otherwise confuse the detector circuit.
+        constexpr float fcHp    = 200.0f;
+        constexpr float fcLp    = 4000.0f;
+        constexpr float fcHpDet = 500.0f;
+        hpCoef    = (float) std::exp (-2.0 * M_PI * fcHp    / sampleRate);
+        lpCoef    = (float) std::exp (-2.0 * M_PI * fcLp    / sampleRate);
+        hpDetCoef = (float) std::exp (-2.0 * M_PI * fcHpDet / sampleRate);
         // Modulation-depth detector for the speech band. Voice has strong
         // 2–8 Hz syllabic modulation; sustained music has very little.
         // envFast (~20 ms) tracks the syllabic envelope. modSlow (~250 ms)
@@ -89,6 +96,18 @@ public:
         // spectral-collapse freeze; a real lowpass effect lasts seconds.
         subFracSlowCoef = (float) std::exp (-1.0 / (sampleRate * 1.5));
 
+        // Score envelope release: instant attack (raw score follows up
+        // immediately), 1.5 s release so brief inter-phrase mod dips and
+        // longer pastor pauses (a few seconds with pad continuing) don't
+        // drop the bias target. Bias smoother adds its own 2.5 s release
+        // on top, so total perceived hold is well over a phrase.
+        scoreRelCoef = (float) std::exp (-1.0 / (sampleRate * 1.5));
+
+        // Music-context EMA: ~30 s time constant. Reaches ~0.6 after 30s of
+        // pure music, decays back to 0 after ~30s of voice/silence. Used to
+        // scale the engage-hold time so song drops don't trip VBIAS.
+        musicCtxCoef = (float) std::exp (-1.0 / (sampleRate * 30.0));
+
         reset();
         updateBallistics();
         updateHold();
@@ -106,8 +125,13 @@ public:
         for (auto& v : hpY)     v = 0.0f;
         for (auto& v : hpX)     v = 0.0f;
         for (auto& v : lpY)     v = 0.0f;
+        for (auto& v : hpDetY)  v = 0.0f;
+        for (auto& v : hpDetX)  v = 0.0f;
+        for (auto& v : lpDetY)  v = 0.0f;
         bpMs         = 1.0e-12f;
+        detMs        = 1.0e-12f;
         bpPeakLin    = 1.0e-6f;
+        detPeakLin   = 1.0e-6f;
         envFast      = 0.0f;
         modSlowEnv   = 0.0f;
         modVarAvg    = 0.0f;
@@ -121,6 +145,10 @@ public:
         spectrallyCollapsed = false;
         MbpMs        = 1.0e-12f;
         SbpMs        = 1.0e-12f;
+        modActive    = false;
+        scoreEnv     = 0.0f;
+        musicCtx     = 0.0f;
+        modAboveSamples = 0;
     }
 
     void setParams (const Params& p)
@@ -151,7 +179,9 @@ public:
             float peakInst  = 0.0f;
             float bpMsInst  = 0.0f;
             float bpPeakInst= 0.0f;
-            float bpMonoAbs = 0.0f;
+            float detMsInst = 0.0f;
+            float detPeakInst = 0.0f;
+            float detMonoAbs = 0.0f;
             float subMsInst = 0.0f;
             float hiMsInst  = 0.0f;
             for (int ch = 0; ch < nch; ++ch)
@@ -162,9 +192,8 @@ public:
                 const float kAbs = std::abs (k);
                 if (kAbs > peakInst) peakInst = kAbs;
 
-                // Speech-band bandpass on the K-weighted signal: one-pole HP
-                // at 200 Hz then one-pole LP at 4 kHz. Used only for the
-                // voice-detection path.
+                // bp band (200-4000 Hz) for broadband classification:
+                // speechFrac, M/S center-dominance.
                 const float hp = hpCoef * (hpY[ch] + k - hpX[ch]);
                 hpY[ch] = hp;
                 hpX[ch] = k;
@@ -174,7 +203,20 @@ public:
                 bpMsInst += bp * bp;
                 const float bpAbs = std::abs (bp);
                 if (bpAbs > bpPeakInst) bpPeakInst = bpAbs;
-                bpMonoAbs += bpAbs;
+
+                // det band (500-4000 Hz) for mod and crest. Tighter HP excludes
+                // pad warmth and male vocal fundamentals so the detector tracks
+                // articulation, not body.
+                const float hpDet = hpDetCoef * (hpDetY[ch] + k - hpDetX[ch]);
+                hpDetY[ch] = hpDet;
+                hpDetX[ch] = k;
+                lpDetY[ch] = (1.0f - lpCoef) * hpDet + lpCoef * lpDetY[ch];
+                const float det = lpDetY[ch];
+
+                detMsInst += det * det;
+                const float detAbs = std::abs (det);
+                if (detAbs > detPeakInst) detPeakInst = detAbs;
+                detMonoAbs += detAbs;
 
                 // Out-of-band measurement on the RAW input (not K-weighted),
                 // so the comparison to speech-band power isn't biased by the
@@ -191,6 +233,7 @@ public:
             envMs     = msCoef     * envMs     + (1.0f - msCoef)     * msInst;
             gateEnvMs = gateMsCoef * gateEnvMs + (1.0f - gateMsCoef) * msInst;
             bpMs      = msCoef     * bpMs      + (1.0f - msCoef)     * bpMsInst;
+            detMs     = msCoef     * detMs     + (1.0f - msCoef)     * detMsInst;
             subMs     = bandMsCoef * subMs     + (1.0f - bandMsCoef) * subMsInst;
             hiMs      = bandMsCoef * hiMs      + (1.0f - bandMsCoef) * hiMsInst;
 
@@ -227,18 +270,22 @@ public:
             // K-weighted peak: instant attack, exponential release.
             if (peakInst > peakKLin) peakKLin = peakInst;
             else                     peakKLin = peakRelCoef * peakKLin;
-            // Speech-band peak (parallel detector for the crest reading).
+            // bp peak (used for any bp-band crest analyses).
             if (bpPeakInst > bpPeakLin) bpPeakLin = bpPeakInst;
             else                        bpPeakLin = peakRelCoef * bpPeakLin;
+            // det peak — drives the bedness crest factor on 500-4000 band.
+            if (detPeakInst > detPeakLin) detPeakLin = detPeakInst;
+            else                          detPeakLin = peakRelCoef * detPeakLin;
 
-            // Speech-band envelope follower → syllabic-modulation tracking.
+            // Detector-band envelope follower → syllabic-modulation tracking
+            // on the 500-4000 Hz band (vocal articulation, not low-mid body).
             // envFast chases the syllabic rate (~20 ms TC clean to ~8 Hz).
             // modSlowEnv smooths over ~250 ms — averages out a few syllables
             // for a DC reference. ac is the AC component of the envelope at
             // 2–8 Hz syllabic rates. We square, average over ~250 ms, sqrt,
             // and normalize by the DC reference: a proper RMS modulation
             // index. Voice scores ~0.3–0.5; sustained music ~0.05–0.12.
-            envFast    = envFastCoef * envFast    + (1.0f - envFastCoef) * bpMonoAbs;
+            envFast    = envFastCoef * envFast    + (1.0f - envFastCoef) * detMonoAbs;
             modSlowEnv = modSlowCoef * modSlowEnv + (1.0f - modSlowCoef) * envFast;
             const float ac = envFast - modSlowEnv;
             modVarAvg = modVarCoef * modVarAvg + (1.0f - modVarCoef) * (ac * ac);
@@ -298,53 +345,72 @@ public:
                 // median 0.27, p75 0.34. So mod is the only lever, and the
                 // floor must sit above music p75. Dry voice mod p25 ≈ 0.40,
                 // median ≈ 0.50, so we still saturate on real dialog.
-                constexpr float crestLowDb   = 6.0f;    // voice-permissive: voice p25 ≈ 8 dB
-                constexpr float crestHighDb  = 7.5f;    // gate opens around music+voice overlap
-                constexpr float modLow       = 0.35f;   // above music p95 on tested mixes (TMM 0.33, JHTW 0.29)
-                constexpr float modHigh      = 0.45f;   // saturate just below voice p25 (0.44) so quieter dialog moments still hit 1.0
-                float biasTargetDb = 0.0f;
-                if (params.voiceBias > 0.0f)
+                // Update "recent program is music" memory: audio present
+                // (above silence gate) AND mod sits at music levels (< 0.20).
+                // EMA grows during music, decays during voice or silence.
+                const bool looksLikeMusic = (! gated) && (modAvg < 0.20f);
+                musicCtx = musicCtxCoef * musicCtx
+                         + (1.0f - musicCtxCoef) * (looksLikeMusic ? 1.0f : 0.0f);
+
+                // Modulation hysteresis with context-scaled engage hold.
+                // Engage threshold 0.35, release 0.28. Once mod crosses the
+                // engage threshold, we require sustained dwell before flipping
+                // modActive — short with no recent music context (~0.5 s,
+                // sermon transitions), long when music has been the program
+                // (~10 s, song drops can't qualify).
+                constexpr float modEngage  = 0.35f;
+                constexpr float modRelease = 0.28f;
+                constexpr float modHigh    = 0.45f;
+                const float engageHoldSec  = 0.5f + 12.0f * musicCtx;
+                const int   engageHoldSamps = (int) (sr * engageHoldSec);
+                if (modActive)
                 {
-                    const float peakDb    = 20.0f * std::log10 (std::max (bpPeakLin, 1.0e-6f));
-                    const float rmsDb     = 10.0f * std::log10 (std::max (bpMs,     1.0e-12f));
-                    const float crestDb   = peakDb - rmsDb;
-                    const float crestNorm = std::clamp ((crestDb - crestLowDb)
-                                                          / (crestHighDb - crestLowDb), 0.0f, 1.0f);
-                    const float modNorm   = std::clamp ((modAvg - modLow)
-                                                          / (modHigh - modLow), 0.0f, 1.0f);
-                    const float gate       = std::clamp (crestNorm * 3.0f, 0.0f, 1.0f);
-
-                    // Broadband music gate: fraction of in-band energy that
-                    // sits in the speech band vs. sub-bass + cymbal regions.
-                    // Voice typically runs 0.85+; vocal-forward music caps
-                    // around 0.70–0.75 even on chorus peaks where mod alone
-                    // mistakenly clears. Multiplicative gate so a powerful
-                    // vocal in music can't drive bias high regardless of mod.
-                    // speechFrac thresholds loosened (was 0.70/0.85): with
-                    // centerWeight providing additional discrimination on
-                    // stereo material, musicGate can be a softer floor that
-                    // doesn't choke real voice with room ambience.
-                    constexpr float speechFracLow  = 0.55f;
-                    constexpr float speechFracHigh = 0.75f;
-                    const float speechFrac = bpMs / std::max (bpMs + subMs + hiMs, 1.0e-12f);
-                    const float musicGate  = std::clamp ((speechFrac - speechFracLow)
-                                                          / (speechFracHigh - speechFracLow), 0.0f, 1.0f);
-
-                    // Soft side-energy penalty (stereo only; mono → 1.0).
-                    // Music typically reads centerDom 0.75–0.88 in the speech
-                    // band; voice 0.95+. Soft thresholds + 0.5 floor so a
-                    // center-panned BGV layer or stereo voice with ambience
-                    // is not weaponized — at most 0.5x reduction.
-                    constexpr float centerDomLow  = 0.85f;
-                    constexpr float centerDomHigh = 0.95f;
-                    const float centerDom = MbpMs / std::max (MbpMs + SbpMs, 1.0e-12f);
-                    const float centerGate = std::clamp ((centerDom - centerDomLow)
-                                                          / (centerDomHigh - centerDomLow), 0.0f, 1.0f);
-                    const float centerWeight = 0.5f + 0.5f * centerGate;
-
-                    const float voiceScore = modNorm * gate * musicGate * centerWeight;
-                    biasTargetDb = params.voiceBias * voiceScore;
+                    if (modAvg < modRelease) { modActive = false; modAboveSamples = 0; }
                 }
+                else
+                {
+                    if (modAvg > modEngage)
+                    {
+                        if (modAboveSamples < engageHoldSamps) ++modAboveSamples;
+                        else                                   modActive = true;
+                    }
+                    else
+                    {
+                        modAboveSamples = 0;
+                    }
+                }
+
+                // Voice-presence score (independent of the VBIAS knob, also
+                // used to scale AGC depth on bed-like content below).
+                const float modFloor  = modActive ? modRelease : modEngage;
+                const float modNorm   = modActive
+                                        ? std::clamp ((modAvg - modFloor) / (modHigh - modFloor), 0.0f, 1.0f)
+                                        : 0.0f;
+
+                // Broadband music gate: speech-band fraction of the in-band+
+                // out-of-band sum. Voice ~0.85+; vocal-forward music ~0.70.
+                constexpr float speechFracLow  = 0.55f;
+                constexpr float speechFracHigh = 0.75f;
+                const float speechFrac = bpMs / std::max (bpMs + subMs + hiMs, 1.0e-12f);
+                const float musicGate  = std::clamp ((speechFrac - speechFracLow)
+                                                      / (speechFracHigh - speechFracLow), 0.0f, 1.0f);
+
+                // M/S center-dominance soft penalty (stereo only; mono → 1.0).
+                constexpr float centerDomLow  = 0.85f;
+                constexpr float centerDomHigh = 0.95f;
+                const float centerDom = MbpMs / std::max (MbpMs + SbpMs, 1.0e-12f);
+                const float centerGate = std::clamp ((centerDom - centerDomLow)
+                                                      / (centerDomHigh - centerDomLow), 0.0f, 1.0f);
+                const float centerWeight = 0.5f + 0.5f * centerGate;
+
+                const float rawScore = modNorm * musicGate * centerWeight;
+
+                // Score hold: instant attack, ~800 ms release smooths brief
+                // mod dips through inter-phrase pauses.
+                if (rawScore >= scoreEnv) scoreEnv = rawScore;
+                else                      scoreEnv = scoreRelCoef * scoreEnv + (1.0f - scoreRelCoef) * rawScore;
+
+                const float biasTargetDb = params.voiceBias * scoreEnv;
 
                 // VBIAS = 0 short-circuits to a hard zero offset — no smoothing
                 // tail, no detector influence on the AGC target. Pull the knob
@@ -357,11 +423,40 @@ public:
                 }
                 const float effTarget = params.targetLufs - lastBiasDb;
 
-                // Depth scales how much of the loudness error we correct.
-                // depth=1.0 → full leveling (output snaps to target).
-                // depth=0.7 → 70% correction (preserves some original arc).
-                // depth=0.0 → AGC does nothing.
-                const float gainTarget  = (effTarget - lufs) * params.depth;
+                // Bed-aware depth: when audio sits well below target AND any
+                // bed signal is present, scale depth down so quiet musical
+                // beds aren't slammed to target. Three OR'd indicators:
+                //
+                //   1. (1 - scoreEnv)  — no voice detected
+                //   2. (1 - centerGate) — stereo content alongside (dialog-on-bed)
+                //   3. (1 - crestFactor) — sustained low-crest content (pads)
+                //
+                // crestFactor ramps 0→1 over 5→9 dB. Pads run ~3-6 dB, voice
+                // 10-14 dB, music 8-11 dB. So crest catches a pad alone even
+                // when it's stereo (centerGate may be 0) or even mono (S=0).
+                //
+                //   bedness = deficitFactor × max(...)
+                //   effDepth = depth * (1 - 0.85 * bedness)
+                constexpr float crestBedLow  = 5.0f;   // below: clearly pad-like
+                constexpr float crestBedHigh = 9.0f;   // above: dynamic enough not to be a bed
+                const float detPeakDb  = 20.0f * std::log10 (std::max (detPeakLin, 1.0e-6f));
+                const float detRmsDb   = 10.0f * std::log10 (std::max (detMs,     1.0e-12f));
+                const float bedCrestDb = detPeakDb - detRmsDb;
+                const float crestFactor = std::clamp ((bedCrestDb - crestBedLow)
+                                                       / (crestBedHigh - crestBedLow), 0.0f, 1.0f);
+
+                // Aggressive bedness — sparse low-density content perceptually
+                // sounds louder than dense content at the same LUFS, so we
+                // need to leave it under target rather than chase to it.
+                const float deficitDb     = effTarget - lufs;
+                const float deficitFactor = std::clamp ((deficitDb - 1.0f) / 12.0f, 0.0f, 1.0f);
+                const float bedness       = deficitFactor
+                                            * std::max ({ 1.0f - scoreEnv,
+                                                          1.0f - centerGate,
+                                                          1.0f - crestFactor });
+                const float effDepth      = params.depth * (1.0f - 0.95f * bedness);
+
+                const float gainTarget  = (effTarget - lufs) * effDepth;
                 const float gainClamped = std::clamp (gainTarget, -params.maxCutDb, params.maxBoostDb);
                 const bool  reducing    = gainClamped < gainDb;
                 const float c           = reducing ? attCoef : relCoef;
@@ -404,14 +499,23 @@ private:
     float biasAttCoef{0};
     float biasRelCoef{0};
 
-    // Voice detector: speech-band bandpass + modulation tracking.
+    // Voice detector: parallel speech-band bandpasses.
+    //   bp (200-4000 Hz): broadband classification (speechFrac, M/S).
+    //   det (500-4000 Hz): mod and crest measurements (vocal articulation
+    //                      band, excluding pad/warmth confounders).
     float hpCoef       {0};
     float lpCoef       {0};
+    float hpDetCoef    {0};
     float hpY[2]       {0, 0};
     float hpX[2]       {0, 0};
     float lpY[2]       {0, 0};
+    float hpDetY[2]    {0, 0};
+    float hpDetX[2]    {0, 0};
+    float lpDetY[2]    {0, 0};
     float bpMs         {1.0e-12f};
+    float detMs        {1.0e-12f};
     float bpPeakLin    {1.0e-6f};
+    float detPeakLin   {1.0e-6f};
     float envFastCoef  {0};
     float envFast      {0};
     float modSlowCoef  {0};
@@ -446,6 +550,23 @@ private:
     // a mono plugin instance (S=0 → centerDom=1.0) is unaffected.
     float MbpMs        {1.0e-12f};
     float SbpMs        {1.0e-12f};
+
+    // Voice-bias detector state: hysteresis on modGate (committed once mod
+    // crosses engage threshold; only released when it falls below a lower
+    // release threshold) plus a short hold on the score itself so brief
+    // mod dips between phrases don't make the bias hiccup.
+    bool  modActive    {false};
+    float scoreEnv     {0.0f};
+    float scoreRelCoef {0};
+
+    // "Recent program type" memory. Slow EMA over ~30s of "this looks like
+    // music" (audio present + mod low). When high, voice detection requires
+    // a longer dwell before engaging — so a song drop with solo vocal does
+    // not flip VBIAS on for the few seconds before the band returns. After
+    // sustained sermon (or silence), this decays and engagement is fast.
+    float musicCtxCoef {0};
+    float musicCtx     {0.0f};
+    int   modAboveSamples {0};
 
     float attCoef    {0};
     float relCoef    {0};
