@@ -53,7 +53,7 @@ public:
         // or short breath doesn't drop the bias and force a re-ramp on the
         // next phrase. Release stays short of 1.5 s so when the band comes
         // back in, the pastor's bias clears in well under a bar.
-        biasAttCoef = (float) std::exp (-1.0 / (sampleRate * 0.4));    // ~0.4 s rising
+        biasAttCoef = (float) std::exp (-1.0 / (sampleRate * 1.5));    // ~1.5 s rising — brief mod spikes can't push bias far
         biasRelCoef = (float) std::exp (-1.0 / (sampleRate * 1.2));    // ~1.2 s falling
 
         // Voice-detection band: 200 Hz – 4 kHz speech band, one-pole HP and LP
@@ -76,6 +76,15 @@ public:
         modSlowCoef = (float) std::exp (-1.0 / (sampleRate * 0.250));   // ~250 ms DC ref
         modVarCoef  = (float) std::exp (-1.0 / (sampleRate * 0.250));   // ~250 ms variance
         modAvgCoef  = (float) std::exp (-1.0 / (sampleRate * 0.300));   // ~300 ms output smoothing
+
+        // Broadband music gate filters: LP at 150 Hz, HP at 5 kHz, with
+        // mean-square smoothing matched to the speech-band ms (~250 ms) so the
+        // ratio is stable.
+        constexpr float fcSub = 150.0f;
+        constexpr float fcHi  = 5000.0f;
+        subLpCoef  = (float) std::exp (-2.0 * M_PI * fcSub / sampleRate);
+        hiHpCoef   = (float) std::exp (-2.0 * M_PI * fcHi  / sampleRate);
+        bandMsCoef = (float) std::exp (-1.0 / (sampleRate * 0.250));
 
         reset();
         updateBallistics();
@@ -100,6 +109,11 @@ public:
         modSlowEnv   = 0.0f;
         modVarAvg    = 0.0f;
         modAvg       = 0.0f;
+        for (auto& v : subY)    v = 0.0f;
+        for (auto& v : hiY)     v = 0.0f;
+        for (auto& v : hiX)     v = 0.0f;
+        subMs        = 1.0e-12f;
+        hiMs         = 1.0e-12f;
     }
 
     void setParams (const Params& p)
@@ -131,9 +145,12 @@ public:
             float bpMsInst  = 0.0f;
             float bpPeakInst= 0.0f;
             float bpMonoAbs = 0.0f;
+            float subMsInst = 0.0f;
+            float hiMsInst  = 0.0f;
             for (int ch = 0; ch < nch; ++ch)
             {
-                const float k = kw.processSample (ch, io[ch][n]);
+                const float xRaw = io[ch][n];
+                const float k = kw.processSample (ch, xRaw);
                 msInst += k * k;
                 const float kAbs = std::abs (k);
                 if (kAbs > peakInst) peakInst = kAbs;
@@ -151,10 +168,24 @@ public:
                 const float bpAbs = std::abs (bp);
                 if (bpAbs > bpPeakInst) bpPeakInst = bpAbs;
                 bpMonoAbs += bpAbs;
+
+                // Out-of-band measurement on the RAW input (not K-weighted),
+                // so the comparison to speech-band power isn't biased by the
+                // K-weight curve. LP at 150 Hz and HP at 5 kHz, summed across
+                // channels; their ms-smoothed sum is compared to bpMs to form
+                // the music gate.
+                subY[ch] = (1.0f - subLpCoef) * xRaw + subLpCoef * subY[ch];
+                subMsInst += subY[ch] * subY[ch];
+                const float hi = hiHpCoef * (hiY[ch] + xRaw - hiX[ch]);
+                hiY[ch] = hi;
+                hiX[ch] = xRaw;
+                hiMsInst += hi * hi;
             }
             envMs     = msCoef     * envMs     + (1.0f - msCoef)     * msInst;
             gateEnvMs = gateMsCoef * gateEnvMs + (1.0f - gateMsCoef) * msInst;
             bpMs      = msCoef     * bpMs      + (1.0f - msCoef)     * bpMsInst;
+            subMs     = bandMsCoef * subMs     + (1.0f - bandMsCoef) * subMsInst;
+            hiMs      = bandMsCoef * hiMs      + (1.0f - bandMsCoef) * hiMsInst;
 
             // K-weighted peak: instant attack, exponential release.
             if (peakInst > peakKLin) peakKLin = peakInst;
@@ -224,10 +255,16 @@ public:
                 // measured against a real reference: voice crest p25 ≈ 8 dB,
                 // mod p10 ≈ 0.37. The mod floor 0.18 sits exactly at the
                 // music ceiling — sustained accompaniment scores 0.
-                constexpr float crestLowDb   = 6.0f;    // soft gate floor
-                constexpr float crestHighDb  = 7.5f;    // gate fully open at crestNorm = 1/3 ≈ 6.5 dB
-                constexpr float modLow       = 0.18f;   // = music max; voice clears with margin
-                constexpr float modHigh      = 0.30f;   // saturate well below voice median (0.50)
+                // Vocal-in-music is the false-positive we care about. Real
+                // measurement on a vocal-forward worship mix: speech-band crest
+                // median 10 dB (voice-class — crest cannot discriminate), mod
+                // median 0.27, p75 0.34. So mod is the only lever, and the
+                // floor must sit above music p75. Dry voice mod p25 ≈ 0.40,
+                // median ≈ 0.50, so we still saturate on real dialog.
+                constexpr float crestLowDb   = 6.0f;    // voice-permissive: voice p25 ≈ 8 dB
+                constexpr float crestHighDb  = 7.5f;    // gate opens around music+voice overlap
+                constexpr float modLow       = 0.40f;   // above music p95 on tested mixes
+                constexpr float modHigh      = 0.50f;   // saturate at dry-voice median
                 float biasTargetDb = 0.0f;
                 if (params.voiceBias > 0.0f)
                 {
@@ -239,7 +276,20 @@ public:
                     const float modNorm   = std::clamp ((modAvg - modLow)
                                                           / (modHigh - modLow), 0.0f, 1.0f);
                     const float gate       = std::clamp (crestNorm * 3.0f, 0.0f, 1.0f);
-                    const float voiceScore = modNorm * gate;
+
+                    // Broadband music gate: fraction of in-band energy that
+                    // sits in the speech band vs. sub-bass + cymbal regions.
+                    // Voice typically runs 0.85+; vocal-forward music caps
+                    // around 0.70–0.75 even on chorus peaks where mod alone
+                    // mistakenly clears. Multiplicative gate so a powerful
+                    // vocal in music can't drive bias high regardless of mod.
+                    constexpr float speechFracLow  = 0.70f;
+                    constexpr float speechFracHigh = 0.85f;
+                    const float speechFrac = bpMs / std::max (bpMs + subMs + hiMs, 1.0e-12f);
+                    const float musicGate  = std::clamp ((speechFrac - speechFracLow)
+                                                          / (speechFracHigh - speechFracLow), 0.0f, 1.0f);
+
+                    const float voiceScore = modNorm * gate * musicGate;
                     biasTargetDb = params.voiceBias * voiceScore;
                 }
 
@@ -317,6 +367,21 @@ private:
     float modSlowEnv   {0};
     float modVarAvg    {0};
     float modAvg       {0};
+
+    // Broadband music gate: measure energy below 200 Hz (kick/bass) and above
+    // 5 kHz (cymbals/air) on the raw input. Voice is concentrated in the
+    // speech band (~85%+); music almost always has substantial out-of-band
+    // content. Used as a multiplicative gate on voiceScore so a powerful
+    // vocal-in-music chorus — where mod alone looks voice-like — is still
+    // suppressed by the bass+cymbals around it.
+    float subLpCoef    {0};
+    float hiHpCoef     {0};
+    float subY[2]      {0, 0};
+    float hiY[2]       {0, 0};
+    float hiX[2]       {0, 0};
+    float bandMsCoef   {0};
+    float subMs        {1.0e-12f};
+    float hiMs         {1.0e-12f};
 
     float attCoef    {0};
     float relCoef    {0};
