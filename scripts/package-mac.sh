@@ -149,6 +149,42 @@ codesign --verify --strict --verbose=2 "$AU_BUNDLE"   2>&1 | tail -3
 codesign --verify --strict --verbose=2 "$VST3_BUNDLE" 2>&1 | tail -3
 codesign --verify --strict --verbose=2 "$APP_BUNDLE"  2>&1 | tail -3
 
+# ── Bundle-level notarization ─────────────────────────────────────────────
+# Notarizing the .pkg alone isn't enough: when the installer extracts the
+# AU/VST3 bundles to /Library/Audio/Plug-Ins, those bundles need their own
+# stapled tickets so DAWs can validate them offline. Without this, hosts
+# like Waves SuperRack hit a Gatekeeper "blocked" prompt because Apple's
+# CDN lookup is unreliable.
+#
+# Bundle all three into one zip, submit once, then staple each in place.
+if [[ -n "$NOTARY_PROFILE" && -n "$DEVELOPER_ID_APP" ]]; then
+    say "Notarizing plugin bundles..."
+    # Absolute paths — the ditto subshell cd's into the staging dir, so
+    # any relative path resolves there instead of $REPO_DIR.
+    NOTARIZE_ZIP="$REPO_DIR/$DIST_DIR/bundles-notarize.zip"
+    NOTARIZE_STAGE="$(mktemp -d)"
+    trap 'rm -rf "$NOTARIZE_STAGE" "$NOTARIZE_ZIP"' EXIT
+
+    cp -R "$AU_BUNDLE"   "$NOTARIZE_STAGE/"
+    cp -R "$VST3_BUNDLE" "$NOTARIZE_STAGE/"
+    cp -R "$APP_BUNDLE"  "$NOTARIZE_STAGE/"
+    ( cd "$NOTARIZE_STAGE" && /usr/bin/ditto -c -k --sequesterRsrc --keepParent . "$NOTARIZE_ZIP" )
+
+    xcrun notarytool submit "$NOTARIZE_ZIP" \
+                            --keychain-profile "$NOTARY_PROFILE" \
+                            --wait
+
+    say "  stapling tickets to bundles..."
+    xcrun stapler staple "$AU_BUNDLE"
+    xcrun stapler staple "$VST3_BUNDLE"
+    xcrun stapler staple "$APP_BUNDLE"
+
+    rm -rf "$NOTARIZE_STAGE" "$NOTARIZE_ZIP"
+    trap - EXIT
+elif [[ -n "$NOTARY_PROFILE" ]]; then
+    warn "NOTARY_PROFILE is set but DEVELOPER_ID_APP is not — skipping bundle notarize."
+fi
+
 # ── Component .pkg builds ─────────────────────────────────────────────────
 say "Building component .pkg files..."
 rm -rf "$COMPONENTS_DIR"
