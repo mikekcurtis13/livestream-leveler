@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>Stream Leveler Beta</title>
+    <organization>com.michaelcurtis</organization>
+
+    <!-- Installer GUI screens. Files live alongside this Distribution.xml
+         and get passed to productbuild via the resources flag. -->
+    <welcome    file="welcome.html"    mime-type="text/html"/>
+    <conclusion file="conclusion.html" mime-type="text/html"/>
+    <license    file="LICENSE.txt"     mime-type="text/plain"/>
+
+    <!-- Plugins must land under /Library/Audio/Plug-Ins which requires
+         admin auth. Standalone goes to /Applications. -->
+    <options
+        customize="always"
+        allow-external-scripts="no"
+        rootVolumeOnly="true"
+        require-scripts="false"/>
+
+    <!-- macOS 10.15 deployment target matches CMakeLists.txt. -->
+    <volume-check>
+        <allowed-os-versions>
+            <os-version min="10.15"/>
+        </allowed-os-versions>
+    </volume-check>
+
+    <choices-outline>
+        <line choice="default">
+            <line choice="au"/>
+            <line choice="vst3"/>
+            <line choice="standalone"/>
+        </line>
+    </choices-outline>
+
+    <choice id="default" title="Stream Leveler Beta"/>
+
+    <choice id="au"
+            title="Audio Unit (AU)"
+            description="The .component bundle for Logic Pro, GarageBand, and other AU hosts. Installs to /Library/Audio/Plug-Ins/Components/.">
+        <pkg-ref id="com.michaelcurtis.streamleveler.au"/>
+    </choice>
+
+    <choice id="vst3"
+            title="VST3"
+            description="The .vst3 bundle for Reaper, Cubase, Studio One, Pro Tools, and other VST3 hosts. Installs to /Library/Audio/Plug-Ins/VST3/.">
+        <pkg-ref id="com.michaelcurtis.streamleveler.vst3"/>
+    </choice>
+
+    <choice id="standalone"
+            title="Standalone Application"
+            description="A standalone .app for testing without a DAW. Installs to /Applications/. Optional — leave unchecked if you only need the plugin formats."
+            start_selected="false">
+        <pkg-ref id="com.michaelcurtis.streamleveler.standalone"/>
+    </choice>
+
+    <pkg-ref id="com.michaelcurtis.streamleveler.au"         version="0" auth="Root">au.pkg</pkg-ref>
+    <pkg-ref id="com.michaelcurtis.streamleveler.vst3"       version="0" auth="Root">vst3.pkg</pkg-ref>
+    <pkg-ref id="com.michaelcurtis.streamleveler.standalone" version="0" auth="Root">standalone.pkg</pkg-ref>
+</installer-gui-script>

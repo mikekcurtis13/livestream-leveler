@@ -33,6 +33,8 @@ juce_add_plugin(StreamLeveler
     NEEDS_MIDI_OUTPUT       FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS TRUE
     COPY_PLUGIN_AFTER_BUILD TRUE
+    MICROPHONE_PERMISSION_ENABLED TRUE
+    MICROPHONE_PERMISSION_TEXT "Stream Leveler needs microphone access to process live audio input."
 )
 
 target_sources(StreamLeveler PRIVATE

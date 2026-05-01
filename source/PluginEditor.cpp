@@ -1,6 +1,9 @@
 #include "PluginEditor.h"
 
 #include <BinaryData.h>
+#include <juce_audio_devices/juce_audio_devices.h>
+#include <juce_audio_utils/juce_audio_utils.h>
+#include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
 
 #include "BetaConfig.h"
 
@@ -347,6 +350,23 @@ StreamLevelerEditor::StreamLevelerEditor (StreamLevelerProcessor& p)
 
     addAndMakeVisible (bypassButton);
 
+    // Audio I/O button — only meaningful when running as the standalone
+    // .app. In hosted plugin builds the host owns the audio pipeline.
+    // We check at click-time rather than construction-time because
+    // JUCEApplicationBase::createInstance isn't set until main() runs,
+    // which races with editor construction in some hosting scenarios.
+    audioIoButton.setColour (juce::TextButton::buttonColourId,   kCol_brandTeal.withAlpha (0.20f));
+    audioIoButton.setColour (juce::TextButton::buttonOnColourId, kCol_brandTeal.withAlpha (0.35f));
+    audioIoButton.setColour (juce::TextButton::textColourOffId,  kCol_brandCream);
+    audioIoButton.setColour (juce::TextButton::textColourOnId,   kCol_brandCream);
+    audioIoButton.onClick = []
+    {
+        if (auto* holder = juce::StandalonePluginHolder::getInstance())
+            holder->showAudioSettingsDialog();
+    };
+    if (juce::StandalonePluginHolder::getInstance() != nullptr)
+        addAndMakeVisible (audioIoButton);
+
     // Labels — positioned manually in resized() so they sit below value text.
     styleLabel (inTrimLbl,    "Input Trim");
     styleLabel (targetLbl,    "Target LUFS");
@@ -444,7 +464,13 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
         {
             const float logoH = 36.0f;
             const float logoW = logoH * (float) logoImage.getWidth() / (float) logoImage.getHeight();
-            const float logoX = (float) (kWinW - kPadX - 128 - 12) - logoW;
+            // Sits left of the header buttons. In standalone there are
+            // two buttons (AUDIO I/O + BYPASS); in hosted builds, only
+            // BYPASS — so shift the logo accordingly.
+            const int rightStackW = audioIoButton.isVisible()
+                                  ? (128 * 2 + 10)
+                                  : 128;
+            const float logoX = (float) (kWinW - kPadX - rightStackW - 12) - logoW;
             const float logoY = (kHeaderH - logoH) * 0.5f;
             g.setOpacity (0.88f);
             g.drawImage (logoImage,
@@ -1026,7 +1052,17 @@ void StreamLevelerEditor::resized()
     layoutRow (row2Knobs, row2Labels, kKnobAreaY + rowH + kRowGap);
 
     // Bypass pill — top-right of header
-    bypassButton.setBounds (kWinW - kPadX - 128, (kHeaderH - 34) / 2, 128, 34);
+    constexpr int kHeaderBtnW = 128;
+    constexpr int kHeaderBtnH = 34;
+    constexpr int kHeaderBtnGap = 10;
+    const int btnY = (kHeaderH - kHeaderBtnH) / 2;
+    bypassButton.setBounds (kWinW - kPadX - kHeaderBtnW, btnY, kHeaderBtnW, kHeaderBtnH);
+    // Always set bounds regardless of visibility — resized() runs once
+    // during setSize() before addAndMakeVisible() flips the flag, and JUCE
+    // doesn't re-fire resized() on visibility change. Hidden buttons with
+    // bounds are harmless; bounded-but-mispositioned buttons aren't.
+    audioIoButton.setBounds (kWinW - kPadX - kHeaderBtnW * 2 - kHeaderBtnGap,
+                             btnY, kHeaderBtnW, kHeaderBtnH);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

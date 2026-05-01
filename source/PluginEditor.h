@@ -32,6 +32,11 @@ private:
     juce::Label  voiceBiasLbl, speedLbl, depthLbl, gateLbl, ceilingLbl;
     juce::ToggleButton bypassButton { "Bypass" };
 
+    // Visible only when running as the standalone .app — opens JUCE's
+    // Audio/MIDI settings dialog so testers can pick an interface and
+    // channels without hunting for the wrapper's chrome button.
+    juce::TextButton   audioIoButton { "AUDIO I/O" };
+
     using SAttach = juce::AudioProcessorValueTreeState::SliderAttachment;
     using BAttach = juce::AudioProcessorValueTreeState::ButtonAttachment;
     std::unique_ptr<SAttach> inTrimAtt, targetAtt, maxBoostAtt, maxCutAtt, outTrimAtt;
