@@ -48,8 +48,7 @@
 
     <choice id="standalone"
             title="Standalone Application"
-            description="A standalone .app for testing without a DAW. Installs to /Applications/. Optional — leave unchecked if you only need the plugin formats."
-            start_selected="false">
+            description="A standalone .app for quick testing without a DAW. Installs to /Applications/. Uncheck if you only need the plugin formats.">
         <pkg-ref id="com.michaelcurtis.streamleveler.standalone"/>
     </choice>
 
