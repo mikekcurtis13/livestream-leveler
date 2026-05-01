@@ -11,7 +11,8 @@ public:
     explicit StreamLevelerEditor (StreamLevelerProcessor&);
     ~StreamLevelerEditor() override;
 
-    void paint   (juce::Graphics&) override;
+    void paint              (juce::Graphics&) override;
+    void paintOverChildren  (juce::Graphics&) override;
     void resized() override;
     void mouseMove (const juce::MouseEvent&) override;
     void mouseDown (const juce::MouseEvent&) override;
@@ -58,6 +59,13 @@ private:
     enum class Drag { None, Target, Gate };
     Drag  activeDrag {Drag::None};
     float dragOffsetY {0.0f};
+
+    // Beta expiration check is rate-limited inside the 30Hz timer. Counter
+    // ticks once per timerCallback; we re-check the wall clock once per
+    // minute so the overlay can appear if a session crosses the deadline
+    // without a DAW restart.
+    int  betaCheckCounter  { 0 };
+    bool lastBetaExpired   { false };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (StreamLevelerEditor)
 };

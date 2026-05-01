@@ -22,6 +22,7 @@ StreamLevelerProcessor::StreamLevelerProcessor()
         .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "params", createLayout())
 {
+    refreshBetaExpiration();
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout
@@ -95,6 +96,8 @@ void StreamLevelerProcessor::prepareToPlay (double sampleRate, int blockSize)
     bypassRamp = 0.0f;   // start in dry/passthrough until the chain settles
 
     setLatencySamples (limiter.getLatencySamples());
+
+    refreshBetaExpiration();
 }
 
 bool StreamLevelerProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -123,6 +126,38 @@ void StreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, 
     const int numSamples = buffer.getNumSamples();
     if (numSamples == 0 || buffer.getNumChannels() < 2)
         return;
+
+    // Beta expired: route the latency-matched dry to the output and bail.
+    // Detectors stay cold; the editor draws the expired overlay on top.
+    if (betaExpired.load (std::memory_order_relaxed))
+    {
+        if (dryScratch.getNumSamples() < numSamples)
+            dryScratch.setSize (2, numSamples, false, false, true);
+
+        for (int n = 0; n < numSamples; ++n)
+        {
+            for (int ch = 0; ch < 2; ++ch)
+            {
+                float* line = dryDelayBuf.getWritePointer (ch);
+                const float in = buffer.getReadPointer (ch)[n];
+                dryScratch.getWritePointer (ch)[n] = line[dryDelayPos];
+                line[dryDelayPos] = in;
+            }
+            dryDelayPos = (dryDelayPos + 1) % dryDelayLength;
+        }
+
+        for (int ch = 0; ch < 2; ++ch)
+            std::memcpy (buffer.getWritePointer (ch),
+                         dryScratch.getReadPointer (ch),
+                         sizeof (float) * (size_t) numSamples);
+
+        levelerGrDb.store (0.0f, std::memory_order_relaxed);
+        voiceBiasDb.store (0.0f, std::memory_order_relaxed);
+        limiterGrDb.store (0.0f, std::memory_order_relaxed);
+        gateActive .store (false, std::memory_order_relaxed);
+        outputPeakDb.store (-100.0f, std::memory_order_relaxed);
+        return;
+    }
 
     // Bypass→active edge detection. When we were fully bypassed (output = dry)
     // and the user toggles the plugin in, reset the AGC's gain integrator so

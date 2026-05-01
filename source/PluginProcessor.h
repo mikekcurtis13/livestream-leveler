@@ -2,6 +2,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
+#include "BetaConfig.h"
 #include "dsp/AgcLoop.h"
 #include "dsp/LoudnessMeter.h"
 #include "dsp/TruePeakLimiter.h"
@@ -46,6 +47,9 @@ public:
     float getOutputPeakDb()  const noexcept { return outputPeakDb.load(std::memory_order_relaxed); }
     bool  isGateActive()     const noexcept { return gateActive.load (std::memory_order_relaxed); }
 
+    bool  isBetaExpired()    const noexcept { return betaExpired.load (std::memory_order_relaxed); }
+    void  refreshBetaExpiration() noexcept  { betaExpired.store (mkc::beta::isExpired(), std::memory_order_relaxed); }
+
 private:
     void processInternal (juce::AudioBuffer<float>&, bool isBypassed);
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
@@ -60,6 +64,7 @@ private:
     std::atomic<float> limiterGrDb  {0.0f};
     std::atomic<float> outputPeakDb {-100.0f};
     std::atomic<bool>  gateActive   {false};
+    std::atomic<bool>  betaExpired  {false};
 
     // Slow-decay peak hold for the True Peak readout (audio thread only).
     float heldPeakDb {-100.0f};
