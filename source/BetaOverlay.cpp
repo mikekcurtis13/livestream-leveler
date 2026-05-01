@@ -27,7 +27,7 @@ BetaOverlay::BetaOverlay()
     keyInput.setReturnKeyStartsNewLine (false);
     keyInput.setJustification (juce::Justification::centred);
     keyInput.setFont (juce::Font (juce::FontOptions (16.0f)));
-    keyInput.setTextToShowWhenEmpty ("SLVL-XXXXXXXXXXXX-XXXXXXXXXXXX",
+    keyInput.setTextToShowWhenEmpty ("SLVL-NAME-XXXXXXXXXXXX",
                                      kCol_brandCream.withAlpha (0.25f));
     keyInput.setColour (juce::TextEditor::backgroundColourId, kCol_deepBlack);
     keyInput.setColour (juce::TextEditor::textColourId,       kCol_brandCream);

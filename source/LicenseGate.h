@@ -22,8 +22,13 @@ namespace mkc::license
     };
 
     // Slug a human name into the keyable form: uppercase, ASCII
-    // alphanumeric only, max 12 chars. "Mike Curtis" -> "MIKECURTIS",
+    // alphanumeric only, max 20 chars. "Mike Curtis" -> "MIKECURTIS",
     // "Mike (RCF)" -> "MIKERCF". Empty slug = invalid input.
+    //
+    // Length cap exists so the in-plugin "BETA / NAME" header tag stays a
+    // reasonable width. Any existing keys whose slug is shorter than the
+    // cap continue to validate untouched after raising the cap — only
+    // names that previously got truncated need new keys.
     inline juce::String slug (const juce::String& name)
     {
         juce::String out;
@@ -36,7 +41,7 @@ namespace mkc::license
             if (add != 0)
             {
                 out += add;
-                if (out.length() >= 12) break;
+                if (out.length() >= 20) break;
             }
         }
         return out;
