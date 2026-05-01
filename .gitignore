@@ -1,6 +1,7 @@
 build/
 cmake-build-*/
 dist/
+.claude/
 .vs/
 .vscode/
 .idea/
