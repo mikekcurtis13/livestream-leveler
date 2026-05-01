@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Stream Leveler — Beta documentation</title>
+<style>
+  :root {
+    --bg:        #080e10;
+    --panel:    #050b0d;
+    --panel2:    #0a141a;
+    --teal:      #01414c;
+    --teal-mid:  #0f6878;
+    --teal-bri:  #2aabbd;
+    --coral:    #e55a53;
+    --sage:      #83ada3;
+    --tan:        #a18d6c;
+    --cream:    #ece3d2;
+    --border:    rgba(236, 227, 210, 0.15);
+    --dim:        rgba(236, 227, 210, 0.42);
+    --mid:        rgba(236, 227, 210, 0.65);
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0; padding: 0;
+    background: var(--bg);
+    color: var(--cream);
+    font-family: -apple-system, "Helvetica Neue", "Segoe UI", system-ui, sans-serif;
+    font-size: 16px;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  main {
+    max-width: 880px;
+    margin: 0 auto;
+    padding: 56px 28px 96px;
+  }
+
+  header {
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 28px;
+    margin-bottom: 40px;
+  }
+
+  h1 {
+    font-size: 42px;
+    font-weight: 500;
+    margin: 0 0 8px;
+    letter-spacing: -0.01em;
+  }
+
+  h1 .tag {
+    display: inline-block;
+    margin-left: 12px;
+    padding: 4px 10px;
+    border: 1px solid var(--coral);
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.10em;
+    color: var(--coral);
+    vertical-align: 6px;
+  }
+
+  header p {
+    color: var(--mid);
+    margin: 0;
+    font-size: 17px;
+  }
+
+  h2 {
+    font-size: 24px;
+    font-weight: 600;
+    margin: 56px 0 20px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border);
+    letter-spacing: -0.005em;
+  }
+
+  h2 .accent {
+    display: inline-block;
+    width: 4px; height: 18px;
+    background: var(--coral);
+    margin-right: 12px;
+    vertical-align: -2px;
+    border-radius: 1px;
+  }
+  h2.tweaks .accent { background: var(--sage); }
+  h2.meters .accent { background: var(--tan); }
+  h2.start  .accent { background: var(--teal-bri); }
+
+  h3 {
+    font-size: 17px;
+    margin: 24px 0 6px;
+    color: var(--cream);
+    font-weight: 600;
+    letter-spacing: 0.005em;
+  }
+
+  p { margin: 0 0 14px; color: var(--mid); }
+  p strong { color: var(--cream); font-weight: 600; }
+
+  code {
+    font-family: "SF Mono", Menlo, Consolas, monospace;
+    font-size: 0.92em;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    padding: 1px 6px;
+    border-radius: 3px;
+    color: var(--cream);
+  }
+
+  pre {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 14px 16px;
+    overflow-x: auto;
+    margin: 16px 0;
+  }
+  pre code {
+    background: none;
+    border: none;
+    padding: 0;
+    font-size: 13.5px;
+  }
+
+  ol, ul { color: var(--mid); padding-left: 24px; }
+  li { margin-bottom: 6px; }
+
+  a { color: var(--teal-bri); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+
+  /* Control entries */
+  .control {
+    display: grid;
+    grid-template-columns: 160px 1fr;
+    gap: 24px;
+    padding: 20px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .control:last-child { border-bottom: none; }
+
+  .control .label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .control .name {
+    font-weight: 600;
+    color: var(--cream);
+    font-size: 16px;
+    letter-spacing: 0.01em;
+  }
+  .control .name::before {
+    content: "";
+    display: inline-block;
+    width: 10px; height: 10px;
+    border-radius: 50%;
+    margin-right: 8px;
+    vertical-align: 1px;
+  }
+  .control.coral .name::before { background: var(--coral); }
+  .control.sage  .name::before { background: var(--sage); }
+  .control.tan    .name::before { background: var(--tan); }
+  .control.teal  .name::before { background: var(--teal-bri); }
+
+  .control .range {
+    color: var(--dim);
+    font-family: "SF Mono", Menlo, monospace;
+    font-size: 12.5px;
+    letter-spacing: 0.02em;
+  }
+
+  .control .body p { margin: 0 0 8px; }
+  .control .body p:last-child { margin: 0; }
+
+  /* Callout boxes */
+  .callout {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--coral);
+    border-radius: 0 4px 4px 0;
+    padding: 16px 20px;
+    margin: 20px 0;
+  }
+  .callout.sage { border-left-color: var(--sage); }
+  .callout.tan    { border-left-color: var(--tan); }
+  .callout.teal  { border-left-color: var(--teal-bri); }
+  .callout p:last-child { margin-bottom: 0; }
+  .callout strong { color: var(--cream); }
+
+  footer {
+    margin-top: 80px;
+    padding-top: 24px;
+    border-top: 1px solid var(--border);
+    color: var(--dim);
+    font-size: 13.5px;
+  }
+  footer p { color: var(--dim); margin: 0 0 4px; }
+
+  @media (max-width: 640px) {
+    main { padding: 36px 20px 64px; }
+    h1 { font-size: 32px; }
+    h1 .tag { display: block; margin: 10px 0 0; }
+    .control { grid-template-columns: 1fr; gap: 8px; }
+  }
+</style>
+</head>
+<body>
+<main>
+
+<header>
+  <h1>Stream Leveler<span class="tag">BETA</span></h1>
+  <p>Bumper-bowling for stream feeds. Held the loudness target without mangling tone.</p>
+</header>
+
+<h2 class="start"><span class="accent"></span>Quick start</h2>
+
+<ol>
+  <li>Open the <strong>.dmg</strong> I sent you and run the installer inside. It puts AU and VST3 in the standard system locations and (optionally) a Standalone app in <code>/Applications</code>.</li>
+  <li>Restart your DAW or rescan plugins. Stream Leveler shows up under <strong>Michael Curtis</strong>.</li>
+  <li>On first launch you'll see an activation overlay — paste your tester key (<code>SLVL-…</code>) and hit Enter. Activation sticks per machine across every plugin instance and project.</li>
+</ol>
+
+<div class="callout teal">
+  <p>The header tag <strong>BETA / YOURNAME</strong> appears once activated. That's how I know which build is running where — please don't share builds outside the beta group.</p>
+</div>
+
+<h2><span class="accent"></span>The Leveler row</h2>
+
+<p>Front-of-chain controls that drive the AGC. Coral knobs steer the leveler's behavior; sage knobs are static gain stages on either side of it.</p>
+
+<div class="control sage">
+  <div class="label">
+    <div class="name">Input Trim</div>
+    <div class="range">−24 to +24 dB · default 0</div>
+  </div>
+  <div class="body">
+    <p>Static gain at the front of the chain. Lands the program in the AGC's working range before fine-tuning takes over. Push hot sources down or quiet sources up — the AGC handles the rest.</p>
+  </div>
+</div>
+
+<div class="control coral">
+  <div class="label">
+    <div class="name">Target LUFS</div>
+    <div class="range">−32 to −8 LUFS · default −16</div>
+  </div>
+  <div class="body">
+    <p>The loudness the AGC drives toward — the "where I want this to land" knob. The coral <strong>TRGT</strong> line on the LUFS meter shows where it sits. <code>−16 LUFS</code> is a common streaming target.</p>
+    <p>Drag the TRGT line directly on the meter for a faster setup.</p>
+  </div>
+</div>
+
+<div class="control coral">
+  <div class="label">
+    <div class="name">Max Boost</div>
+    <div class="range">0 to +24 dB · default +12</div>
+  </div>
+  <div class="body">
+    <p>Hard ceiling on how much the AGC can lift quiet content. Lower it on noisy program so the leveler can't blow the noise floor up while chasing target.</p>
+  </div>
+</div>
+
+<div class="control coral">
+  <div class="label">
+    <div class="name">Max Cut</div>
+    <div class="range">−48 to 0 dB · default −24</div>
+  </div>
+  <div class="body">
+    <p>Hard floor on how much the AGC can pull loud content down. Limits how aggressively the leveler clamps spikes.</p>
+  </div>
+</div>
+
+<div class="control sage">
+  <div class="label">
+    <div class="name">Output Trim</div>
+    <div class="range">−12 to +12 dB · default 0</div>
+  </div>
+  <div class="body">
+    <p>Final gain stage before the brickwall limiter. Pull headroom or push hot depending on what your delivery target wants.</p>
+  </div>
+</div>
+
+<h2 class="tweaks"><span class="accent"></span>The Tweaks row</h2>
+
+<p>Behavior tuning — how fast, how rigid, how voice-aware. Most material works with the defaults; reach for these when something specific isn't quite right.</p>
+
+<div class="control tan">
+  <div class="label">
+    <div class="name">Voice Bias</div>
+    <div class="range">0 to 10 LU · default 5</div>
+  </div>
+  <div class="body">
+    <p>When the detector hears a voice, this lowers the effective LUFS target by up to N LU. Keeps a pastor or host from perceptually punching over the band at the same measured loudness.</p>
+    <p>The dashed teal <strong>VOX</strong> line on the LUFS meter shows where dialog is being steered. The <strong>VBIAS</strong> column meter shows the live amount of bias actually being applied.</p>
+  </div>
+</div>
+
+<div class="control tan">
+  <div class="label">
+    <div class="name">Speed</div>
+    <div class="range">0 to 10 · default 5</div>
+  </div>
+  <div class="body">
+    <p>Maps to the AGC's attack and release.</p>
+    <ul>
+      <li><strong>0</strong> — program-brick: 5 s attack, 8 s release.</li>
+      <li><strong>10</strong> — responsive: 200 ms attack, 700 ms release.</li>
+    </ul>
+    <p>Higher chases faster, lower is smoother. 5 is a good neutral.</p>
+  </div>
+</div>
+
+<div class="control coral">
+  <div class="label">
+    <div class="name">Adherence</div>
+    <div class="range">0 to 10 · default 8</div>
+  </div>
+  <div class="body">
+    <p>How rigidly the AGC sticks to the target. <strong>0</strong> floats freely; <strong>10</strong> locks tight. The default 8 (80%) handles most material — pull it down on dynamic music, push it up on conference/podcast feeds.</p>
+  </div>
+</div>
+
+<div class="control sage">
+  <div class="label">
+    <div class="name">Gate</div>
+    <div class="range">−60 to −20 LUFS · default −55</div>
+  </div>
+  <div class="body">
+    <p>LUFS threshold below which the AGC stops chasing. Prevents the leveler from boosting silence and noise floors. The sage tint in the LUFS bar shows when the gate is active; drag the <strong>GATE</strong> marker to set it directly on the meter.</p>
+  </div>
+</div>
+
+<div class="control tan">
+  <div class="label">
+    <div class="name">True Peak</div>
+    <div class="range">−6 to −0.5 dB · default −1</div>
+  </div>
+  <div class="body">
+    <p>Brickwall ceiling. Output never exceeds this — measured in true-peak (per ITU-R BS.1770-4 Annex 2 inter-sample peak detection), not just sample peak. <code>−1.0 dBTP</code> is a safe default for most streaming destinations.</p>
+  </div>
+</div>
+
+<h2 class="meters"><span class="accent"></span>Reading the meters</h2>
+
+<div class="control">
+  <div class="label">
+    <div class="name">LUFS bar</div>
+    <div class="range">cream fill, −60 to 0</div>
+  </div>
+  <div class="body">
+    <p>Short-term loudness (3 s integration), with three markers:</p>
+    <ul>
+      <li><strong>TRGT</strong> (coral) — where you want the loudness to land.</li>
+      <li><strong>GATE</strong> (sage) — gate threshold; brightens when active.</li>
+      <li><strong>VOX</strong> (dashed teal) — where voice is steered (target − Voice Bias).</li>
+    </ul>
+  </div>
+</div>
+
+<div class="control teal">
+  <div class="label">
+    <div class="name">AGC</div>
+    <div class="range">teal up / coral down</div>
+  </div>
+  <div class="body">
+    <p>Live loudness gain. Boost zone (above target) and cut zone (below target) are outlined; fill grows toward the actual amount being applied.</p>
+  </div>
+</div>
+
+<div class="control teal">
+  <div class="label">
+    <div class="name">VBIAS</div>
+    <div class="range">0 to 10 LU</div>
+  </div>
+  <div class="body">
+    <p>Current voice-bias amount. Stays at 0 on music, rises into voice content.</p>
+  </div>
+</div>
+
+<div class="control coral">
+  <div class="label">
+    <div class="name">LIM</div>
+    <div class="range">0 to 12 dB</div>
+  </div>
+  <div class="body">
+    <p>True-peak limiter gain reduction. If this is constantly active, pull Output Trim down or raise the True Peak ceiling.</p>
+  </div>
+</div>
+
+<div class="control tan">
+  <div class="label">
+    <div class="name">PEAK</div>
+    <div class="range">−24 to 0 dBFS</div>
+  </div>
+  <div class="body">
+    <p>Output sample peak with hold. Coral if it crosses 0 dBFS — should never happen since the limiter sits in front, but worth watching.</p>
+  </div>
+</div>
+
+<div class="control">
+  <div class="label">
+    <div class="name">M / S readouts</div>
+    <div class="range">−inf to 0 LUFS</div>
+  </div>
+  <div class="body">
+    <p>The two big numbers below the meters. <strong>MOMENTARY</strong> is 400 ms — fast, for catching how loud a moment feels. <strong>SHORT TERM</strong> is 3 s — operator reference, what the LUFS bar is showing.</p>
+  </div>
+</div>
+
+<h2><span class="accent"></span>Header buttons</h2>
+
+<div class="control coral">
+  <div class="label">
+    <div class="name">BYPASS</div>
+  </div>
+  <div class="body">
+    <p>Toggles processing. The chain keeps running internally so detectors stay warm and the bypass crossfade doesn't pop on toggle. Output is bit-perfect dry when bypassed.</p>
+  </div>
+</div>
+
+<div class="control teal">
+  <div class="label">
+    <div class="name">AUDIO I/O</div>
+  </div>
+  <div class="body">
+    <p>Standalone only. Opens the audio device picker so you can choose your interface, channels, sample rate, and buffer size. Hidden when running as a plugin (the host owns the audio pipeline).</p>
+  </div>
+</div>
+
+<h2><span class="accent"></span>Activation, expiration, and reporting bugs</h2>
+
+<p><strong>Activation is per machine.</strong> Once you enter your key, every plugin instance and every project picks it up automatically — stored at <code>~/Library/Application Support/StreamLeveler/license.key</code>.</p>
+
+<p><strong>Beta builds expire.</strong> When the deadline passes you'll see an "expired" overlay and audio will pass through unprocessed — the plugin will never go silent on a live stream feed. I'll send a new build before each expiry.</p>
+
+<p><strong>Found something weird?</strong> Email <a href="mailto:michael@producedbymkc.com">michael@producedbymkc.com</a> with:</p>
+<ul>
+  <li>Host (DAW + version + macOS version)</li>
+  <li>What the chain looked like before / after</li>
+  <li>A short audio example if you can capture one</li>
+</ul>
+
+<footer>
+  <p>Stream Leveler — closed beta. Don't share builds or keys outside the beta group.</p>
+  <p>© 2026 Michael Curtis · <a href="https://producedbymkc.com">producedbymkc.com</a></p>
+</footer>
+
+</main>
+</body>
+</html>
