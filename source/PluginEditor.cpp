@@ -379,6 +379,21 @@ StreamLevelerEditor::StreamLevelerEditor (StreamLevelerProcessor& p)
 
     bypassAtt    = std::make_unique<BAttach>(p.apvts, "bypass",    bypassButton);
 
+    overlay.setExpirationDateText (mkc::beta::expirationDisplayDate());
+    overlay.onActivate = [this] (const juce::String& key) -> bool
+    {
+        if (! proc.tryActivate (key))
+            return false;
+
+        syncOverlayState();
+        repaint();
+        return true;
+    };
+    addAndMakeVisible (overlay);
+    overlay.setBounds (0, 0, kWinW, kWinH);
+    overlay.toFront (false);
+    syncOverlayState();
+
     startTimerHz (30);
 }
 
@@ -401,6 +416,24 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
         g.drawText ("Stream Leveler",
                     juce::Rectangle<int> (kPadX, 0, 480, kHeaderH),
                     juce::Justification::centredLeft);
+
+        // Tester-name beta tag — sits below the title, dim, identifies who
+        // this build is licensed to. Visible on every screenshot the
+        // tester takes.
+        if (proc.isLicensed())
+        {
+            const auto name = proc.getTesterName();
+            if (name.isNotEmpty())
+            {
+                auto f = sansFont (10.5f, true);
+                f.setExtraKerningFactor (0.18f);
+                g.setColour (kCol_dimText);
+                g.setFont (f);
+                g.drawText ("BETA / " + name,
+                            juce::Rectangle<int> (kPadX, kHeaderH - 18, 320, 14),
+                            juce::Justification::centredLeft);
+            }
+        }
 
         // Header bottom border
         g.setColour (kCol_border);
@@ -921,64 +954,31 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
 
 // ─────────────────────────────────────────────────────────────────────────────
 
-void StreamLevelerEditor::paintOverChildren (juce::Graphics& g)
+BetaOverlay::Mode StreamLevelerEditor::resolveOverlayMode() const
 {
-    // Drawn AFTER child components (sliders, labels, bypass button) so the
-    // overlay actually sits on top — paint() draws under children.
-    if (! proc.isBetaExpired())
-        return;
+    if (proc.isBetaExpired()) return BetaOverlay::Mode::Expired;
+    if (! proc.isLicensed())  return BetaOverlay::Mode::Activate;
+    return BetaOverlay::Mode::Hidden;
+}
 
-    // Heavy scrim — the chain is in passthrough behind it; leaving the UI
-    // very faintly visible so the user understands their plugin is still
-    // there, just disabled.
-    g.fillAll (kCol_nearBlack.withAlpha (0.92f));
+void StreamLevelerEditor::syncOverlayState()
+{
+    const auto mode = resolveOverlayMode();
+    if (mode != lastOverlayMode)
+    {
+        overlay.setMode (mode);
+        lastOverlayMode = mode;
+    }
 
-    constexpr int cardW = 520;
-    constexpr int cardH = 220;
-    const juce::Rectangle<float> card (
-        (float) (kWinW - cardW) * 0.5f,
-        (float) (kWinH - cardH) * 0.5f,
-        (float) cardW,
-        (float) cardH);
-
-    g.setColour (kCol_well);
-    g.fillRoundedRectangle (card, 6.0f);
-    g.setColour (kCol_brandCoral);
-    g.drawRoundedRectangle (card, 6.0f, 1.5f);
-
-    // Coral accent stripe down the left edge — same visual grammar as the
-    // section panel headers.
-    g.setColour (kCol_brandCoral);
-    g.fillRect (juce::Rectangle<float> (card.getX() + 18.0f,
-                                        card.getY() + 24.0f,
-                                        3.0f,
-                                        card.getHeight() - 48.0f));
-
-    auto headlineF = sansFont (24.0f, true);
-    headlineF.setExtraKerningFactor (0.10f);
-    g.setColour (kCol_brandCoral);
-    g.setFont (headlineF);
-    g.drawText ("BETA EXPIRED",
-                card.withTrimmedTop (28).withHeight (32).toNearestInt(),
-                juce::Justification::centred);
-
-    g.setColour (kCol_brandCream);
-    g.setFont (sansFont (15.0f));
-    g.drawText ("This beta build expired on " + mkc::beta::expirationDisplayDate() + ".",
-                card.withTrimmedTop (78).withHeight (22).toNearestInt(),
-                juce::Justification::centred);
-
-    g.setColour (kCol_midText);
-    g.setFont (sansFont (14.0f));
-    g.drawText ("Email michael@producedbymkc.com for an updated build.",
-                card.withTrimmedTop (110).withHeight (22).toNearestInt(),
-                juce::Justification::centred);
-
-    g.setColour (kCol_dimText);
-    g.setFont (sansFont (12.5f));
-    g.drawText ("Audio is passing through unprocessed.",
-                card.withTrimmedTop (158).withHeight (20).toNearestInt(),
-                juce::Justification::centred);
+    // Tester name is captured by paint() into the header. Mirror it here
+    // so a successful activation triggers a single repaint instead of
+    // every timer tick reading the string.
+    const auto name = proc.getTesterName();
+    if (name != lastTesterName)
+    {
+        lastTesterName = name;
+        repaint (juce::Rectangle<int> (0, 0, kWinW, kHeaderH));
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1104,19 +1104,14 @@ void StreamLevelerEditor::mouseUp (const juce::MouseEvent&)
 
 void StreamLevelerEditor::timerCallback()
 {
-    // Re-check beta expiration about once a minute (timer is 30 Hz). If the
-    // state flipped, force a repaint so the overlay shows up immediately.
+    // Re-check beta expiration about once a minute (timer is 30 Hz). If
+    // the state flipped, syncOverlayState() will swap the overlay mode.
     if (++betaCheckCounter >= 30 * 60)
     {
         betaCheckCounter = 0;
         proc.refreshBetaExpiration();
     }
-    const bool expiredNow = proc.isBetaExpired();
-    if (expiredNow != lastBetaExpired)
-    {
-        lastBetaExpired = expiredNow;
-        repaint();
-    }
+    syncOverlayState();
 
     const float l   = proc.getShortTermLufs();    // smooth — drives bar + AGC center
     const float lm  = proc.getMomentaryLufs();    // bouncy — drives the M hero readout

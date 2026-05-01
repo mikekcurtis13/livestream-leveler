@@ -2,6 +2,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
+#include "BetaOverlay.h"
 #include "PluginProcessor.h"
 
 class StreamLevelerEditor final : public juce::AudioProcessorEditor,
@@ -11,8 +12,7 @@ public:
     explicit StreamLevelerEditor (StreamLevelerProcessor&);
     ~StreamLevelerEditor() override;
 
-    void paint              (juce::Graphics&) override;
-    void paintOverChildren  (juce::Graphics&) override;
+    void paint   (juce::Graphics&) override;
     void resized() override;
     void mouseMove (const juce::MouseEvent&) override;
     void mouseDown (const juce::MouseEvent&) override;
@@ -65,7 +65,13 @@ private:
     // minute so the overlay can appear if a session crosses the deadline
     // without a DAW restart.
     int  betaCheckCounter  { 0 };
-    bool lastBetaExpired   { false };
+
+    BetaOverlay         overlay;
+    BetaOverlay::Mode   lastOverlayMode { BetaOverlay::Mode::Hidden };
+    juce::String        lastTesterName;
+
+    BetaOverlay::Mode resolveOverlayMode() const;
+    void syncOverlayState();
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (StreamLevelerEditor)
 };

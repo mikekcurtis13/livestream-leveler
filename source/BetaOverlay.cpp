@@ -1,0 +1,223 @@
+#include "BetaOverlay.h"
+
+namespace
+{
+    // Brand palette subset, locally duplicated so the overlay doesn't pull
+    // in the editor's whole LookAndFeel. Keep in sync with PluginEditor.cpp.
+    const auto kCol_brandCoral = juce::Colour::fromRGB (0xe5, 0x5a, 0x53);
+    const auto kCol_brandSage  = juce::Colour::fromRGB (0x83, 0xad, 0xa3);
+    const auto kCol_brandCream = juce::Colour::fromRGB (0xec, 0xe3, 0xd2);
+    const auto kCol_nearBlack  = juce::Colour::fromRGB (0x08, 0x0e, 0x10);
+    const auto kCol_well       = juce::Colour::fromRGB (0x05, 0x0b, 0x0d);
+    const auto kCol_deepBlack  = juce::Colour::fromRGB (0x04, 0x07, 0x09);
+
+    const auto kCol_dimText    = kCol_brandCream.withAlpha (0.42f);
+    const auto kCol_midText    = kCol_brandCream.withAlpha (0.65f);
+
+    constexpr int kCardW = 520;
+    constexpr int kCardH = 260;
+}
+
+BetaOverlay::BetaOverlay()
+{
+    setInterceptsMouseClicks (true, true);
+
+    // Key input — the only place the tester types into the overlay.
+    keyInput.setMultiLine (false);
+    keyInput.setReturnKeyStartsNewLine (false);
+    keyInput.setJustification (juce::Justification::centred);
+    keyInput.setFont (juce::Font (juce::FontOptions (16.0f)));
+    keyInput.setTextToShowWhenEmpty ("SLVL-XXXXXXXXXXXX-XXXXXXXXXXXX",
+                                     kCol_brandCream.withAlpha (0.25f));
+    keyInput.setColour (juce::TextEditor::backgroundColourId, kCol_deepBlack);
+    keyInput.setColour (juce::TextEditor::textColourId,       kCol_brandCream);
+    keyInput.setColour (juce::TextEditor::outlineColourId,    kCol_brandCream.withAlpha (0.20f));
+    keyInput.setColour (juce::TextEditor::focusedOutlineColourId, kCol_brandSage);
+    keyInput.setColour (juce::TextEditor::highlightColourId,  kCol_brandSage.withAlpha (0.30f));
+    keyInput.setInputRestrictions (40, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-");
+    keyInput.onReturnKey = [this] { submit(); };
+    keyInput.onTextChange = [this]
+    {
+        // Clear stale error as soon as the tester edits the key.
+        if (errorLabel.isVisible())
+        {
+            errorLabel.setVisible (false);
+            repaint();
+        }
+    };
+    addChildComponent (keyInput);
+
+    // Submit button — Enter key in the field also submits.
+    submitBtn.setColour (juce::TextButton::buttonColourId,    kCol_brandSage.withAlpha (0.18f));
+    submitBtn.setColour (juce::TextButton::buttonOnColourId,  kCol_brandSage.withAlpha (0.30f));
+    submitBtn.setColour (juce::TextButton::textColourOffId,   kCol_brandCream);
+    submitBtn.setColour (juce::TextButton::textColourOnId,    kCol_brandCream);
+    submitBtn.onClick = [this] { submit(); };
+    addChildComponent (submitBtn);
+
+    // Error label — hidden until a bad submit lights it up.
+    errorLabel.setJustificationType (juce::Justification::centred);
+    errorLabel.setFont (juce::Font (juce::FontOptions (13.0f)));
+    errorLabel.setColour (juce::Label::textColourId, kCol_brandCoral);
+    errorLabel.setText ("That key isn't valid. Double-check, or email michael@producedbymkc.com.",
+                        juce::dontSendNotification);
+    addChildComponent (errorLabel);
+}
+
+void BetaOverlay::setMode (Mode m)
+{
+    if (m == mode) return;
+    mode = m;
+    setVisible (mode != Mode::Hidden);
+    if (mode == Mode::Activate)
+    {
+        keyInput.setText ({}, juce::dontSendNotification);
+        errorLabel.setVisible (false);
+    }
+    updateChildVisibility();
+    resized();
+    repaint();
+    if (mode == Mode::Activate && isShowing())
+        keyInput.grabKeyboardFocus();
+}
+
+void BetaOverlay::setTesterName (const juce::String&) {}
+
+void BetaOverlay::setExpirationDateText (const juce::String& dateStr)
+{
+    expirationText = dateStr;
+    if (mode == Mode::Expired)
+        repaint();
+}
+
+void BetaOverlay::updateChildVisibility()
+{
+    const bool activating = mode == Mode::Activate;
+    keyInput  .setVisible (activating);
+    submitBtn .setVisible (activating);
+    if (! activating)
+        errorLabel.setVisible (false);
+}
+
+juce::Rectangle<int> BetaOverlay::cardBounds() const
+{
+    return juce::Rectangle<int> (
+        (getWidth()  - kCardW) / 2,
+        (getHeight() - kCardH) / 2,
+        kCardW,
+        kCardH);
+}
+
+void BetaOverlay::submit()
+{
+    if (onActivate == nullptr)
+        return;
+
+    const auto entered = keyInput.getText().trim();
+    if (entered.isEmpty())
+        return;
+
+    if (onActivate (entered))
+    {
+        // Caller will flip the overlay to Hidden; nothing to do here.
+        return;
+    }
+
+    errorLabel.setVisible (true);
+    repaint();
+}
+
+void BetaOverlay::paint (juce::Graphics& g)
+{
+    if (mode == Mode::Hidden)
+        return;
+
+    // Heavy scrim — UI behind reads as faintly visible so the tester
+    // understands the plugin is there, just gated.
+    g.fillAll (kCol_nearBlack.withAlpha (0.92f));
+
+    const auto card    = cardBounds().toFloat();
+    const auto accent  = mode == Mode::Expired ? kCol_brandCoral : kCol_brandSage;
+    const auto headline = mode == Mode::Expired ? juce::String ("BETA EXPIRED")
+                                                : juce::String ("ACTIVATE STREAM LEVELER BETA");
+
+    g.setColour (kCol_well);
+    g.fillRoundedRectangle (card, 6.0f);
+    g.setColour (accent);
+    g.drawRoundedRectangle (card, 6.0f, 1.5f);
+
+    // Accent stripe down the left edge — same grammar as the editor's
+    // section panel headers.
+    g.setColour (accent);
+    g.fillRect (juce::Rectangle<float> (card.getX() + 18.0f,
+                                        card.getY() + 24.0f,
+                                        3.0f,
+                                        card.getHeight() - 48.0f));
+
+    g.setColour (accent);
+    g.setFont (juce::Font (juce::FontOptions (22.0f, juce::Font::bold)));
+    g.drawText (headline,
+                card.withTrimmedTop (28.0f).withHeight (32.0f).toNearestInt(),
+                juce::Justification::centred);
+
+    if (mode == Mode::Expired)
+    {
+        g.setColour (kCol_brandCream);
+        g.setFont (juce::Font (juce::FontOptions (15.0f)));
+        g.drawText ("This beta build expired on " + expirationText + ".",
+                    card.withTrimmedTop (78.0f).withHeight (22.0f).toNearestInt(),
+                    juce::Justification::centred);
+
+        g.setColour (kCol_midText);
+        g.setFont (juce::Font (juce::FontOptions (14.0f)));
+        g.drawText ("Email michael@producedbymkc.com for an updated build.",
+                    card.withTrimmedTop (110.0f).withHeight (22.0f).toNearestInt(),
+                    juce::Justification::centred);
+
+        g.setColour (kCol_dimText);
+        g.setFont (juce::Font (juce::FontOptions (12.5f)));
+        g.drawText ("Audio is passing through unprocessed.",
+                    card.withTrimmedTop (158.0f).withHeight (20.0f).toNearestInt(),
+                    juce::Justification::centred);
+    }
+    else  // Activate
+    {
+        g.setColour (kCol_midText);
+        g.setFont (juce::Font (juce::FontOptions (14.0f)));
+        g.drawText ("Enter the tester key from your beta invite.",
+                    card.withTrimmedTop (74.0f).withHeight (22.0f).toNearestInt(),
+                    juce::Justification::centred);
+
+        g.setColour (kCol_dimText);
+        g.setFont (juce::Font (juce::FontOptions (12.0f)));
+        g.drawText ("Audio is passing through unprocessed until activation.",
+                    card.withBottom (card.getBottom() - 16.0f).withTop (card.getBottom() - 36.0f).toNearestInt(),
+                    juce::Justification::centred);
+    }
+}
+
+void BetaOverlay::resized()
+{
+    // Position children unconditionally so they're laid out before the
+    // first visibility flip — visibility, not bounds, gates whether they
+    // appear.
+    const auto card = cardBounds();
+
+    constexpr int inputW = 360;
+    constexpr int inputH = 36;
+    constexpr int btnW   = 120;
+    constexpr int btnH   = 32;
+
+    const int inputX = card.getCentreX() - inputW / 2;
+    const int inputY = card.getY() + 110;
+    keyInput.setBounds (inputX, inputY, inputW, inputH);
+
+    const int btnX = card.getCentreX() - btnW / 2;
+    const int btnY = inputY + inputH + 12;
+    submitBtn.setBounds (btnX, btnY, btnW, btnH);
+
+    errorLabel.setBounds (card.getX() + 16,
+                          btnY + btnH + 4,
+                          card.getWidth() - 32,
+                          18);
+}

@@ -1,0 +1,51 @@
+#pragma once
+
+#include <juce_gui_basics/juce_gui_basics.h>
+
+#include <functional>
+
+// Full-window overlay for two states the plugin can land in:
+//   - Activate: pre-license, asks the tester for their key.
+//   - Expired: time-bombed beta, audio is in passthrough.
+// In either state the chain underneath is bypassed; this component sits on
+// top of the editor and intercepts mouse/keyboard so the user can't fiddle
+// with the controls behind it.
+class BetaOverlay final : public juce::Component
+{
+public:
+    enum class Mode { Hidden, Activate, Expired };
+
+    BetaOverlay();
+    ~BetaOverlay() override = default;
+
+    void setMode (Mode);
+    Mode getMode() const noexcept { return mode; }
+
+    void setTesterName (const juce::String& name);             // welcome line on Activate's success state (unused at present)
+    void setExpirationDateText (const juce::String& dateStr);  // body line on Expired
+
+    // Returns true if the key was accepted (overlay will hide itself),
+    // false to flash the error label and let the user retry.
+    std::function<bool (const juce::String&)> onActivate;
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+    // Block clicks from reaching components behind us while the overlay
+    // is up. JUCE Component::hitTest defaults to true everywhere.
+    bool hitTest (int, int) override { return mode != Mode::Hidden; }
+
+private:
+    Mode mode { Mode::Hidden };
+    juce::String expirationText;
+
+    juce::TextEditor   keyInput;
+    juce::TextButton   submitBtn { "Activate" };
+    juce::Label        errorLabel;
+
+    void submit();
+    void updateChildVisibility();
+    juce::Rectangle<int> cardBounds() const;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BetaOverlay)
+};

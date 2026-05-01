@@ -23,6 +23,52 @@ StreamLevelerProcessor::StreamLevelerProcessor()
       apvts (*this, nullptr, "params", createLayout())
 {
     refreshBetaExpiration();
+
+    // License is machine-global, not per-project — held in
+    // ~/Library/Application Support/StreamLeveler/license.key. If the file
+    // is missing or invalid, the editor's overlay prompts for a key.
+    if (const auto stored = getLicenseFile().loadFileAsString().trim();
+        stored.isNotEmpty())
+    {
+        if (auto slug = mkc::license::validate (stored))
+        {
+            testerName = *slug;
+            licensed.store (true, std::memory_order_relaxed);
+        }
+    }
+}
+
+juce::File StreamLevelerProcessor::getLicenseFile()
+{
+    // userApplicationDataDirectory is ~/Library on macOS; the conventional
+    // per-app folder lives under "Application Support".
+    auto base = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory);
+   #if JUCE_MAC
+    base = base.getChildFile ("Application Support");
+   #endif
+    return base.getChildFile ("StreamLeveler").getChildFile ("license.key");
+}
+
+juce::String StreamLevelerProcessor::getTesterName() const
+{
+    // Snapshot a stable copy. Caller is on the message thread (editor).
+    return testerName;
+}
+
+bool StreamLevelerProcessor::tryActivate (const juce::String& enteredKey)
+{
+    auto slug = mkc::license::validate (enteredKey);
+    if (! slug)
+        return false;
+
+    auto f = getLicenseFile();
+    f.getParentDirectory().createDirectory();
+    if (! f.replaceWithText (enteredKey.trim()))
+        return false;
+
+    testerName = *slug;
+    licensed.store (true, std::memory_order_relaxed);
+    return true;
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout
@@ -127,9 +173,11 @@ void StreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, 
     if (numSamples == 0 || buffer.getNumChannels() < 2)
         return;
 
-    // Beta expired: route the latency-matched dry to the output and bail.
-    // Detectors stay cold; the editor draws the expired overlay on top.
-    if (betaExpired.load (std::memory_order_relaxed))
+    // Beta expired or not yet activated: route the latency-matched dry to
+    // the output and bail. Detectors stay cold; the editor draws the
+    // appropriate overlay on top.
+    if (betaExpired.load (std::memory_order_relaxed)
+     || ! licensed   .load (std::memory_order_relaxed))
     {
         if (dryScratch.getNumSamples() < numSamples)
             dryScratch.setSize (2, numSamples, false, false, true);

@@ -31,13 +31,14 @@ juce_add_plugin(StreamLeveler
     IS_SYNTH                FALSE
     NEEDS_MIDI_INPUT        FALSE
     NEEDS_MIDI_OUTPUT       FALSE
-    EDITOR_WANTS_KEYBOARD_FOCUS FALSE
+    EDITOR_WANTS_KEYBOARD_FOCUS TRUE
     COPY_PLUGIN_AFTER_BUILD TRUE
 )
 
 target_sources(StreamLeveler PRIVATE
     source/PluginProcessor.cpp
     source/PluginEditor.cpp
+    source/BetaOverlay.cpp
 )
 
 juce_add_binary_data(StreamLevelerAssets SOURCES
@@ -62,10 +63,37 @@ target_compile_definitions(StreamLeveler PRIVATE
 target_link_libraries(StreamLeveler PRIVATE
     StreamLevelerAssets
     juce::juce_audio_utils
+    juce::juce_cryptography
     juce::juce_dsp
     juce::juce_audio_plugin_client
 PUBLIC
     juce::juce_recommended_config_flags
     juce::juce_recommended_lto_flags
+    juce::juce_recommended_warning_flags
+)
+
+# ── Keygen CLI ────────────────────────────────────────────────────────────
+# Tiny standalone tool that prints a beta key for a given tester name.
+# Shares LicenseGate.h with the plugin so the algorithm is single-source.
+juce_add_console_app(StreamLevelerKeygen
+    PRODUCT_NAME "stream-leveler-keygen"
+)
+
+target_sources(StreamLevelerKeygen PRIVATE
+    source/StreamLevelerKeygen.cpp
+)
+
+target_include_directories(StreamLevelerKeygen PRIVATE source)
+
+target_compile_definitions(StreamLevelerKeygen PRIVATE
+    JUCE_USE_CURL=0
+    JUCE_WEB_BROWSER=0
+)
+
+target_link_libraries(StreamLevelerKeygen PRIVATE
+    juce::juce_core
+    juce::juce_cryptography
+PUBLIC
+    juce::juce_recommended_config_flags
     juce::juce_recommended_warning_flags
 )

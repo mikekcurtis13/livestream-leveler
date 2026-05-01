@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include "BetaConfig.h"
+#include "LicenseGate.h"
 #include "dsp/AgcLoop.h"
 #include "dsp/LoudnessMeter.h"
 #include "dsp/TruePeakLimiter.h"
@@ -50,6 +51,13 @@ public:
     bool  isBetaExpired()    const noexcept { return betaExpired.load (std::memory_order_relaxed); }
     void  refreshBetaExpiration() noexcept  { betaExpired.store (mkc::beta::isExpired(), std::memory_order_relaxed); }
 
+    bool         isLicensed()    const noexcept { return licensed.load (std::memory_order_relaxed); }
+    juce::String getTesterName() const;
+    bool         tryActivate (const juce::String& enteredKey);  // returns true on accept; persists to disk
+    bool         shouldPassthrough() const noexcept { return isBetaExpired() || ! isLicensed(); }
+
+    static juce::File getLicenseFile();
+
 private:
     void processInternal (juce::AudioBuffer<float>&, bool isBypassed);
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
@@ -65,6 +73,14 @@ private:
     std::atomic<float> outputPeakDb {-100.0f};
     std::atomic<bool>  gateActive   {false};
     std::atomic<bool>  betaExpired  {false};
+    std::atomic<bool>  licensed     {false};
+
+    // Read on the audio thread when audio passthrough is needed (rare); read
+    // on the message thread by the editor for the header welcome line.
+    // Mutated only on the message thread inside tryActivate(). The string is
+    // never freed/reassigned during processBlock, so a snapshot read at the
+    // top of the editor's timerCallback is safe.
+    juce::String       testerName;
 
     // Slow-decay peak hold for the True Peak readout (audio thread only).
     float heldPeakDb {-100.0f};
