@@ -26,10 +26,12 @@ private:
     std::unique_ptr<juce::LookAndFeel> brandLnF;
     juce::Image logoImage;
 
-    juce::Slider inTrimKnob, targetKnob, maxBoostKnob, maxCutKnob, glueKnob;
+    juce::Slider inTrimKnob, targetKnob, rangeKnob, glueKnob;
     juce::Slider voiceBiasKnob, speedKnob, depthKnob, gateKnob, ceilingKnob;
-    juce::Label  inTrimLbl,  targetLbl,  maxBoostLbl, maxCutLbl, glueLbl;
+    juce::Slider popKnob;
+    juce::Label  inTrimLbl,  targetLbl,  rangeLbl, glueLbl;
     juce::Label  voiceBiasLbl, speedLbl, depthLbl, gateLbl, ceilingLbl;
+    juce::Label  popLbl;
     juce::ToggleButton bypassButton { "Bypass" };
 
     // Visible only when running as the standalone .app — opens JUCE's
@@ -39,8 +41,9 @@ private:
 
     using SAttach = juce::AudioProcessorValueTreeState::SliderAttachment;
     using BAttach = juce::AudioProcessorValueTreeState::ButtonAttachment;
-    std::unique_ptr<SAttach> inTrimAtt, targetAtt, maxBoostAtt, maxCutAtt, glueAtt;
+    std::unique_ptr<SAttach> inTrimAtt, targetAtt, rangeAtt, glueAtt;
     std::unique_ptr<SAttach> voiceBiasAtt, speedAtt, depthAtt, gateAtt, ceilingAtt;
+    std::unique_ptr<SAttach> popAtt;
     std::unique_ptr<BAttach> bypassAtt;
 
     float currentLufs       {-100.0f};   // short-term (3 s) — drives bar fill + AGC reference

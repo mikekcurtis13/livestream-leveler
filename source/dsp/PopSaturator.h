@@ -1,0 +1,210 @@
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+
+namespace mkc::dsp
+{
+// One-knob asymmetric saturator that helps low end translate on small
+// speakers. Sits after Glue, before the True-Peak limiter.
+//
+// Hybrid of two Airwindows ideas:
+//   - Density2's structural skeleton: half-sample interpolation, ATA
+//     filtering, dry + filtered-residue reconstruction. Suppresses aliasing
+//     and keeps the output bounded.
+//   - Tube2's asymmetric sqrt shaper at the core. Asymmetric clipping
+//     generates 2nd harmonic on bass, which is the perceived octave a phone
+//     or laptop speaker can actually reproduce — the same psychoacoustic
+//     mechanism behind RBass / Maxx Bass / Renaissance Bass.
+//
+// What was deliberately left out of Tube2: the polynomial tube stage and
+// the spiky-fuzz stage, which are the parts that misbehave on hot
+// post-Glue transients. Density2's symmetric sin() bridge rectifier is
+// also gone — that produces mostly odd harmonics, the wrong palette for
+// the low-end-pop effect.
+//
+// A DC blocker on the residue path is mandatory: asymmetric shaping by
+// construction produces a DC component, and the ATA filter actually
+// amplifies DC by ~11x. Without the blocker the dry sum drifts.
+//
+// Knob is 0..1 internally (0..10 in the UI to match Glue/Speed/etc).
+//   0.00 : short-circuit bypass — DSP fully off
+//   0.30 : default — gentle 2nd-harmonic add, transparent on voice
+//   1.00 : maximum asymmetric shape, audible bass thickening
+class PopSaturator
+{
+public:
+    struct Params
+    {
+        float amount = 0.0f;   // 0..1; 0 = effective bypass
+    };
+
+    void prepare (double sampleRate, int numChannels)
+    {
+        sr  = sampleRate;
+        nch = numChannels;
+
+        // ~5 Hz DC blocker on the residue path. Subsonic — no audible
+        // effect on program, but catches the DC offset the asymmetric
+        // shaper produces by construction.
+        constexpr float fcDc = 5.0f;
+        dcCoef = 1.0f - (float) std::exp (-2.0 * M_PI * fcDc / sampleRate);
+
+        reset();
+    }
+
+    void reset()
+    {
+        for (int ch = 0; ch < 2; ++ch)
+        {
+            last1[ch] = last2[ch] = last3[ch] = 0.0f;
+            ataA[ch]  = ataB[ch]  = 0.0f;
+            lastDiff[ch] = 0.0f;
+            dcLp[ch] = 0.0f;
+        }
+    }
+
+    void setParams (const Params& p) { params = p; }
+
+    void process (float* const* io, int numSamples) noexcept
+    {
+        if (numSamples == 0 || nch < 1) return;
+
+        // Below the threshold: fully bypass. Same pattern as GlueCompressor —
+        // saves the per-sample cost and prevents stale state from leaking
+        // into the next non-zero block.
+        if (params.amount <= 1.0e-4f)
+        {
+            reset();   // wipe the ATA/history so we start clean next time
+            return;
+        }
+
+        // amount → asymPad. amount=0 → asymPad=10 (very mild shaping),
+        // amount=1 → asymPad=1 (max shape). Same parameterisation Tube2
+        // uses for its asymmetric stage; gives a natural taper because the
+        // sqrt nonlinearity doesn't kick in hard until asymPad gets close
+        // to the input amplitude.
+        const float asymPad    = 1.0f + 9.0f * (1.0f - params.amount);
+        const float invAsymPad = 1.0f / asymPad;
+
+        for (int n = 0; n < numSamples; ++n)
+        {
+            for (int ch = 0; ch < nch; ++ch)
+            {
+                const float drySample = io[ch][n];
+
+                // 2x oversampling: synthesise a half-step sample via the
+                // same 4-tap interpolator Density2 uses. Coefficient
+                // 0.04142... = √2 - 1, gives a smooth half-band response.
+                const float halfwaySample =
+                    (drySample + last1[ch]
+                     + (-last2[ch] + last3[ch]) * 0.04142135623730951f)
+                    * 0.5f;
+                const float halfDrySample = halfwaySample;
+
+                last3[ch] = last2[ch];
+                last2[ch] = last1[ch];
+                last1[ch] = drySample;
+
+                // Asymmetric shaper on the half-step sample.
+                const float halfShaped = shapeAsym (halfwaySample, asymPad, invAsymPad);
+
+                // ATA filter on the half-path residue. ataA / ataB are
+                // shared with the full path below; the cross-coupling is
+                // what creates the interleaved anti-aliasing effect.
+                float halfAtaC = halfShaped - halfDrySample;
+                ataA[ch] *= 0.915965594177219f;
+                ataB[ch] *= 0.915965594177219f;
+                ataB[ch] += halfAtaC;
+                ataA[ch] -= halfAtaC;
+                halfAtaC = ataB[ch];
+                const float halfDiffSample = halfAtaC * 0.915965594177219f;
+
+                // Asymmetric shaper on the full-step sample.
+                const float fullShaped = shapeAsym (drySample, asymPad, invAsymPad);
+
+                // ATA filter on the full-path residue — opposite cross-
+                // coupling from the half path (A and B swap roles).
+                float ataC = fullShaped - drySample;
+                ataA[ch] *= 0.915965594177219f;
+                ataB[ch] *= 0.915965594177219f;
+                ataA[ch] += ataC;
+                ataB[ch] -= ataC;
+                ataC = ataA[ch];
+                const float diffSample = ataC * 0.915965594177219f;
+
+                // Combine residues. The (diff + halfDiff + lastDiff) / 1.187
+                // average is Density2's reconstruction — sums the current
+                // full-step, the half-step, and a smoothed previous full-step
+                // for a quasi-continuous saturation envelope.
+                float diffSum = (diffSample + halfDiffSample + lastDiff[ch])
+                              * (1.0f / 1.187f);
+                lastDiff[ch] = diffSample * 0.5f;
+
+                // 1-pole DC blocker on the residue, in LP-then-subtract form
+                // (mirrors AgcLoop / GlueCompressor convention). Without
+                // this, asymmetric shape DC + ATA gain piles up on the dry.
+                dcLp[ch] += dcCoef * (diffSum - dcLp[ch]);
+                const float diffSumDcBlocked = diffSum - dcLp[ch];
+
+                io[ch][n] = drySample + diffSumDcBlocked;
+            }
+        }
+    }
+
+private:
+    // Tube2's asymmetric sqrt shaper, isolated. Continuous, bounded, and
+    // produces no extra harmonics beyond what the asymmetry generates —
+    // unlike a polynomial waveshaper that would also add odd-order
+    // products at the same drive.
+    //
+    // Mechanism: scale x down by asymPad to keep the sqrt argument small,
+    // then bend the curve by `x * |x| * (1 ± √|x|) * 0.25`. The ± picks
+    // whether the bend pulls the wave inward (positive lobe) or stretches
+    // it outward (negative lobe). Different curvature on each lobe = even
+    // harmonics, dominated by the 2nd. Final ×asymPad restores level.
+    static float shapeAsym (float x, float asymPad, float invAsymPad) noexcept
+    {
+        // Pre-clamp: outside ±1 the sqrt asymmetry would explode. Hot
+        // post-Glue transients can land outside, so this isn't optional.
+        if (x >  1.0f) x =  1.0f;
+        if (x < -1.0f) x = -1.0f;
+
+        x *= invAsymPad;
+
+        // sharpen depends on the sign of x — that's where the asymmetry
+        // lives. For positive x, sharpen < 1 (wave gets pulled in less).
+        // For negative x, sharpen > 1 (wave gets pulled in more). Net
+        // result: harder squashing on the negative half.
+        const float negX = -x;
+        const float sharpen = (negX > 0.0f)
+            ? 1.0f + std::sqrt ( negX)
+            : 1.0f - std::sqrt (-negX);
+
+        x -= x * std::abs (x) * sharpen * 0.25f;
+        x *= asymPad;
+        return x;
+    }
+
+    Params params;
+
+    double sr  {48000.0};
+    int    nch {2};
+
+    // 4-tap interpolator history for the half-step path.
+    float last1[2] {0.0f, 0.0f};
+    float last2[2] {0.0f, 0.0f};
+    float last3[2] {0.0f, 0.0f};
+
+    // Cross-coupled ATA filter state (shared between half and full paths).
+    float ataA[2] {0.0f, 0.0f};
+    float ataB[2] {0.0f, 0.0f};
+
+    // Density2's per-sample residue smoother.
+    float lastDiff[2] {0.0f, 0.0f};
+
+    // DC blocker on the residue path.
+    float dcCoef {0.0f};
+    float dcLp[2] {0.0f, 0.0f};
+};
+} // namespace mkc::dsp

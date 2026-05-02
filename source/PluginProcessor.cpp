@@ -7,13 +7,15 @@ namespace
     constexpr auto pTarget     = "target";
     constexpr auto pSpeed      = "speed";
     constexpr auto pGate       = "gate";
-    constexpr auto pMaxGain    = "maxGain";   // max boost (id kept for state compat)
-    constexpr auto pMaxCut     = "maxCut";
+    constexpr auto pMaxGain    = "maxGain";   // legacy: kept in APVTS for state compat; superseded by agcRange
+    constexpr auto pMaxCut     = "maxCut";    // legacy: kept in APVTS for state compat; superseded by agcRange
+    constexpr auto pAgcRange   = "agcRange";  // single bipolar-magnitude replacement for the two above
     constexpr auto pDepth      = "depth";     // displayed as "Pressure" — id kept for state compat
     constexpr auto pVoiceBias  = "voiceBias";
     constexpr auto pCeiling    = "ceiling";
     constexpr auto pOutTrim    = "outTrim";   // legacy: kept in APVTS for state compat; no UI
     constexpr auto pGlue       = "glue";
+    constexpr auto pPop        = "pop";
     constexpr auto pBypass     = "bypass";
 }
 
@@ -104,9 +106,23 @@ StreamLevelerProcessor::createLayout()
         juce::ParameterID { pMaxCut, 1 }, "Max Cut",
         juce::NormalisableRange<float>(-48.0f, 0.0f, 0.1f), -24.0f));
 
+    // AGC Range — single knob that replaces Max Boost + Max Cut. Magnitude
+    // (0..10) scales the AGC's boost ceiling and cut floor in lockstep,
+    // preserving the asymmetric ratio (boost is half the depth of cut, on
+    // purpose: amplifying noise during quiet passages is worse than
+    // ducking a loud one). At 10 the limits are 12 dB boost / 24 dB cut —
+    // identical to the prior default. At 0 the AGC is frozen.
+    layout.add (std::make_unique<FParam>(
+        juce::ParameterID { pAgcRange, 1 }, "Range",
+        juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 10.0f,
+        juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction ([] (float v, int) {
+                return juce::String (v, 1);
+            })));
+
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pDepth, 1 }, "Adherence",
-        juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 8.0f));
+        juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 8.5f));
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pVoiceBias, 1 }, "Voice Bias",
@@ -132,6 +148,21 @@ StreamLevelerProcessor::createLayout()
                 return juce::String (v, 1);
             })));
 
+    // Lo Pop — asymmetric saturator after Glue, before the limiter. Adds
+    // 2nd harmonic so program with sub content translates on phones /
+    // laptops / car dashboards that can't reproduce the fundamental.
+    // 0..10 scale matches the rest of the "intensity" knobs; default 3.0
+    // = ~30% strength, transparent on voice. Param ID is "pop" for state
+    // compat — display name carries the "Lo" prefix to make the bass-pop
+    // intent explicit.
+    layout.add (std::make_unique<FParam>(
+        juce::ParameterID { pPop, 1 }, "Lo Pop",
+        juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 3.0f,
+        juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction ([] (float v, int) {
+                return juce::String (v, 1);
+            })));
+
     layout.add (std::make_unique<BParam>(
         juce::ParameterID { pBypass, 1 }, "Bypass", false));
 
@@ -142,6 +173,7 @@ void StreamLevelerProcessor::prepareToPlay (double sampleRate, int blockSize)
 {
     leveler.prepare (sampleRate, 2);
     glue   .prepare (sampleRate, 2);
+    pop    .prepare (sampleRate, 2);
     limiter .prepare (sampleRate, 2, blockSize);
     momentaryMeter.prepare (sampleRate, 2, 0.4);
     shortTermMeter.prepare (sampleRate, 2, 3.0);
@@ -230,19 +262,20 @@ void StreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, 
     {
         leveler.reset();
         glue   .reset();
+        pop    .reset();
     }
 
     const float inTrim    = apvts.getRawParameterValue (pInTrim   )->load();
     const float target    = apvts.getRawParameterValue (pTarget   )->load();
     const float speed     = apvts.getRawParameterValue (pSpeed    )->load();
     const float gateLufs  = apvts.getRawParameterValue (pGate     )->load();
-    const float maxGain   = apvts.getRawParameterValue (pMaxGain  )->load();
-    const float maxCut    = apvts.getRawParameterValue (pMaxCut   )->load();
+    const float agcRange  = apvts.getRawParameterValue (pAgcRange )->load();
     const float depth     = apvts.getRawParameterValue (pDepth    )->load();
     const float voiceBias = apvts.getRawParameterValue (pVoiceBias)->load();
     const float ceiling   = apvts.getRawParameterValue (pCeiling  )->load();
     const float outTrim   = apvts.getRawParameterValue (pOutTrim  )->load();
     const float glueAmt   = apvts.getRawParameterValue (pGlue     )->load();
+    const float popAmt    = apvts.getRawParameterValue (pPop      )->load();
 
     constexpr float ln10over20 = 0.11512925465f;
 
@@ -284,8 +317,11 @@ void StreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, 
     lp.targetLufs = target;
     lp.attackMs   = attMs;
     lp.releaseMs  = relMs;
-    lp.maxBoostDb = maxGain;
-    lp.maxCutDb   = std::abs (maxCut);   // param is signed (-48..0), AGC needs magnitude
+    // Range 0..10 → boost (×1.2 dB/unit, capped at 12) and cut (×2.4 dB/unit,
+    // capped at 24). The asymmetric scaling matches the prior defaults at
+    // full knob and keeps the noise-floor-safety bias on the boost side.
+    lp.maxBoostDb = agcRange * 1.2f;
+    lp.maxCutDb   = agcRange * 2.4f;
     lp.gateLufs   = gateLufs;
     // Adherence 0..10 → depth 0.0..1.0 (linear). Knob displays "8.0 (80%)" at
     // default, which matches a literal depth of 0.80.
@@ -298,6 +334,10 @@ void StreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, 
     mkc::dsp::GlueCompressor::Params gp;
     gp.amount = juce::jlimit (0.0f, 1.0f, glueAmt * 0.1f);
     glue.setParams (gp);
+
+    mkc::dsp::PopSaturator::Params pp;
+    pp.amount = juce::jlimit (0.0f, 1.0f, popAmt * 0.1f);
+    pop.setParams (pp);
 
     mkc::dsp::TruePeakLimiter::Params tpl;
     tpl.ceilingDb   = ceiling;
@@ -320,6 +360,12 @@ void StreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, 
     // loudness aligned with the AGC's LUFS target across the knob's range.
     const float glueGr = glue.process (io, numSamples);
     glueGrDb.store (glueGr, std::memory_order_relaxed);
+
+    // Asymmetric saturator after Glue: adds 2nd harmonic so the perceived
+    // bass survives translation to small speakers. The downstream limiter
+    // catches any sample-level overshoot, so this stage doesn't need its
+    // own peak ceiling.
+    pop.process (io, numSamples);
 
     // Output trim before the brickwall so the user can pull headroom.
     if (std::abs (outTrim) > 1.0e-6f)

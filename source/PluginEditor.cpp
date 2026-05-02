@@ -335,22 +335,22 @@ StreamLevelerEditor::StreamLevelerEditor (StreamLevelerProcessor& p)
     //   Coral = effort / behavior     (how hard the processor works)
     //   Tan   = the perceptual layer  (Voice Bias — alone, because it's the
     //                                  only knob that knows voice vs music)
-    // Row 1 — Leveler
+    // Row 1 — Leveler (everything that shapes how the AGC behaves)
     styleKnob (inTrimKnob,    kCol_brandSage);
     styleKnob (targetKnob,    kCol_brandSage);
-    styleKnob (maxBoostKnob,  kCol_brandCoral);
-    styleKnob (maxCutKnob,    kCol_brandCoral);
+    styleKnob (rangeKnob,     kCol_brandCoral);
+    styleKnob (speedKnob,     kCol_brandCoral);
     styleKnob (gateKnob,      kCol_brandSage);
 
-    // Row 2 — Tweaks
+    // Row 2 — Tweaks (perception + post-AGC processing)
     styleKnob (voiceBiasKnob, kCol_brandTan);
-    styleKnob (speedKnob,     kCol_brandCoral);
     styleKnob (depthKnob,     kCol_brandCoral);
     styleKnob (glueKnob,      kCol_brandCoral);
+    styleKnob (popKnob,       kCol_brandCoral);
     styleKnob (ceilingKnob,   kCol_brandSage);
 
-    for (auto* s : { &inTrimKnob, &targetKnob, &maxBoostKnob, &maxCutKnob, &gateKnob,
-                     &voiceBiasKnob, &speedKnob, &depthKnob, &glueKnob, &ceilingKnob })
+    for (auto* s : { &inTrimKnob, &targetKnob, &rangeKnob, &speedKnob, &gateKnob,
+                     &voiceBiasKnob, &depthKnob, &glueKnob, &popKnob, &ceilingKnob })
         addAndMakeVisible (*s);
 
     addAndMakeVisible (bypassButton);
@@ -375,25 +375,24 @@ StreamLevelerEditor::StreamLevelerEditor (StreamLevelerProcessor& p)
     // Labels — positioned manually in resized() so they sit below value text.
     styleLabel (inTrimLbl,    "Input Trim");
     styleLabel (targetLbl,    "Target LUFS");
-    styleLabel (maxBoostLbl,  "Max Boost");
-    styleLabel (maxCutLbl,    "Max Cut");
+    styleLabel (rangeLbl,     "Range");
+    styleLabel (speedLbl,     "Speed");
     styleLabel (gateLbl,      "Gate");
 
     styleLabel (voiceBiasLbl, "Voice Bias");
-    styleLabel (speedLbl,     "Speed");
     styleLabel (depthLbl,     "Adherence");
     styleLabel (glueLbl,      "Glue");
+    styleLabel (popLbl,       "Lo Pop");
     styleLabel (ceilingLbl,   "True Peak");
 
-    for (auto* l : { &inTrimLbl, &targetLbl, &maxBoostLbl, &maxCutLbl, &gateLbl,
-                     &voiceBiasLbl, &speedLbl, &depthLbl, &glueLbl, &ceilingLbl })
+    for (auto* l : { &inTrimLbl, &targetLbl, &rangeLbl, &speedLbl, &gateLbl,
+                     &voiceBiasLbl, &depthLbl, &glueLbl, &popLbl, &ceilingLbl })
         addAndMakeVisible (*l);
 
     // APVTS attachments — preserve existing parameter IDs for state compat.
     inTrimAtt    = std::make_unique<SAttach>(p.apvts, "inTrim",    inTrimKnob);
     targetAtt    = std::make_unique<SAttach>(p.apvts, "target",    targetKnob);
-    maxBoostAtt  = std::make_unique<SAttach>(p.apvts, "maxGain",   maxBoostKnob);
-    maxCutAtt    = std::make_unique<SAttach>(p.apvts, "maxCut",    maxCutKnob);
+    rangeAtt     = std::make_unique<SAttach>(p.apvts, "agcRange",  rangeKnob);
     glueAtt      = std::make_unique<SAttach>(p.apvts, "glue",      glueKnob);
 
     voiceBiasAtt = std::make_unique<SAttach>(p.apvts, "voiceBias", voiceBiasKnob);
@@ -401,6 +400,7 @@ StreamLevelerEditor::StreamLevelerEditor (StreamLevelerProcessor& p)
     depthAtt     = std::make_unique<SAttach>(p.apvts, "depth",     depthKnob);
     gateAtt      = std::make_unique<SAttach>(p.apvts, "gate",      gateKnob);
     ceilingAtt   = std::make_unique<SAttach>(p.apvts, "ceiling",   ceilingKnob);
+    popAtt       = std::make_unique<SAttach>(p.apvts, "pop",       popKnob);
 
     bypassAtt    = std::make_unique<BAttach>(p.apvts, "bypass",    bypassButton);
 
@@ -436,11 +436,27 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
     // ── Header ────────────────────────────────────────────────────────────
     {
         // Title — vertically centered within the header
+        const auto titleFont = sansFontMedium (35.0f);
         g.setColour (kCol_brandCream);
-        g.setFont (sansFontMedium (35.0f));
+        g.setFont (titleFont);
         g.drawText ("Stream Leveler",
                     juce::Rectangle<int> (kPadX, 0, 480, kHeaderH),
                     juce::Justification::centredLeft);
+
+        // Build/version string — right of the title, dim. Picks up
+        // JucePlugin_VersionString which JUCE derives from the project()
+        // VERSION in CMakeLists.txt. Lets a tester read off "v0.1.1" from
+        // a screenshot without having to dig in the DAW's plugin manager.
+        {
+            const int titleW = titleFont.getStringWidth ("Stream Leveler");
+            auto vf = sansFont (12.5f, true);
+            vf.setExtraKerningFactor (0.06f);
+            g.setColour (kCol_dimText);
+            g.setFont (vf);
+            g.drawText ("v" + juce::String (JucePlugin_VersionString),
+                        juce::Rectangle<int> (kPadX + titleW + 14, 0, 120, kHeaderH),
+                        juce::Justification::centredLeft);
+        }
 
         // Tester-name beta tag — sits below the title, dim, identifies who
         // this build is licensed to. Visible on every screenshot the
@@ -1048,10 +1064,10 @@ void StreamLevelerEditor::resized()
         }
     };
 
-    juce::Slider* row1Knobs[5]  = { &inTrimKnob,    &targetKnob, &maxBoostKnob, &maxCutKnob, &gateKnob };
-    juce::Label*  row1Labels[5] = { &inTrimLbl,     &targetLbl,  &maxBoostLbl,  &maxCutLbl,  &gateLbl  };
-    juce::Slider* row2Knobs[5]  = { &voiceBiasKnob, &speedKnob,  &depthKnob,    &glueKnob,   &ceilingKnob };
-    juce::Label*  row2Labels[5] = { &voiceBiasLbl,  &speedLbl,   &depthLbl,     &glueLbl,    &ceilingLbl  };
+    juce::Slider* row1Knobs[5]  = { &inTrimKnob,    &targetKnob, &rangeKnob, &speedKnob, &gateKnob };
+    juce::Label*  row1Labels[5] = { &inTrimLbl,     &targetLbl,  &rangeLbl,  &speedLbl,  &gateLbl  };
+    juce::Slider* row2Knobs[5]  = { &voiceBiasKnob, &depthKnob,  &glueKnob,  &popKnob,   &ceilingKnob };
+    juce::Label*  row2Labels[5] = { &voiceBiasLbl,  &depthLbl,   &glueLbl,   &popLbl,    &ceilingLbl  };
 
     layoutRow (row1Knobs, row1Labels, kKnobAreaY);
     layoutRow (row2Knobs, row2Labels, kKnobAreaY + rowH + kRowGap);
@@ -1162,8 +1178,15 @@ void StreamLevelerEditor::timerCallback()
     const float lim = proc.getLimiterGrDb();
     const float tg  = proc.apvts.getRawParameterValue ("target")   ->load();
     const float gt  = proc.apvts.getRawParameterValue ("gate")     ->load();
-    const float mb  = proc.apvts.getRawParameterValue ("maxGain")  ->load();
-    const float mc  = proc.apvts.getRawParameterValue ("maxCut")   ->load();
+    // Boost / cut zones on the LUFS meter mirror the AGC's actual reach.
+    // The processor derives these from agcRange (×1.2 boost, ×2.4 cut);
+    // re-derive them here with the same scaling so the visible zones
+    // expand and contract as the Range knob moves. Cut stays signed
+    // negative — the paint code uses (centerY − mc·pixPerDb) and
+    // expects mc < 0 to walk downward.
+    const float ar  = proc.apvts.getRawParameterValue ("agcRange") ->load();
+    const float mb  =  ar * 1.2f;
+    const float mc  = -ar * 2.4f;
     const float vbk = proc.apvts.getRawParameterValue ("voiceBias")->load();
     const bool  ga  = proc.isGateActive();
 

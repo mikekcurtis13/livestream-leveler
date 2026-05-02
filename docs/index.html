@@ -260,8 +260,15 @@
 
 <header>
   <h1>Stream Leveler<span class="tag">BETA</span></h1>
-  <p>Bumper-bowling for stream feeds. Held the loudness target without mangling tone.</p>
+  <p>Bumper-bowling for stream feeds. Holds the loudness target without mangling tone.</p>
+  <p style="margin-top:10px;font-size:15px;">AGC catches long-term drift. Glue handles medium-term density. Lo Pop adds the 2nd harmonic that lets bass survive small speakers. The true-peak limiter catches whatever slips past. <strong>Four stages, one signal chain.</strong></p>
 </header>
+
+<div class="callout teal">
+  <p><strong>Signal flow.</strong></p>
+  <pre style="margin:8px 0 0;font-size:14px;line-height:1.6;color:var(--cream);"><code>Input Trim &rarr; AGC &rarr; Glue &rarr; Lo Pop &rarr; True Peak Limiter</code></pre>
+  <p style="margin-top:10px;">Read it left to right and that's the order each sample sees. Input Trim is a static landing gain; the AGC drives long-term loudness; Glue compresses program density; Lo Pop adds asymmetric saturation for small-speaker translation; the True Peak limiter is the brickwall.</p>
+</div>
 
 <h2 class="start"><span class="accent"></span>Quick start</h2>
 
@@ -281,7 +288,7 @@
 
 <h2><span class="accent"></span>The Leveler row</h2>
 
-<p>Front-of-chain controls that drive the AGC: where to land it (Input Trim, Target LUFS), how far it can swing (Max Boost, Max Cut), and when it should stop chasing (Gate).</p>
+<p>Everything that shapes how the AGC behaves: where to land it (Input Trim, Target LUFS), how far it's allowed to swing (Range), how fast it chases (Speed), and when it should stop chasing (Gate).</p>
 
 <div class="control sage">
   <div class="label">
@@ -306,46 +313,12 @@
 
 <div class="control coral">
   <div class="label">
-    <div class="name">Max Boost</div>
-    <div class="range">0 to +24 dB · default +12</div>
+    <div class="name">Range</div>
+    <div class="range">0 to 10 · default 10</div>
   </div>
   <div class="body">
-    <p>Hard ceiling on how much the AGC can lift quiet content. Lower it on noisy program so the leveler can't blow the noise floor up while chasing target.</p>
-  </div>
-</div>
-
-<div class="control coral">
-  <div class="label">
-    <div class="name">Max Cut</div>
-    <div class="range">−48 to 0 dB · default −24</div>
-  </div>
-  <div class="body">
-    <p>Hard floor on how much the AGC can pull loud content down. Limits how aggressively the leveler clamps spikes.</p>
-  </div>
-</div>
-
-<div class="control sage">
-  <div class="label">
-    <div class="name">Gate</div>
-    <div class="range">−60 to −20 LUFS · default −45</div>
-  </div>
-  <div class="body">
-    <p>LUFS threshold below which the AGC stops chasing. Prevents the leveler from boosting silence and noise floors. The sage tint in the LUFS bar shows when the gate is active; drag the <strong>GATE</strong> marker to set it directly on the meter.</p>
-  </div>
-</div>
-
-<h2 class="tweaks"><span class="accent"></span>The Tweaks row</h2>
-
-<p>Behavior tuning — how fast, how rigid, how voice-aware, how much glue, and the brickwall ceiling. Most material works with the defaults; reach for these when something specific isn't quite right.</p>
-
-<div class="control tan">
-  <div class="label">
-    <div class="name">Voice Bias</div>
-    <div class="range">0 to 10 LU · default 5</div>
-  </div>
-  <div class="body">
-    <p>When the detector hears a voice, this lowers the effective LUFS target by up to N LU. Keeps a pastor or host from perceptually punching over the band at the same measured loudness.</p>
-    <p>The dashed teal <strong>VOX</strong> line on the LUFS meter shows where dialog is being steered. The <strong>VBIAS</strong> column meter shows the live amount of bias actually being applied.</p>
+    <p>How far the AGC is allowed to move. Single magnitude knob that scales boost authority and cut authority together — boost tops out at +12 dB, cut at −24 dB (cut is given more depth on purpose, since amplifying a noise floor while chasing target is worse than ducking a loud one).</p>
+    <p><strong>10</strong> (default) is full broadcast authority — what most program wants. <strong>5</strong> halves it (+6 / −12). <strong>0</strong> freezes the AGC entirely, useful for A/B-ing the rest of the chain. The boost / cut zones around the LUFS target line on the meter expand and contract as you move this knob, so you can see the AGC's reach at a glance.</p>
   </div>
 </div>
 
@@ -364,13 +337,38 @@
   </div>
 </div>
 
+<div class="control sage">
+  <div class="label">
+    <div class="name">Gate</div>
+    <div class="range">−60 to −20 LUFS · default −45</div>
+  </div>
+  <div class="body">
+    <p>LUFS threshold below which the AGC stops chasing. Prevents the leveler from boosting silence and noise floors. The sage tint in the LUFS bar shows when the gate is active; drag the <strong>GATE</strong> marker to set it directly on the meter.</p>
+  </div>
+</div>
+
+<h2 class="tweaks"><span class="accent"></span>The Tweaks row</h2>
+
+<p>Perception and post-AGC processing — voice awareness, how rigidly it adheres to target, how much glue, how much low-end pop, and the brickwall ceiling. Most material works with the defaults; reach for these when something specific isn't quite right.</p>
+
+<div class="control tan">
+  <div class="label">
+    <div class="name">Voice Bias</div>
+    <div class="range">0 to 10 LU · default 5</div>
+  </div>
+  <div class="body">
+    <p>When the detector hears a voice, this lowers the effective LUFS target by up to N LU. Keeps a pastor or host from perceptually punching over the band at the same measured loudness.</p>
+    <p>The dashed teal <strong>VOX</strong> line on the LUFS meter shows where dialog is being steered. The <strong>VBIAS</strong> column meter shows the live amount of bias actually being applied.</p>
+  </div>
+</div>
+
 <div class="control coral">
   <div class="label">
     <div class="name">Adherence</div>
-    <div class="range">0 to 10 · default 8</div>
+    <div class="range">0 to 10 · default 8.5</div>
   </div>
   <div class="body">
-    <p>How rigidly the AGC sticks to the target. <strong>0</strong> floats freely; <strong>10</strong> locks tight. The default 8 (80%) handles most material — pull it down on dynamic music, push it up on conference/podcast feeds.</p>
+    <p>How rigidly the AGC sticks to the target. <strong>0</strong> floats freely; <strong>10</strong> locks tight. The default 8.5 (85%) handles most material — pull it down on dynamic music, push it up on conference/podcast feeds.</p>
   </div>
 </div>
 
@@ -380,8 +378,19 @@
     <div class="range">0 to 10 · default 3.0</div>
   </div>
   <div class="body">
-    <p>Broadcast-style compression between the AGC and the limiter. A 90 Hz high-pass on the detector keeps kick and bass from pumping the comp; auto-makeup keeps perceived loudness aligned with the AGC's target across the knob's range. Program-dependent release — punchy on transients, smooth on sustained density.</p>
+    <p>Broadcast-style compression between the AGC and Lo Pop. A 90 Hz high-pass on the detector keeps kick and bass from pumping the comp; auto-makeup keeps perceived loudness aligned with the AGC's target across the knob's range. Program-dependent release — punchy on transients, smooth on sustained density.</p>
     <p><strong>0</strong> is effectively bypass. <strong>3</strong> (default) is barely-there glue, ~0.5–1 dB average GR on dense program. <strong>5</strong> is noticeably denser. <strong>10</strong> is aggressive broadcast squish.</p>
+  </div>
+</div>
+
+<div class="control coral">
+  <div class="label">
+    <div class="name">Lo Pop</div>
+    <div class="range">0 to 10 · default 3.0</div>
+  </div>
+  <div class="body">
+    <p>Asymmetric saturator after Glue. Adds 2nd harmonic so the perceived bass survives translation to phones, laptops, and car dashboards that can't reproduce the fundamental — same psychoacoustic mechanism behind RBass / Maxx Bass / Renaissance Bass. The downstream limiter catches anything that overshoots, so this stage doesn't need its own peak ceiling.</p>
+    <p><strong>0</strong> is fully bypassed. <strong>3</strong> (default) is a gentle 2nd-harmonic add that's transparent on voice. <strong>10</strong> is the maximum asymmetric shape — audible bass thickening, still clean on transients thanks to the internal 2× oversampling and bounded waveshaper.</p>
   </div>
 </div>
 

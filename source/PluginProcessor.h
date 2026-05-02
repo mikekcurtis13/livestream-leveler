@@ -7,6 +7,7 @@
 #include "dsp/AgcLoop.h"
 #include "dsp/GlueCompressor.h"
 #include "dsp/LoudnessMeter.h"
+#include "dsp/PopSaturator.h"
 #include "dsp/TruePeakLimiter.h"
 
 class StreamLevelerProcessor final : public juce::AudioProcessor
@@ -66,6 +67,7 @@ private:
 
     mkc::dsp::AgcLoop         leveler;
     mkc::dsp::GlueCompressor  glue;
+    mkc::dsp::PopSaturator    pop;
     mkc::dsp::TruePeakLimiter limiter;
     mkc::dsp::LoudnessMeter   momentaryMeter;   // 400 ms — for the bouncing M readout
     mkc::dsp::LoudnessMeter   shortTermMeter;   // 3 s   — for the smoother S readout (and the LUFS bar fill)
