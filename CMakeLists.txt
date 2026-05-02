@@ -20,19 +20,32 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(JUCE)
 
+# AU is macOS-only; drop it on other platforms so cross-platform builds don't trip.
+if(APPLE)
+    set(STREAM_LEVELER_FORMATS VST3 AU Standalone)
+else()
+    set(STREAM_LEVELER_FORMATS VST3 Standalone)
+endif()
+
+# Default ON for local dev so the plugin lands in the system folder; CI passes OFF
+# to skip the post-build copy (it would either need admin or fail).
+if(NOT DEFINED STREAM_LEVELER_COPY_AFTER_BUILD)
+    set(STREAM_LEVELER_COPY_AFTER_BUILD TRUE)
+endif()
+
 juce_add_plugin(StreamLeveler
     COMPANY_NAME            "Michael Curtis"
     COMPANY_WEBSITE         "https://producedbymkc.com"
     BUNDLE_ID               com.michaelcurtis.streamleveler
     PLUGIN_MANUFACTURER_CODE MiCu
     PLUGIN_CODE             Slvl
-    FORMATS                 VST3 AU Standalone
+    FORMATS                 ${STREAM_LEVELER_FORMATS}
     PRODUCT_NAME            "Stream Leveler"
     IS_SYNTH                FALSE
     NEEDS_MIDI_INPUT        FALSE
     NEEDS_MIDI_OUTPUT       FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS TRUE
-    COPY_PLUGIN_AFTER_BUILD TRUE
+    COPY_PLUGIN_AFTER_BUILD ${STREAM_LEVELER_COPY_AFTER_BUILD}
     MICROPHONE_PERMISSION_ENABLED TRUE
     MICROPHONE_PERMISSION_TEXT "Stream Leveler needs microphone access to process live audio input."
 )

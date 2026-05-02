@@ -1,0 +1,59 @@
+name: Build Windows VST3
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Read version from CMakeLists.txt
+        id: version
+        shell: pwsh
+        run: |
+          $cmake = Get-Content CMakeLists.txt -Raw
+          if ($cmake -match 'project\(StreamLeveler VERSION ([\d\.]+)') {
+            $v = $matches[1]
+            "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+            Write-Host "Version: $v"
+          } else {
+            throw "Could not parse version from CMakeLists.txt"
+          }
+
+      - name: Configure
+        run: >
+          cmake -B build
+          -G "Visual Studio 17 2022" -A x64
+          -DCMAKE_BUILD_TYPE=Release
+          -DSTREAM_LEVELER_COPY_AFTER_BUILD=OFF
+
+      - name: Build VST3
+        run: cmake --build build --config Release --target StreamLeveler_VST3 --parallel
+
+      - name: Stage VST3 bundle
+        shell: pwsh
+        run: |
+          $src = "build/StreamLeveler_artefacts/Release/VST3/Stream Leveler.vst3"
+          if (-not (Test-Path $src)) {
+            Write-Host "Expected path not found. Searching for .vst3 outputs:"
+            Get-ChildItem -Path build -Recurse -Directory -Filter "*.vst3" | ForEach-Object { Write-Host $_.FullName }
+            throw "VST3 bundle not found at $src"
+          }
+          New-Item -ItemType Directory -Path stage -Force | Out-Null
+          Copy-Item -Path $src -Destination stage -Recurse
+          Get-ChildItem -Path stage -Recurse | Select-Object FullName, Length
+
+      - name: Upload VST3 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: StreamLeveler-${{ steps.version.outputs.version }}-windows-vst3
+          path: stage
+          if-no-files-found: error
+          retention-days: 30
