@@ -96,7 +96,7 @@ StreamLevelerProcessor::createLayout()
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pGate, 1 }, "Gate",
-        juce::NormalisableRange<float>(-60.0f, -20.0f, 0.5f), -45.0f));
+        juce::NormalisableRange<float>(-60.0f, -20.0f, 0.5f), -55.0f));
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pMaxGain, 1 }, "Max Boost",
