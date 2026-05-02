@@ -73,6 +73,7 @@ target_compile_definitions(StreamLeveler PRIVATE
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0
     JUCE_DISPLAY_SPLASH_SCREEN=0
+    _USE_MATH_DEFINES   # MSVC needs this for M_PI in <cmath>
 )
 
 target_link_libraries(StreamLeveler PRIVATE
