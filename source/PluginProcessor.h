@@ -5,6 +5,7 @@
 #include "BetaConfig.h"
 #include "LicenseGate.h"
 #include "dsp/AgcLoop.h"
+#include "dsp/GlueCompressor.h"
 #include "dsp/LoudnessMeter.h"
 #include "dsp/TruePeakLimiter.h"
 
@@ -44,6 +45,7 @@ public:
     float getShortTermLufs() const noexcept { return shortTermMeter.getMomentaryLufs(); }   // 3 s (S)
     float getLevelerGrDb()   const noexcept { return levelerGrDb.load (std::memory_order_relaxed); }
     float getVoiceBiasDb()   const noexcept { return voiceBiasDb.load (std::memory_order_relaxed); }
+    float getGlueGrDb()      const noexcept { return glueGrDb.load   (std::memory_order_relaxed); }
     float getLimiterGrDb()   const noexcept { return limiterGrDb.load (std::memory_order_relaxed); }
     float getOutputPeakDb()  const noexcept { return outputPeakDb.load(std::memory_order_relaxed); }
     bool  isGateActive()     const noexcept { return gateActive.load (std::memory_order_relaxed); }
@@ -63,12 +65,14 @@ private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 
     mkc::dsp::AgcLoop         leveler;
+    mkc::dsp::GlueCompressor  glue;
     mkc::dsp::TruePeakLimiter limiter;
     mkc::dsp::LoudnessMeter   momentaryMeter;   // 400 ms — for the bouncing M readout
     mkc::dsp::LoudnessMeter   shortTermMeter;   // 3 s   — for the smoother S readout (and the LUFS bar fill)
 
     std::atomic<float> levelerGrDb  {0.0f};
     std::atomic<float> voiceBiasDb  {0.0f};
+    std::atomic<float> glueGrDb     {0.0f};
     std::atomic<float> limiterGrDb  {0.0f};
     std::atomic<float> outputPeakDb {-100.0f};
     std::atomic<bool>  gateActive   {false};

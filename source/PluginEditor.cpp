@@ -330,22 +330,27 @@ StreamLevelerEditor::StreamLevelerEditor (StreamLevelerProcessor& p)
                                                  BinaryData::mkc_logo_pngSize);
 
     // ── Configure knobs with handoff color assignments ────────────────────
+    // Color story:
+    //   Sage  = setpoints / landmarks (set once per program, don't touch)
+    //   Coral = effort / behavior     (how hard the processor works)
+    //   Tan   = the perceptual layer  (Voice Bias — alone, because it's the
+    //                                  only knob that knows voice vs music)
     // Row 1 — Leveler
     styleKnob (inTrimKnob,    kCol_brandSage);
-    styleKnob (targetKnob,    kCol_brandCoral);
+    styleKnob (targetKnob,    kCol_brandSage);
     styleKnob (maxBoostKnob,  kCol_brandCoral);
     styleKnob (maxCutKnob,    kCol_brandCoral);
-    styleKnob (outTrimKnob,   kCol_brandSage);
+    styleKnob (gateKnob,      kCol_brandSage);
 
     // Row 2 — Tweaks
     styleKnob (voiceBiasKnob, kCol_brandTan);
-    styleKnob (speedKnob,     kCol_brandTan);
+    styleKnob (speedKnob,     kCol_brandCoral);
     styleKnob (depthKnob,     kCol_brandCoral);
-    styleKnob (gateKnob,      kCol_brandSage);
-    styleKnob (ceilingKnob,   kCol_brandTan);
+    styleKnob (glueKnob,      kCol_brandCoral);
+    styleKnob (ceilingKnob,   kCol_brandSage);
 
-    for (auto* s : { &inTrimKnob, &targetKnob, &maxBoostKnob, &maxCutKnob, &outTrimKnob,
-                     &voiceBiasKnob, &speedKnob, &depthKnob, &gateKnob, &ceilingKnob })
+    for (auto* s : { &inTrimKnob, &targetKnob, &maxBoostKnob, &maxCutKnob, &gateKnob,
+                     &voiceBiasKnob, &speedKnob, &depthKnob, &glueKnob, &ceilingKnob })
         addAndMakeVisible (*s);
 
     addAndMakeVisible (bypassButton);
@@ -372,16 +377,16 @@ StreamLevelerEditor::StreamLevelerEditor (StreamLevelerProcessor& p)
     styleLabel (targetLbl,    "Target LUFS");
     styleLabel (maxBoostLbl,  "Max Boost");
     styleLabel (maxCutLbl,    "Max Cut");
-    styleLabel (outTrimLbl,   "Output Trim");
+    styleLabel (gateLbl,      "Gate");
 
     styleLabel (voiceBiasLbl, "Voice Bias");
     styleLabel (speedLbl,     "Speed");
     styleLabel (depthLbl,     "Adherence");
-    styleLabel (gateLbl,      "Gate");
+    styleLabel (glueLbl,      "Glue");
     styleLabel (ceilingLbl,   "True Peak");
 
-    for (auto* l : { &inTrimLbl, &targetLbl, &maxBoostLbl, &maxCutLbl, &outTrimLbl,
-                     &voiceBiasLbl, &speedLbl, &depthLbl, &gateLbl, &ceilingLbl })
+    for (auto* l : { &inTrimLbl, &targetLbl, &maxBoostLbl, &maxCutLbl, &gateLbl,
+                     &voiceBiasLbl, &speedLbl, &depthLbl, &glueLbl, &ceilingLbl })
         addAndMakeVisible (*l);
 
     // APVTS attachments — preserve existing parameter IDs for state compat.
@@ -389,7 +394,7 @@ StreamLevelerEditor::StreamLevelerEditor (StreamLevelerProcessor& p)
     targetAtt    = std::make_unique<SAttach>(p.apvts, "target",    targetKnob);
     maxBoostAtt  = std::make_unique<SAttach>(p.apvts, "maxGain",   maxBoostKnob);
     maxCutAtt    = std::make_unique<SAttach>(p.apvts, "maxCut",    maxCutKnob);
-    outTrimAtt   = std::make_unique<SAttach>(p.apvts, "outTrim",   outTrimKnob);
+    glueAtt      = std::make_unique<SAttach>(p.apvts, "glue",      glueKnob);
 
     voiceBiasAtt = std::make_unique<SAttach>(p.apvts, "voiceBias", voiceBiasKnob);
     speedAtt     = std::make_unique<SAttach>(p.apvts, "speed",     speedKnob);
@@ -1043,10 +1048,10 @@ void StreamLevelerEditor::resized()
         }
     };
 
-    juce::Slider* row1Knobs[5]  = { &inTrimKnob,    &targetKnob, &maxBoostKnob, &maxCutKnob, &outTrimKnob };
-    juce::Label*  row1Labels[5] = { &inTrimLbl,     &targetLbl,  &maxBoostLbl,  &maxCutLbl,  &outTrimLbl  };
-    juce::Slider* row2Knobs[5]  = { &voiceBiasKnob, &speedKnob,  &depthKnob,    &gateKnob,   &ceilingKnob };
-    juce::Label*  row2Labels[5] = { &voiceBiasLbl,  &speedLbl,   &depthLbl,     &gateLbl,    &ceilingLbl  };
+    juce::Slider* row1Knobs[5]  = { &inTrimKnob,    &targetKnob, &maxBoostKnob, &maxCutKnob, &gateKnob };
+    juce::Label*  row1Labels[5] = { &inTrimLbl,     &targetLbl,  &maxBoostLbl,  &maxCutLbl,  &gateLbl  };
+    juce::Slider* row2Knobs[5]  = { &voiceBiasKnob, &speedKnob,  &depthKnob,    &glueKnob,   &ceilingKnob };
+    juce::Label*  row2Labels[5] = { &voiceBiasLbl,  &speedLbl,   &depthLbl,     &glueLbl,    &ceilingLbl  };
 
     layoutRow (row1Knobs, row1Labels, kKnobAreaY);
     layoutRow (row2Knobs, row2Labels, kKnobAreaY + rowH + kRowGap);

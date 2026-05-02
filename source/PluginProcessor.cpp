@@ -12,7 +12,8 @@ namespace
     constexpr auto pDepth      = "depth";     // displayed as "Pressure" — id kept for state compat
     constexpr auto pVoiceBias  = "voiceBias";
     constexpr auto pCeiling    = "ceiling";
-    constexpr auto pOutTrim    = "outTrim";
+    constexpr auto pOutTrim    = "outTrim";   // legacy: kept in APVTS for state compat; no UI
+    constexpr auto pGlue       = "glue";
     constexpr auto pBypass     = "bypass";
 }
 
@@ -85,7 +86,7 @@ StreamLevelerProcessor::createLayout()
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pTarget, 1 }, "Target LUFS",
-        juce::NormalisableRange<float>(-32.0f, -8.0f, 0.1f), -16.0f));
+        juce::NormalisableRange<float>(-32.0f, -8.0f, 0.1f), -14.0f));
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pSpeed, 1 }, "Speed",
@@ -93,7 +94,7 @@ StreamLevelerProcessor::createLayout()
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pGate, 1 }, "Gate",
-        juce::NormalisableRange<float>(-60.0f, -20.0f, 0.5f), -55.0f));
+        juce::NormalisableRange<float>(-60.0f, -20.0f, 0.5f), -45.0f));
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pMaxGain, 1 }, "Max Boost",
@@ -119,6 +120,18 @@ StreamLevelerProcessor::createLayout()
         juce::ParameterID { pOutTrim, 1 }, "Output Trim",
         juce::NormalisableRange<float>(-12.0f, 12.0f, 0.1f), 0.0f));
 
+    // Glue — one-knob broadcast comp between AGC and limiter. Knob reads
+    // 0..10 (matches Speed / Adherence / Voice Bias visual scale); default
+    // 3.0 ≈ 30% strength, conservative — ~0.5–1 dB avg GR on dense program,
+    // transparent on sparse/voice. DSP normalizes to 0..1 internally.
+    layout.add (std::make_unique<FParam>(
+        juce::ParameterID { pGlue, 1 }, "Glue",
+        juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 3.0f,
+        juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction ([] (float v, int) {
+                return juce::String (v, 1);
+            })));
+
     layout.add (std::make_unique<BParam>(
         juce::ParameterID { pBypass, 1 }, "Bypass", false));
 
@@ -128,6 +141,7 @@ StreamLevelerProcessor::createLayout()
 void StreamLevelerProcessor::prepareToPlay (double sampleRate, int blockSize)
 {
     leveler.prepare (sampleRate, 2);
+    glue   .prepare (sampleRate, 2);
     limiter .prepare (sampleRate, 2, blockSize);
     momentaryMeter.prepare (sampleRate, 2, 0.4);
     shortTermMeter.prepare (sampleRate, 2, 3.0);
@@ -201,6 +215,7 @@ void StreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, 
 
         levelerGrDb.store (0.0f, std::memory_order_relaxed);
         voiceBiasDb.store (0.0f, std::memory_order_relaxed);
+        glueGrDb   .store (0.0f, std::memory_order_relaxed);
         limiterGrDb.store (0.0f, std::memory_order_relaxed);
         gateActive .store (false, std::memory_order_relaxed);
         outputPeakDb.store (-100.0f, std::memory_order_relaxed);
@@ -212,7 +227,10 @@ void StreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, 
     // the chain starts from unity instead of slamming a stale gain onto fresh
     // audio. The crossfade then handles the rest of the smoothing.
     if (! isBypassed && bypassRamp < 0.05f)
+    {
         leveler.reset();
+        glue   .reset();
+    }
 
     const float inTrim    = apvts.getRawParameterValue (pInTrim   )->load();
     const float target    = apvts.getRawParameterValue (pTarget   )->load();
@@ -224,6 +242,7 @@ void StreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, 
     const float voiceBias = apvts.getRawParameterValue (pVoiceBias)->load();
     const float ceiling   = apvts.getRawParameterValue (pCeiling  )->load();
     const float outTrim   = apvts.getRawParameterValue (pOutTrim  )->load();
+    const float glueAmt   = apvts.getRawParameterValue (pGlue     )->load();
 
     constexpr float ln10over20 = 0.11512925465f;
 
@@ -274,6 +293,12 @@ void StreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, 
     lp.voiceBias  = voiceBias;            // 0..10 LU offset directly (= max bias amount)
     leveler.setParams (lp);
 
+    // Knob is 0..10 to match the rest of the UI's "intensity" knobs; the
+    // comp itself takes 0..1.
+    mkc::dsp::GlueCompressor::Params gp;
+    gp.amount = juce::jlimit (0.0f, 1.0f, glueAmt * 0.1f);
+    glue.setParams (gp);
+
     mkc::dsp::TruePeakLimiter::Params tpl;
     tpl.ceilingDb   = ceiling;
     tpl.releaseMs   = 60.0f;
@@ -289,6 +314,12 @@ void StreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, 
     levelerGrDb.store (lvlGr, std::memory_order_relaxed);
     voiceBiasDb.store (leveler.getLastBiasDb(), std::memory_order_relaxed);
     gateActive .store (leveler.isGated(),       std::memory_order_relaxed);
+
+    // Broadcast-glue compressor between AGC and limiter. 90 Hz HPF on its
+    // detector so kick/bass don't drive the comp; auto-makeup keeps output
+    // loudness aligned with the AGC's LUFS target across the knob's range.
+    const float glueGr = glue.process (io, numSamples);
+    glueGrDb.store (glueGr, std::memory_order_relaxed);
 
     // Output trim before the brickwall so the user can pull headroom.
     if (std::abs (outTrim) > 1.0e-6f)

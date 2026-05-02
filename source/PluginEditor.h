@@ -26,9 +26,9 @@ private:
     std::unique_ptr<juce::LookAndFeel> brandLnF;
     juce::Image logoImage;
 
-    juce::Slider inTrimKnob, targetKnob, maxBoostKnob, maxCutKnob, outTrimKnob;
+    juce::Slider inTrimKnob, targetKnob, maxBoostKnob, maxCutKnob, glueKnob;
     juce::Slider voiceBiasKnob, speedKnob, depthKnob, gateKnob, ceilingKnob;
-    juce::Label  inTrimLbl,  targetLbl,  maxBoostLbl, maxCutLbl, outTrimLbl;
+    juce::Label  inTrimLbl,  targetLbl,  maxBoostLbl, maxCutLbl, glueLbl;
     juce::Label  voiceBiasLbl, speedLbl, depthLbl, gateLbl, ceilingLbl;
     juce::ToggleButton bypassButton { "Bypass" };
 
@@ -39,7 +39,7 @@ private:
 
     using SAttach = juce::AudioProcessorValueTreeState::SliderAttachment;
     using BAttach = juce::AudioProcessorValueTreeState::ButtonAttachment;
-    std::unique_ptr<SAttach> inTrimAtt, targetAtt, maxBoostAtt, maxCutAtt, outTrimAtt;
+    std::unique_ptr<SAttach> inTrimAtt, targetAtt, maxBoostAtt, maxCutAtt, glueAtt;
     std::unique_ptr<SAttach> voiceBiasAtt, speedAtt, depthAtt, gateAtt, ceilingAtt;
     std::unique_ptr<BAttach> bypassAtt;
 
