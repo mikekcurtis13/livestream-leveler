@@ -10,6 +10,12 @@ jobs:
   build-windows:
     runs-on: windows-latest
 
+    # Tag pushes need write access to create the Release. The default
+    # GITHUB_TOKEN gets this permission set per-job; nothing else in this
+    # workflow needs anything beyond read.
+    permissions:
+      contents: write
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -57,3 +63,28 @@ jobs:
           path: stage
           if-no-files-found: error
           retention-days: 30
+
+      # ── Release flow (tag pushes only) ─────────────────────────────
+      # On any v* tag we zip the VST3 bundle and attach it to a GitHub
+      # Release named after the tag, marked as prerelease while the
+      # product is in beta. Auto-generates release notes from commits
+      # since the previous tag. Testers get a stable download URL
+      # instead of having to dig through Actions run artifacts.
+
+      - name: Zip VST3 bundle for release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $zipName = "StreamLeveler-${{ steps.version.outputs.version }}-windows-vst3.zip"
+          Compress-Archive -Path "stage/Stream Leveler.vst3" -DestinationPath $zipName
+          Write-Host "Created $zipName"
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Stream Leveler ${{ github.ref_name }}
+          files: StreamLeveler-${{ steps.version.outputs.version }}-windows-vst3.zip
+          draft: false
+          prerelease: true
+          generate_release_notes: true
