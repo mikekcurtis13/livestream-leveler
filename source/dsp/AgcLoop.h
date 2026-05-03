@@ -149,6 +149,9 @@ public:
         scoreEnv     = 0.0f;
         musicCtx     = 0.0f;
         modAboveSamples = 0;
+        dialogSectionActive = false;
+        sectionEngageSamps  = 0;
+        sectionDecaySamps   = 0;
     }
 
     void setParams (const Params& p)
@@ -410,6 +413,62 @@ public:
                 if (rawScore >= scoreEnv) scoreEnv = rawScore;
                 else                      scoreEnv = scoreRelCoef * scoreEnv + (1.0f - scoreRelCoef) * rawScore;
 
+                // Dialog-section detection. Once voice has been confidently
+                // detected for ~2 s, enter "dialog section" — and stay in it
+                // through inter-phrase gaps up to ~20 s. Two complementary
+                // behaviors hang off this state:
+                //
+                //   1. Dialog floor (active when voice is sounding NOW within
+                //      a section): lift the gain so output reaches at least
+                //      (effTarget − dialogFloorOffsetLU), bypassing bedness
+                //      suppression. Catches soft prayer-over-pad where the
+                //      bedness logic was dragging dialog 10+ LU below intent.
+                //
+                //   2. Section gap freeze (active when voice is silent within
+                //      a section): freeze the AGC integrator so gain doesn't
+                //      ramp up during sparse-cadence pauses with continuing
+                //      pads. When voice resumes, the gain is already where
+                //      it was — no walk-up walk-down ride between sentences.
+                //
+                // scoreEnv has 1.5 s release, so it stays high for ~1.5 s
+                // after voice stops. Section-gap freeze kicks in only after
+                // sustained silence, not on inter-syllable gaps.
+                constexpr float sectionEngageScore  = 0.55f;
+                constexpr float sectionReleaseScore = 0.25f;
+                constexpr float sectionVoiceActive  = 0.30f;  // "voice sounding NOW"
+                const int sectionEngageHoldSamps  = (int)(sr * 2.0);   // 2 s of confident voice → enter
+                const int sectionReleaseHoldSamps = (int)(sr * 20.0);  // 20 s without voice → exit
+                if (dialogSectionActive)
+                {
+                    if (scoreEnv >= sectionReleaseScore)
+                        sectionDecaySamps = 0;
+                    else
+                    {
+                        ++sectionDecaySamps;
+                        if (sectionDecaySamps >= sectionReleaseHoldSamps)
+                        {
+                            dialogSectionActive = false;
+                            sectionDecaySamps   = 0;
+                        }
+                    }
+                }
+                else
+                {
+                    if (scoreEnv >= sectionEngageScore)
+                    {
+                        ++sectionEngageSamps;
+                        if (sectionEngageSamps >= sectionEngageHoldSamps)
+                        {
+                            dialogSectionActive = true;
+                            sectionEngageSamps  = 0;
+                            sectionDecaySamps   = 0;
+                        }
+                    }
+                    else
+                        sectionEngageSamps = 0;
+                }
+                const bool inSectionGap = dialogSectionActive && (scoreEnv < sectionVoiceActive);
+
                 const float biasTargetDb = params.dialogBias * scoreEnv;
 
                 // DBIAS = 0 short-circuits to a hard zero offset — no smoothing
@@ -423,6 +482,12 @@ public:
                 }
                 const float effTarget = params.targetLufs - lastBiasDb;
 
+                // Section-gap freeze: hold gainDb at its current value through
+                // the rest of this sample. Voice detection above keeps running
+                // so section state and scoreEnv update normally — only the
+                // gain integrator stalls.
+                if (! inSectionGap)
+                {
                 // Bed-aware depth: when audio sits well below target AND any
                 // bed signal is present, scale depth down so quiet musical
                 // beds aren't slammed to target. Three OR'd indicators:
@@ -456,11 +521,28 @@ public:
                                                           1.0f - crestFactor });
                 const float effDepth      = params.depth * (1.0f - 0.95f * bedness);
 
-                const float gainTarget  = (effTarget - lufs) * effDepth;
+                float gainTarget = (effTarget - lufs) * effDepth;
+
+                // Dialog floor: when in a confirmed dialog section AND voice
+                // is sounding right now, ensure the gain target is at least
+                // enough to lift output to (effTarget − dialogFloorOffsetLU).
+                // Uses full params.depth (not bedness-suppressed) so the
+                // floor actually pulls — bedness was the thing dragging
+                // dialog way below intent. Adherence still applies via
+                // params.depth, so users at low Adherence get a softer floor.
+                constexpr float dialogFloorOffsetLU = 5.0f;
+                if (dialogSectionActive && scoreEnv >= sectionVoiceActive)
+                {
+                    const float floorLufs   = effTarget - dialogFloorOffsetLU;
+                    const float gainToFloor = (floorLufs - lufs) * params.depth;
+                    gainTarget = std::max (gainTarget, gainToFloor);
+                }
+
                 const float gainClamped = std::clamp (gainTarget, -params.maxCutDb, params.maxBoostDb);
                 const bool  reducing    = gainClamped < gainDb;
                 const float c           = reducing ? attCoef : relCoef;
                 gainDb = c * gainDb + (1.0f - c) * gainClamped;
+                }
             }
 
             const float gainLin = std::exp (ln10over20 * gainDb);
@@ -567,6 +649,15 @@ private:
     float musicCtxCoef {0};
     float musicCtx     {0.0f};
     int   modAboveSamples {0};
+
+    // Dialog-section state. Engages after ~2 s of confident voice, holds
+    // through gaps up to ~20 s of low score before releasing. Drives the
+    // dialog floor (gain lift) when voice is sounding inside a section,
+    // and the section-gap freeze (integrator hold) when voice is silent
+    // inside a section.
+    bool dialogSectionActive {false};
+    int  sectionEngageSamps  {0};
+    int  sectionDecaySamps   {0};
 
     float attCoef    {0};
     float relCoef    {0};
