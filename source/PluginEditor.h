@@ -56,7 +56,7 @@ private:
     float currentGateLufs   {-55.0f};
     float currentMaxGain    {12.0f};
     float currentMaxCut     {-24.0f};
-    float currentDialogBiasLu{5.0f};  // raw DBIAS knob value (LU offset target)
+    float currentDialogBiasLu{7.0f};  // raw DBIAS knob value (LU offset target)
     bool  currentGateActive {false};
 
     // Peak meter ballistics (display-only, run in timerCallback at 30 Hz).
