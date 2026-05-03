@@ -1179,13 +1179,13 @@ void StreamLevelerEditor::timerCallback()
     const float tg  = proc.apvts.getRawParameterValue ("target")   ->load();
     const float gt  = proc.apvts.getRawParameterValue ("gate")     ->load();
     // Boost / cut zones on the LUFS meter mirror the AGC's actual reach.
-    // The processor derives these from agcRange (×1.2 boost, ×2.4 cut);
-    // re-derive them here with the same scaling so the visible zones
-    // expand and contract as the Range knob moves. Cut stays signed
+    // The processor derives these from agcRange (×1.5 boost, ×2.4 cut as
+    // of v0.4.2); re-derive them here with the same scaling so the visible
+    // zones expand and contract as the Range knob moves. Cut stays signed
     // negative — the paint code uses (centerY − mc·pixPerDb) and
     // expects mc < 0 to walk downward.
     const float ar  = proc.apvts.getRawParameterValue ("agcRange") ->load();
-    const float mb  =  ar * 1.2f;
+    const float mb  =  ar * 1.5f;
     const float mc  = -ar * 2.4f;
     const float dbk = proc.apvts.getRawParameterValue ("voiceBias")->load();  // legacy id
     const bool  ga  = proc.isGateActive();
