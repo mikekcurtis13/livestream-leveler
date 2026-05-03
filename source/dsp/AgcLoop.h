@@ -640,30 +640,59 @@ public:
                                                           1.0f - crestFactor });
                 const float effDepth      = params.depth * (1.0f - 0.95f * bedness);
 
-                // Comfort-band depth reduction (v0.5.4): when program sits
-                // within ~15 dB of effTarget in either direction, reduce
-                // AGC depth so already-controlled content keeps more of its
-                // natural dynamic. Big moments (chorus / music sections at
-                // controlled levels) and stingers / hot transients aren't
-                // pulled toward target as aggressively; the mix engineer's
-                // relative levels are preserved. Extremes (intimate prayer
-                // at −38, very hot incoming material 20+ LU above target)
-                // still get full AGC treatment.
+                // Comfort-band depth reduction (v0.5.4, scoreEnv-gated in
+                // v0.5.5): when program sits within ~15 dB of effTarget in
+                // either direction, reduce AGC depth so already-controlled
+                // *dialog* content keeps more of its natural dynamic.
+                // Sermon at −31 LUFS gets less aggressive lift → "hair too
+                // hot" feel relaxes. Stingers / hot transients aren't
+                // pulled toward target as aggressively. Extremes (intimate
+                // prayer at −38, hot material 20+ LU above target) still
+                // get full AGC treatment.
                 //
-                // Smoothstep curve: at-target → 60 % depth reduction; at
-                // 15 dB distance → 0 % reduction (full depth). The curve is
-                // gentle near the band edge so transitions feel continuous,
-                // not stepped. Symmetric in distance-from-target so both
-                // boost and cut directions get the same easing.
+                // scoreEnv gating: comfort effect scales with voice
+                // confidence so MUSIC is unaffected. Music has its own
+                // dynamics-preservation path via bedness + the music-
+                // quiet logic immediately below.
                 constexpr float comfortBandDb     = 15.0f;
-                constexpr float comfortMaxReduce  = 0.6f;
+                // 0.3 (v0.5.5) — half of v0.5.4's 0.6, per listening
+                // feedback: sermon "relaxed too much" in v0.5.4. Halving
+                // splits the difference between v0.5.1 hot sermon (−24.7)
+                // and v0.5.4 relaxed sermon (−25.75) → target ~−25.2.
+                constexpr float comfortMaxReduce  = 0.3f;
                 const float distanceFromTarget    = std::abs (effTarget - lufs);
                 const float comfortT              = std::clamp (
                     distanceFromTarget / comfortBandDb, 0.0f, 1.0f);
                 const float comfortNorm           =
                     1.0f - comfortT * comfortT * (3.0f - 2.0f * comfortT);
-                const float comfortReduction     = comfortNorm * comfortMaxReduce;
-                const float effDepthFinal        = effDepth * (1.0f - comfortReduction);
+                const float comfortReduction     = comfortNorm * comfortMaxReduce * scoreEnv;
+
+                // Music-quiet dynamics preservation (v0.5.5): when content
+                // sits well below target AND classifies as music (low
+                // scoreEnv), additionally reduce depth so the natural
+                // dynamic between quiet music sections (verse, breakdown,
+                // bridge) and loud sections (chorus, climax) comes through.
+                // Goal: chorus moments feel bigger relative to down moments
+                // — bedness alone wasn't aggressive enough on the
+                // chorus-vs-verse contrast.
+                //
+                // Engages between 8 and 14 LU below target; up to 70 %
+                // additional depth reduction at full saturation. Composes
+                // multiplicatively with the comfort-band above (and with
+                // bedness upstream).
+                constexpr float musicQuietStartDb    = 8.0f;
+                constexpr float musicQuietFullDb     = 14.0f;
+                constexpr float musicQuietMaxReduce  = 0.7f;
+                const float musicQuietDeficit = effTarget - lufs;
+                const float musicQuietT = std::clamp (
+                    (musicQuietDeficit - musicQuietStartDb)
+                    / (musicQuietFullDb - musicQuietStartDb), 0.0f, 1.0f);
+                const float musicGate = 1.0f - scoreEnv;   // 0 voice, 1 music
+                const float musicQuietReduction = musicGate * musicQuietT * musicQuietMaxReduce;
+
+                const float effDepthFinal = effDepth
+                                          * (1.0f - comfortReduction)
+                                          * (1.0f - musicQuietReduction);
 
                 float gainTarget = (effTarget - lufs) * effDepthFinal;
 
