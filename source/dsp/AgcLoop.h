@@ -89,9 +89,16 @@ public:
         // ratio is stable.
         constexpr float fcSub = 80.0f;   // below male vocal fundamental band — voice's chest resonance counts as speech-band, not "music sub"
         constexpr float fcHi  = 5000.0f;
+        constexpr float fcHf  = 4000.0f; // HF-presence numerator (consonant articulation / sibilance / cymbals)
         subLpCoef  = (float) std::exp (-2.0 * M_PI * fcSub / sampleRate);
         hiHpCoef   = (float) std::exp (-2.0 * M_PI * fcHi  / sampleRate);
+        hfHpCoef   = (float) std::exp (-2.0 * M_PI * fcHf  / sampleRate);
         bandMsCoef = (float) std::exp (-1.0 / (sampleRate * 0.250));
+        // HF-presence smoother. ~500 ms matches the offline analysis time
+        // constant where the intimate-vs-projected separation was validated.
+        // Slow enough not to wobble within a phrase; fast enough to track a
+        // delivery-character shift across two phrases.
+        presenceCoef = (float) std::exp (-1.0 / (sampleRate * 0.500));
         // Slow smoother on subFrac so brief bass hits don't trip the
         // spectral-collapse freeze; a real lowpass effect lasts seconds.
         subFracSlowCoef = (float) std::exp (-1.0 / (sampleRate * 1.5));
@@ -139,8 +146,13 @@ public:
         for (auto& v : subY)    v = 0.0f;
         for (auto& v : hiY)     v = 0.0f;
         for (auto& v : hiX)     v = 0.0f;
+        for (auto& v : hfHpY)   v = 0.0f;
+        for (auto& v : hfHpX)   v = 0.0f;
         subMs        = 1.0e-12f;
         hiMs         = 1.0e-12f;
+        hfMs         = 1.0e-12f;
+        rawMs        = 1.0e-12f;
+        presenceEma  = 0.0f;
         subFracSlow  = 0.0f;
         spectrallyCollapsed = false;
         MbpMs        = 1.0e-12f;
@@ -169,6 +181,11 @@ public:
     // True while the gate is freezing the AGC integrator.
     bool isGated() const noexcept { return gated; }
 
+    // HF-presence index (raw HF/total ratio, EMA-smoothed). Intimate dialog
+    // reads ~0.03; projected ~0.08; handheld announcer ~0.15. Modulates the
+    // dialog-floor offset internally; exposed for diagnostics/UI.
+    float getPresence() const noexcept { return presenceEma; }
+
     // Returns most recent gain reduction in dB (positive = attenuating).
     float process (float* const* io, int numSamples) noexcept
     {
@@ -187,6 +204,8 @@ public:
             float detMonoAbs = 0.0f;
             float subMsInst = 0.0f;
             float hiMsInst  = 0.0f;
+            float hfMsInst  = 0.0f;
+            float rawMsInst = 0.0f;
             for (int ch = 0; ch < nch; ++ch)
             {
                 const float xRaw = io[ch][n];
@@ -232,6 +251,19 @@ public:
                 hiY[ch] = hi;
                 hiX[ch] = xRaw;
                 hiMsInst += hi * hi;
+
+                // HF-presence numerator (>4 kHz). Parallel to hi-band but
+                // with a lower corner so consonant articulation around
+                // 4–6 kHz contributes — that's the band that separates
+                // intimate from projected dialog in the offline analysis.
+                const float hf = hfHpCoef * (hfHpY[ch] + xRaw - hfHpX[ch]);
+                hfHpY[ch] = hf;
+                hfHpX[ch] = xRaw;
+                hfMsInst += hf * hf;
+                // Raw broadband ms — total-power denominator for the
+                // HF/total ratio. Not K-weighted; matches the offline
+                // measurement that characterised the threshold values.
+                rawMsInst += xRaw * xRaw;
             }
             envMs     = msCoef     * envMs     + (1.0f - msCoef)     * msInst;
             gateEnvMs = gateMsCoef * gateEnvMs + (1.0f - gateMsCoef) * msInst;
@@ -239,6 +271,8 @@ public:
             detMs     = msCoef     * detMs     + (1.0f - msCoef)     * detMsInst;
             subMs     = bandMsCoef * subMs     + (1.0f - bandMsCoef) * subMsInst;
             hiMs      = bandMsCoef * hiMs      + (1.0f - bandMsCoef) * hiMsInst;
+            hfMs      = bandMsCoef * hfMs      + (1.0f - bandMsCoef) * hfMsInst;
+            rawMs     = bandMsCoef * rawMs     + (1.0f - bandMsCoef) * rawMsInst;
 
             // M/S in the speech band, derived from the per-channel bp outputs
             // we already computed (linear filter → M=(L+R)/2, S=(L-R)/2 are
@@ -469,6 +503,15 @@ public:
                 }
                 const bool inSectionGap = dialogSectionActive && (scoreEnv < sectionVoiceActive);
 
+                // HF-presence index update. Hold through section gaps so
+                // the first phrase resuming after a 5–10 s pad-only pause
+                // doesn't read pads-only HF (~0) and lose its dialog floor
+                // until the EMA re-rises.
+                const float hfRatioInst = hfMs / std::max (rawMs, 1.0e-12f);
+                if (! inSectionGap)
+                    presenceEma = presenceCoef * presenceEma
+                                + (1.0f - presenceCoef) * hfRatioInst;
+
                 const float biasTargetDb = params.dialogBias * scoreEnv;
 
                 // DBIAS = 0 short-circuits to a hard zero offset — no smoothing
@@ -525,15 +568,40 @@ public:
 
                 // Dialog floor: when in a confirmed dialog section AND voice
                 // is sounding right now, ensure the gain target is at least
-                // enough to lift output to (effTarget − dialogFloorOffsetLU).
+                // enough to lift output to (effTarget − floorOffsetLU).
                 // Uses full params.depth (not bedness-suppressed) so the
                 // floor actually pulls — bedness was the thing dragging
                 // dialog way below intent. Adherence still applies via
                 // params.depth, so users at low Adherence get a softer floor.
-                constexpr float dialogFloorOffsetLU = 5.0f;
-                if (dialogSectionActive && scoreEnv >= sectionVoiceActive)
+                //
+                // v0.4: floor offset is HF-presence-modulated.
+                //   intimate (HF ~0.03)  → 3 LU offset → MORE lift
+                //   projected (HF ~0.08) → 5–7 LU offset → less lift than v0.3.0
+                //   handheld (HF ~0.15+) → 7 LU offset
+                // Smaller offset = floor sits closer to target = more lift
+                // requested. Intimate content reads quieter than its LUFS in
+                // K-weighted measurements, so it needs more lift to feel right.
+                // Projected speech reads hotter than its LUFS, so v0.3.0's
+                // 5 LU was "a hair hot" — backing off to 7 LU pulls the floor
+                // down so the lift requests less.
+                //
+                // Below the HF guard (~0.015) the floor is suppressed entirely.
+                // That band matches music with vocals where the dialog detector
+                // might false-positive — better to no-op than lift music.
+                constexpr float floorMinOffsetLU = 3.0f;   // intimate: more lift
+                constexpr float floorMaxOffsetLU = 7.0f;   // projected: less lift
+                constexpr float hfGuard          = 0.015f;
+                constexpr float hfPresLow        = 0.03f;  // intimate threshold
+                constexpr float hfPresHigh       = 0.10f;  // projected threshold
+                if (dialogSectionActive && scoreEnv >= sectionVoiceActive
+                    && presenceEma >= hfGuard)
                 {
-                    const float floorLufs   = effTarget - dialogFloorOffsetLU;
+                    const float pres = std::clamp (
+                        (presenceEma - hfPresLow) / (hfPresHigh - hfPresLow),
+                        0.0f, 1.0f);
+                    const float floorOffsetLU = floorMinOffsetLU
+                                              + (floorMaxOffsetLU - floorMinOffsetLU) * pres;
+                    const float floorLufs   = effTarget - floorOffsetLU;
                     const float gainToFloor = (floorLufs - lufs) * params.depth;
                     gainTarget = std::max (gainTarget, gainToFloor);
                 }
@@ -624,6 +692,20 @@ private:
     float subFracSlowCoef {0};
     float subFracSlow  {0};
     bool  spectrallyCollapsed {false};
+
+    // HF-presence index (v0.4). HP at 4 kHz on raw input → ms → ratio against
+    // raw broadband ms → 500 ms EMA. Discriminates intimate from projected
+    // dialog (offline analysis showed ~0.03 vs ~0.08 in real material) and
+    // is gated below 0.015 to no-op when the dialog detector mis-fires on
+    // music with vocals. Held through section gaps via the inSectionGap
+    // branch in process(), so the first phrase post-pause keeps its floor.
+    float hfHpCoef     {0};
+    float hfHpY[2]     {0, 0};
+    float hfHpX[2]     {0, 0};
+    float hfMs         {1.0e-12f};
+    float rawMs        {1.0e-12f};
+    float presenceCoef {0};
+    float presenceEma  {0.0f};
 
     // M/S center-dominance for the speech band. Voice is mono and centered
     // (centerDom ~1.0); keys, pads, cymbals carry side energy. Used as a
