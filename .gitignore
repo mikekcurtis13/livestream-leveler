@@ -13,3 +13,4 @@ dist/
 JuceLibraryCode/
 _deps/
 out/
+.env

@@ -43,6 +43,17 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$REPO_DIR"
 
+# Source .env from repo root if present, so DEVELOPER_ID_APP /
+# DEVELOPER_ID_INSTALLER / NOTARY_PROFILE / etc. can live there instead
+# of being typed on each invocation. .env is gitignored — it holds your
+# personal cert names and notary profile, not secrets.
+if [[ -f "$REPO_DIR/.env" ]]; then
+    set -a
+    # shellcheck disable=SC1091
+    source "$REPO_DIR/.env"
+    set +a
+fi
+
 # ── Config ────────────────────────────────────────────────────────────────
 PRODUCT_NAME="Stream Leveler"
 BUNDLE_ID="com.michaelcurtis.streamleveler"
