@@ -141,6 +141,22 @@ def ema(values, alpha):
     return out
 
 
+def gated_ema(values, alpha, gate_threshold=-50.0):
+    """EMA that only updates when the input is above gate_threshold.
+    During gated samples, holds the previous value. Used to track program
+    loudness baseline without silence/breath gaps dragging the baseline down."""
+    out = np.empty_like(values, dtype=np.float64)
+    if len(values) == 0:
+        return out
+    # Initialize to the first non-gated value (or to threshold if none)
+    s = float(values[0]) if values[0] > gate_threshold else gate_threshold
+    for i, v in enumerate(values):
+        if v > gate_threshold:
+            s = alpha * s + (1.0 - alpha) * v
+        out[i] = s
+    return out
+
+
 def short_term_lufs(x, sr, block_s=LUFS_ST_S, hop_s=HOP_MS / 1000.0):
     """Sliding 3 s K-weighted mean-square loudness in LUFS, sampled at hop_s.
     No gating (we want continuous, including silence)."""
@@ -264,12 +280,13 @@ def smooth(values, hop_s, tc_s=SMOOTH_TC_S):
     return ema(values, alpha)
 
 
-def write_csv(path, t, raw, smoothed, lufs_st):
-    n = min(len(t), len(lufs_st))
+def write_csv(path, t, raw, smoothed, lufs_st, baseline_lufs, delta_lufs):
+    n = min(len(t), len(lufs_st), len(baseline_lufs), len(delta_lufs))
     with open(path, "w") as f:
         f.write("time_s,centroid_hz,centroid_hz_s,bandwidth_hz,bandwidth_hz_s,"
                 "centroid_kw_hz,centroid_kw_hz_s,hf_ratio,hf_ratio_s,"
-                "crest_bb_db,crest_bb_db_s,crest_sb_db,crest_sb_db_s,rms_bb,lufs_st_3s\n")
+                "crest_bb_db,crest_bb_db_s,crest_sb_db,crest_sb_db_s,rms_bb,"
+                "lufs_st_3s,baseline_lufs_45s,delta_lufs\n")
         for i in range(n):
             f.write(
                 f"{t[i]:.3f},"
@@ -279,7 +296,8 @@ def write_csv(path, t, raw, smoothed, lufs_st):
                 f"{raw['hf_ratio'][i]:.5f},{smoothed['hf_ratio'][i]:.5f},"
                 f"{raw['crest_bb'][i]:.3f},{smoothed['crest_bb'][i]:.3f},"
                 f"{raw['crest_sb'][i]:.3f},{smoothed['crest_sb'][i]:.3f},"
-                f"{raw['rms_bb'][i]:.6f},{lufs_st[i]:.3f}\n"
+                f"{raw['rms_bb'][i]:.6f},{lufs_st[i]:.3f},"
+                f"{baseline_lufs[i]:.3f},{delta_lufs[i]:.3f}\n"
             )
 
 
@@ -392,11 +410,21 @@ def main():
     print("computing short-term LUFS ...")
     lufs_st = short_term_lufs(x, sr)
 
+    # Baseline loudness — 45 s gated EMA on LUFS-ST. Tracks recent program
+    # activity, holds through silence/breath gaps so brief pauses don't drag
+    # the baseline down. Delta (baseline − current) is the v0.5 sparseness
+    # signal: high during a quiet prayer following a loud chorus, near zero
+    # during sustained sermon at a steady level.
+    print("computing baseline LUFS + delta ...")
+    baseline_alpha = float(np.exp(-(HOP_MS / 1000.0) / 45.0))
+    baseline_lufs = gated_ema(lufs_st, baseline_alpha, gate_threshold=-50.0)
+    delta_lufs = baseline_lufs - lufs_st
+
     csv_path = out_dir / f"{name}.csv"
     png_path = out_dir / f"{name}.png"
 
     print(f"writing {csv_path} ...")
-    write_csv(csv_path, t, raw, smoothed, lufs_st)
+    write_csv(csv_path, t, raw, smoothed, lufs_st, baseline_lufs, delta_lufs)
 
     print(f"plotting {png_path} ...")
     plot_features(png_path, t, smoothed, lufs_st, name, windows=KNOWN_WINDOWS)

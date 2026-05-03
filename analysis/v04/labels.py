@@ -27,13 +27,12 @@ LABELS = [
 
 
 FEATURES = [
-    ("centroid_hz_s",    "Cen(Hz)",    "{:>7.0f}"),
-    ("centroid_kw_hz_s", "CenKW(Hz)",  "{:>9.0f}"),
-    ("bandwidth_hz_s",   "BW(Hz)",     "{:>7.0f}"),
-    ("hf_ratio_s",       "HF>4k",      "{:>6.3f}"),
-    ("crest_bb_db_s",    "Crst.BB",    "{:>7.2f}"),
-    ("crest_sb_db_s",    "Crst.SB",    "{:>7.2f}"),
-    ("lufs_st_3s",       "LUFS",       "{:>7.1f}"),
+    ("centroid_kw_hz_s",  "CenKW(Hz)",  "{:>9.0f}"),
+    ("hf_ratio_s",        "HF>4k",      "{:>6.3f}"),
+    ("crest_sb_db_s",     "Crst.SB",    "{:>7.2f}"),
+    ("lufs_st_3s",        "LUFS",       "{:>7.1f}"),
+    ("baseline_lufs_45s", "Base(45s)",  "{:>9.1f}"),
+    ("delta_lufs",        "Δ(LU)",      "{:>6.1f}"),
 ]
 
 
