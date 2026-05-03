@@ -687,7 +687,16 @@ public:
                 const float musicQuietT = std::clamp (
                     (musicQuietDeficit - musicQuietStartDb)
                     / (musicQuietFullDb - musicQuietStartDb), 0.0f, 1.0f);
-                const float musicGate = 1.0f - scoreEnv;   // 0 voice, 1 music
+                // Gate on dialogSectionActive directly (v0.5.6): when in a
+                // confirmed dialog section, music-quiet is fully off. The
+                // dialog state machine has 20 s release through inter-phrase
+                // gaps, so brief breath-gap scoreEnv dips during intimate
+                // prayer don't trigger music-quiet (which would otherwise
+                // pull lift down on intimate content — measured 0.4 LU
+                // regression in v0.5.5 on Worship pastor 5:20).
+                const float musicGate = dialogSectionActive
+                                        ? 0.0f
+                                        : (1.0f - scoreEnv);
                 const float musicQuietReduction = musicGate * musicQuietT * musicQuietMaxReduce;
 
                 const float effDepthFinal = effDepth
