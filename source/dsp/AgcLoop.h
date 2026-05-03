@@ -103,6 +103,13 @@ public:
         // and produced ~3–4 LU of intimate-content under-lift vs v0.3.0).
         presenceAttCoef = (float) std::exp (-1.0 / (sampleRate * 0.200));
         presenceRelCoef = (float) std::exp (-1.0 / (sampleRate * 3.000));
+
+        // Baseline LUFS — 45 s EMA on the slow LUFS reading. Tracks recent
+        // program loudness; held through inter-phrase gaps and silence so a
+        // breathy prayer pause doesn't drag baseline down. Drives the v0.5
+        // sparseness signal: sparseness = (baseline − current) gated by
+        // HF-presence so music drops don't read as sparse intimate dialog.
+        baselineLufsCoef = (float) std::exp (-1.0 / (sampleRate * 45.0));
         // Slow smoother on subFrac so brief bass hits don't trip the
         // spectral-collapse freeze; a real lowpass effect lasts seconds.
         subFracSlowCoef = (float) std::exp (-1.0 / (sampleRate * 1.5));
@@ -157,6 +164,11 @@ public:
         hfMs         = 1.0e-12f;
         rawMs        = 1.0e-12f;
         presenceEma  = 0.0f;
+        // Initialise baseline at a typical program loudness rather than 0 dB
+        // or −∞. The EMA converges in ~45 s to whatever the actual program
+        // is; this prevents a transient sparseness=1 spike on first load.
+        baselineLufs = -23.0f;
+        lastSparseness = 0.0f;
         subFracSlow  = 0.0f;
         spectrallyCollapsed = false;
         MbpMs        = 1.0e-12f;
@@ -189,6 +201,12 @@ public:
     // reads ~0.03; projected ~0.08; handheld announcer ~0.15. Modulates the
     // dialog-floor offset internally; exposed for diagnostics/UI.
     float getPresence() const noexcept { return presenceEma; }
+
+    // v0.5 sparseness signal: 0..1 score for "current loudness has dropped
+    // below the recent program baseline AND voice content is present."
+    // Drives DBIAS modulation internally. Exposed for diagnostics/UI.
+    float getSparseness() const noexcept { return lastSparseness; }
+    float getBaselineLufs() const noexcept { return baselineLufs; }
 
     // Returns most recent gain reduction in dB (positive = attenuating).
     float process (float* const* io, int numSamples) noexcept
@@ -523,7 +541,46 @@ public:
                                 + (1.0f - pCoef) * hfRatioInst;
                 }
 
-                const float biasTargetDb = params.dialogBias * scoreEnv;
+                // Baseline LUFS update — 45 s EMA, gated on inSectionGap and
+                // a hard −50 LUFS floor. Tracks recent program loudness;
+                // intimate prayer eventually pulls baseline down once it's
+                // sustained, so a 5 min prayer doesn't keep reading "very
+                // sparse" forever — that's intentional. Sparseness reflects
+                // *recent* contrast, not absolute level.
+                if (! inSectionGap && lufs > -50.0f)
+                    baselineLufs = baselineLufsCoef * baselineLufs
+                                 + (1.0f - baselineLufsCoef) * lufs;
+
+                // Sparseness signal: how far below recent baseline the
+                // current loudness sits, gated by HF-presence so music
+                // drops (chorus → verse, song → song transition) don't
+                // read as sparse intimate dialog. Validated offline on the
+                // labeled Mosaic segments (analysis/v04/labels.py): intimate
+                // prayer Δ=5–6 LU; projected sermon Δ ≈ −1; music drops with
+                // high Δ are filtered by HF gate.
+                //
+                // Δ threshold of 3 LU keeps the signal at 0 for projected
+                // dialog (Window B Δ=2.4 in measurement) and saturates at
+                // 8 LU for deep intimate moments. HF gate threshold 0.005
+                // matches the existing dialog-floor music-suppression guard.
+                const float deltaLufs   = baselineLufs - lufs;
+                const float deltaSpars  = std::clamp ((deltaLufs - 3.0f) / 5.0f, 0.0f, 1.0f);
+                const float hfGate      = std::clamp ((presenceEma - 0.005f) / 0.015f, 0.0f, 1.0f);
+                const float sparseness  = deltaSpars * hfGate;
+                lastSparseness = sparseness;
+
+                // DBIAS modulation: intimate dialog (sparseness ≈ 1) scales
+                // the user-set DBIAS up by 50%, capped at 10 LU max. Projected
+                // dialog (sparseness=0) leaves DBIAS at the configured value
+                // — preserves Window B behaviour, doesn't make projected
+                // sermon hotter. Music false-positives can't reach here
+                // because the HF gate closes them out. Caps at 10 because
+                // the parameter range is 0..10 and effDialogBias above that
+                // would mean exceeding what users can dial in by hand.
+                const float effDialogBias = std::min (
+                    params.dialogBias * (1.0f + sparseness * 0.5f),
+                    10.0f);
+                const float biasTargetDb = effDialogBias * scoreEnv;
 
                 // DBIAS = 0 short-circuits to a hard zero offset — no smoothing
                 // tail, no detector influence on the AGC target. Pull the knob
@@ -725,6 +782,16 @@ private:
     float presenceAttCoef{0};
     float presenceRelCoef{0};
     float presenceEma    {0.0f};
+
+    // v0.5 sparseness modulator: 45 s gated EMA on the slow LUFS reading
+    // (baselineLufs), with the delta between baseline and current loudness
+    // — gated on HF-presence — driving DBIAS. Held through inSectionGap so
+    // a 5–10 s pad-only pause inside a prayer doesn't drag baseline down.
+    // Initialised to a reasonable program loudness in reset() to avoid a
+    // sparseness-spike on first load.
+    float baselineLufsCoef {0};
+    float baselineLufs     {-23.0f};
+    float lastSparseness   {0.0f};
 
     // M/S center-dominance for the speech band. Voice is mono and centered
     // (centerDom ~1.0); keys, pads, cymbals carry side energy. Used as a
