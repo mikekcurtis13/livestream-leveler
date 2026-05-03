@@ -104,6 +104,14 @@ public:
         presenceAttCoef = (float) std::exp (-1.0 / (sampleRate * 0.200));
         presenceRelCoef = (float) std::exp (-1.0 / (sampleRate * 3.000));
 
+        // HF pulse qualifier — minimum sustain duration in samples for an
+        // attack on the presence EMA. Mouth clicks (1–5 ms), drum stick
+        // ticks, etc. fail the sustain test and don't pump presence up.
+        // Real sibilance (/s/, /t/, /k/ — typically 30–200 ms) and sustained
+        // bright content (cymbals, pad brightness) pass through. Releases
+        // are always allowed — only the rising direction is gated.
+        hfPulseSustainSamps = (int) (sampleRate * 0.030);   // 30 ms
+
         // Baseline LUFS — 45 s EMA on the slow LUFS reading. Tracks recent
         // program loudness; held through inter-phrase gaps and silence so a
         // breathy prayer pause doesn't drag baseline down. Drives the v0.5
@@ -169,6 +177,7 @@ public:
         // is; this prevents a transient sparseness=1 spike on first load.
         baselineLufs = -23.0f;
         lastSparseness = 0.0f;
+        hfSustainCounter = 0;
         subFracSlow  = 0.0f;
         spectrallyCollapsed = false;
         MbpMs        = 1.0e-12f;
@@ -532,13 +541,40 @@ public:
                 // HF (200 ms), slow release on falling (3 s) — breath gaps
                 // and inter-phrase pauses don't drop presence below the
                 // music-suppression band on intimate prayer.
+                //
+                // v0.5.2: pulse qualifier on attacks. Mouth clicks (1–5 ms)
+                // and other brief HF transients shouldn't pump presence up
+                // into projected territory on intimate dialog (the v0.4
+                // 19:51 worship-pastor case). Track consecutive-samples
+                // counter while hfRatio is above 0.005; only allow the
+                // EMA to attack (rise) when the counter has reached 30 ms
+                // worth. Releases are unconditional — falling HF always
+                // pulls presence down via the slow-release coef.
                 const float hfRatioInst = hfMs / std::max (rawMs, 1.0e-12f);
+                constexpr float hfPulseThreshold = 0.005f;
+                if (hfRatioInst > hfPulseThreshold)
+                {
+                    if (hfSustainCounter < hfPulseSustainSamps)
+                        ++hfSustainCounter;
+                }
+                else
+                {
+                    hfSustainCounter = 0;
+                }
+                const bool hfQualified = (hfSustainCounter >= hfPulseSustainSamps);
+
                 if (! inSectionGap)
                 {
-                    const float pCoef = (hfRatioInst > presenceEma)
-                                        ? presenceAttCoef : presenceRelCoef;
-                    presenceEma = pCoef * presenceEma
-                                + (1.0f - pCoef) * hfRatioInst;
+                    const bool isAttack = (hfRatioInst > presenceEma);
+                    if (! isAttack || hfQualified)
+                    {
+                        const float pCoef = isAttack ? presenceAttCoef
+                                                     : presenceRelCoef;
+                        presenceEma = pCoef * presenceEma
+                                    + (1.0f - pCoef) * hfRatioInst;
+                    }
+                    // else: unqualified attack — hold presenceEma. Click
+                    // can't move presence; sustained content can.
                 }
 
                 // Baseline LUFS update — 45 s EMA, gated on inSectionGap and
@@ -800,6 +836,14 @@ private:
     float baselineLufsCoef {0};
     float baselineLufs     {-23.0f};
     float lastSparseness   {0.0f};
+
+    // HF pulse qualifier (v0.5.2): only allows the presence EMA to attack
+    // (rise) when hfRatio has been above the music-suppression threshold
+    // for at least 30 ms continuously. Mouth clicks fail this gate; real
+    // sibilance and sustained bright content pass. Releases remain
+    // unconditional so presence still falls when HF drops.
+    int   hfPulseSustainSamps {0};   // 30 ms in samples (set in prepare())
+    int   hfSustainCounter    {0};   // running count, resets on dropout
 
     // M/S center-dominance for the speech band. Voice is mono and centered
     // (centerDom ~1.0); keys, pads, cymbals carry side energy. Used as a
