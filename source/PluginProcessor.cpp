@@ -122,11 +122,11 @@ StreamLevelerProcessor::createLayout()
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pDepth, 1 }, "Adherence",
-        juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 8.5f));
+        juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 7.0f));
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pDialogBias, 1 }, "Dialog Bias",
-        juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 5.0f));
+        juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 7.0f));
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pCeiling, 1 }, "True Peak",
