@@ -317,10 +317,14 @@ void StreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, 
     lp.targetLufs = target;
     lp.attackMs   = attMs;
     lp.releaseMs  = relMs;
-    // Range 0..10 → boost (×1.2 dB/unit, capped at 12) and cut (×2.4 dB/unit,
-    // capped at 24). The asymmetric scaling matches the prior defaults at
-    // full knob and keeps the noise-floor-safety bias on the boost side.
-    lp.maxBoostDb = agcRange * 1.2f;
+    // Range 0..10 → boost (×1.5 dB/unit, capped at 15) and cut (×2.4 dB/unit,
+    // capped at 24). v0.4.2 raised the boost scaling from ×1.2 → ×1.5: with
+    // v0.4's HF-presence-modulated dialog floor sitting at 3 LU offset on
+    // intimate content (target − 3 = −18 LUFS at default target), a
+    // legitimately quiet prayer at −39 LUFS PRE wants 14.7 dB of lift. The
+    // old 12 dB ceiling clamped that. The cut side keeps the steeper slope
+    // — noise-floor-safety bias still applies; we just unblocked the boost.
+    lp.maxBoostDb = agcRange * 1.5f;
     lp.maxCutDb   = agcRange * 2.4f;
     lp.gateLufs   = gateLufs;
     // Adherence 0..10 → depth 0.0..1.0 (linear). Knob displays "8.0 (80%)" at
