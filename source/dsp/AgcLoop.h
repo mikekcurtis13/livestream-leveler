@@ -569,17 +569,25 @@ public:
                 const float sparseness  = deltaSpars * hfGate;
                 lastSparseness = sparseness;
 
-                // DBIAS modulation: intimate dialog (sparseness ≈ 1) scales
-                // the user-set DBIAS up by 50%, capped at 10 LU max. Projected
-                // dialog (sparseness=0) leaves DBIAS at the configured value
-                // — preserves Window B behaviour, doesn't make projected
-                // sermon hotter. Music false-positives can't reach here
-                // because the HF gate closes them out. Caps at 10 because
-                // the parameter range is 0..10 and effDialogBias above that
-                // would mean exceeding what users can dial in by hand.
-                const float effDialogBias = std::min (
-                    params.dialogBias * (1.0f + sparseness * 0.5f),
-                    10.0f);
+                // DBIAS modulation: intimate dialog (sparseness ≈ 1) reduces
+                // the user-set DBIAS by up to 70%; projected dialog
+                // (sparseness=0) leaves DBIAS at the configured value.
+                //
+                // DBIAS is a *downward* target shift on dialog (effTarget =
+                // target − DBIAS), so REDUCING DBIAS on intimate raises
+                // effTarget back toward target and gives the AGC more lift.
+                // The first v0.5 attempt had this inverted — increasing
+                // DBIAS on intimate, which pulled effTarget further down
+                // and softened intimate output. v0.5.1 fixes the direction.
+                //
+                // Projected sermon (sparseness=0) keeps the full DBIAS so
+                // it still sits below band target (the v0.3.0+ "pastor
+                // shouldn't punch above the band at the same LUFS" intent).
+                // Music false-positives are filtered by the HF gate, so
+                // they can't reduce DBIAS on chorus content.
+                const float effDialogBias = std::max (
+                    params.dialogBias * (1.0f - sparseness * 0.7f),
+                    0.0f);
                 const float biasTargetDb = effDialogBias * scoreEnv;
 
                 // DBIAS = 0 short-circuits to a hard zero offset — no smoothing
