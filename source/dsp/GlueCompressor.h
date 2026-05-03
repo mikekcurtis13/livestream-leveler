@@ -8,19 +8,25 @@ namespace mkc::dsp
 // One-knob broadcast-glue compressor.
 //
 //   90 Hz HPF on detector  →  RMS envelope  →  fixed-ratio soft-knee comp
-//                          →  auto-makeup proportional to amount.
+//                          →  GR-tracking auto-makeup.
 //
 // Sits between the AGC and the True-Peak limiter. The 90 Hz HPF keeps the
 // detector from chasing kick/bass — without it the comp pumps on every hit.
 // Audio path stays full-band; only the sidechain is filtered.
 //
-// The "amount" knob (0..1) drives threshold downward and auto-makeup upward
-// in lockstep so output loudness stays roughly constant across the range and
-// the AGC's measurement-of-record continues to mean what it means.
+// The "amount" knob (0..1) drives threshold downward (so heavier amounts
+// engage compression deeper into the program). Makeup is GR-tracking —
+// a slow EMA of the actual gain reduction (envDb) plus a small fixed
+// +1.5 dB "Glue character" lift — so net output loudness stays
+// approximately constant across the knob's range regardless of program
+// density. Empirical: a static linear makeup undershoots heavy settings
+// by 2–4 LU on dense program, because auto-release dynamics push average
+// GR higher than the static threshold/ratio math predicts. Tracking the
+// actual envelope fixes this without fighting the comp's character.
 //   0.00 : threshold above program, GR ≈ 0 — bypass-equivalent
-//   0.25 : conservative default — ~0.5–1 dB avg GR on dense program
-//   0.50 : noticeable glue, ~2 dB avg GR
-//   1.00 : aggressive broadcast squish, ~5 dB avg GR
+//   0.25 : conservative default — comp begins to engage on dense peaks
+//   0.50 : noticeable glue, ~2 dB avg GR on dense program
+//   1.00 : aggressive broadcast squish, ~7 dB avg GR on dense program
 class GlueCompressor
 {
 public:
@@ -52,6 +58,22 @@ public:
         relCoefFast = (float) std::exp (-1.0 / (sampleRate * 0.080));   // 80 ms
         relCoefSlow = (float) std::exp (-1.0 / (sampleRate * 0.600));   // 600 ms
 
+        // Makeup tracker — slow EMA over the GR envelope (~2 s) so makeup
+        // tracks the program's average density rather than fighting every
+        // transient. Fast enough to follow chorus→verse changes; slow
+        // enough to stay smooth across syllabic dynamics.
+        makeupTrkCoef = (float) std::exp (-1.0 / (sampleRate * 2.0));   // 2 s
+
+        // Fast tracking coefficient used briefly after a knob jump so the
+        // makeup converges with the comp's own release rather than lagging
+        // behind. ~200 ms — faster than the comp's slow release (600 ms)
+        // so makeup catches up well within the release tail.
+        makeupTrkCoefFast = (float) std::exp (-1.0 / (sampleRate * 0.2));   // 200 ms
+
+        // Fast-tracking window: 1 s after a knob jump covers the comp's
+        // worst-case release tail with margin.
+        knobJumpDurationSamps = (int) (sampleRate * 1.0);
+
         reset();
     }
 
@@ -59,12 +81,25 @@ public:
     {
         for (auto& v : hpY) v = 0.0f;
         for (auto& v : hpX) v = 0.0f;
-        rmsMs = 1.0e-12f;
-        envDb = 0.0f;
-        grDb  = 0.0f;
+        rmsMs         = 1.0e-12f;
+        envDb         = 0.0f;
+        grAvgDb       = 0.0f;
+        grDb          = 0.0f;
+        knobJumpSamps = 0;
     }
 
-    void setParams (const Params& p) { params = p; }
+    void setParams (const Params& p)
+    {
+        // Discrete knob jumps (double-click reset, click-to-position) trigger
+        // a brief fast-tracking window on the makeup EMA so it follows the
+        // comp's gain-reduction release smoothly rather than leaving stale
+        // GR memory that produces a level jump. Smooth drags and automation
+        // (per-block deltas well under 0.1) skip this and stay on the slow
+        // steady-state tracker.
+        if (std::abs (p.amount - params.amount) > 0.1f)
+            knobJumpSamps = knobJumpDurationSamps;
+        params = p;
+    }
 
     // Returns most recent gain reduction in dB (positive = attenuating).
     float process (float* const* io, int numSamples) noexcept
@@ -86,11 +121,19 @@ public:
         constexpr float oneOverRat = 1.0f / ratio;
         constexpr float slope      = 1.0f - oneOverRat;
 
-        // amount → threshold and auto-makeup.
-        //   0.00 : thr +6 dBFS (above program), makeup 0 dB
-        //   1.00 : thr -22 dBFS (deep into program), makeup +5 dB
-        const float thrDb     = 6.0f - 28.0f * params.amount;
-        const float makeupLin = std::exp (ln10over20 * (5.0f * params.amount));
+        // amount → threshold (downward as knob rises). Makeup is GR-tracking
+        // and computed per-sample below, not a static function of amount.
+        //   0.00 : thr +6 dBFS (above program), no comp
+        //   1.00 : thr -22 dBFS (deep into program), heavy comp
+        const float thrDb = 6.0f - 28.0f * params.amount;
+
+        // Baseline lift: the "Glue character" — a small +1.5 dB persistent
+        // lift once any meaningful amount is dialed in. Soft-ramps 0 → 1.5
+        // across amount 0 → 0.25 so coming off bypass is smooth, not stepped.
+        // Beyond amount=0.25 the baseline plateaus and GR tracking takes
+        // over as the variable component of makeup. The user has tuned
+        // around the +1.5 dB feel at default Glue=3 (amount=0.3).
+        const float baselineLiftDb = 1.5f * std::min (1.0f, params.amount * 4.0f);
 
         float lastGrDb = 0.0f;
 
@@ -144,7 +187,20 @@ public:
             envDb = c * envDb + (1.0f - c) * reductionDb;
             if (envDb < 0.0f) envDb = 0.0f;
 
-            const float gainLin = std::exp (-ln10over20 * envDb) * makeupLin;
+            // EMA of the GR envelope. Drives the variable component of
+            // makeup so the program stays at (bypass + baseline lift)
+            // regardless of how hard the comp is currently working.
+            // Adaptive time constant: 200 ms briefly after a knob jump
+            // (so makeup tracks the comp's own release smoothly through
+            // the transition) and 2 s otherwise (steady-state smoothing).
+            const float trkCoef = (knobJumpSamps > 0) ? makeupTrkCoefFast
+                                                       : makeupTrkCoef;
+            if (knobJumpSamps > 0) --knobJumpSamps;
+            grAvgDb = trkCoef * grAvgDb + (1.0f - trkCoef) * envDb;
+
+            const float makeupDb  = baselineLiftDb + grAvgDb;
+            const float makeupLin = std::exp (ln10over20 * makeupDb);
+            const float gainLin   = std::exp (-ln10over20 * envDb) * makeupLin;
             for (int ch = 0; ch < nch; ++ch)
                 io[ch][n] *= gainLin;
 
@@ -175,5 +231,15 @@ private:
     float relCoefSlow {0};
     float envDb       {0};
     float grDb        {0};
+
+    // GR tracker — slow EMA of envDb that drives the variable component
+    // of makeup. ~2 s steady-state, briefly fast (~200 ms) after a knob
+    // jump so makeup follows the comp's release smoothly through the
+    // transition. See prepare() and setParams().
+    float makeupTrkCoef     {0};
+    float makeupTrkCoefFast {0};
+    float grAvgDb           {0};
+    int   knobJumpDurationSamps {0};
+    int   knobJumpSamps         {0};
 };
 } // namespace mkc::dsp
