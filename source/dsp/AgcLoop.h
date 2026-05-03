@@ -94,11 +94,15 @@ public:
         hiHpCoef   = (float) std::exp (-2.0 * M_PI * fcHi  / sampleRate);
         hfHpCoef   = (float) std::exp (-2.0 * M_PI * fcHf  / sampleRate);
         bandMsCoef = (float) std::exp (-1.0 / (sampleRate * 0.250));
-        // HF-presence smoother. ~500 ms matches the offline analysis time
-        // constant where the intimate-vs-projected separation was validated.
-        // Slow enough not to wobble within a phrase; fast enough to track a
-        // delivery-character shift across two phrases.
-        presenceCoef = (float) std::exp (-1.0 / (sampleRate * 0.500));
+        // HF-presence smoother — asymmetric. Fast attack tracks a rising
+        // delivery character (projected outburst lifts presence within the
+        // phrase). Slow release holds presence through breath gaps and
+        // inter-phrase pauses ≤ 1.5 s, so intimate-prayer breath modulation
+        // doesn't drop presence into the music-suppression band on every
+        // exhale (which was happening with the symmetric 500 ms EMA in v0.4.0
+        // and produced ~3–4 LU of intimate-content under-lift vs v0.3.0).
+        presenceAttCoef = (float) std::exp (-1.0 / (sampleRate * 0.200));
+        presenceRelCoef = (float) std::exp (-1.0 / (sampleRate * 3.000));
         // Slow smoother on subFrac so brief bass hits don't trip the
         // spectral-collapse freeze; a real lowpass effect lasts seconds.
         subFracSlowCoef = (float) std::exp (-1.0 / (sampleRate * 1.5));
@@ -506,11 +510,18 @@ public:
                 // HF-presence index update. Hold through section gaps so
                 // the first phrase resuming after a 5–10 s pad-only pause
                 // doesn't read pads-only HF (~0) and lose its dialog floor
-                // until the EMA re-rises.
+                // until the EMA re-rises. Asymmetric: fast attack on rising
+                // HF (200 ms), slow release on falling (3 s) — breath gaps
+                // and inter-phrase pauses don't drop presence below the
+                // music-suppression band on intimate prayer.
                 const float hfRatioInst = hfMs / std::max (rawMs, 1.0e-12f);
                 if (! inSectionGap)
-                    presenceEma = presenceCoef * presenceEma
-                                + (1.0f - presenceCoef) * hfRatioInst;
+                {
+                    const float pCoef = (hfRatioInst > presenceEma)
+                                        ? presenceAttCoef : presenceRelCoef;
+                    presenceEma = pCoef * presenceEma
+                                + (1.0f - pCoef) * hfRatioInst;
+                }
 
                 const float biasTargetDb = params.dialogBias * scoreEnv;
 
@@ -590,7 +601,13 @@ public:
                 // might false-positive — better to no-op than lift music.
                 constexpr float floorMinOffsetLU = 3.0f;   // intimate: more lift
                 constexpr float floorMaxOffsetLU = 7.0f;   // projected: less lift
-                constexpr float hfGuard          = 0.015f;
+                // Guard at 0.005 — well below real intimate dialog (0.020+
+                // sustained) but above pure-music false-positives (0.000–0.003
+                // for full-band chorus, down chorus, tender acoustic with no
+                // articulation). v0.4.0 had this at 0.015 and the guard fired
+                // on real intimate-prayer breath gaps, suppressing the floor
+                // 27 % of the time → the regression we measured.
+                constexpr float hfGuard          = 0.005f;
                 constexpr float hfPresLow        = 0.03f;  // intimate threshold
                 constexpr float hfPresHigh       = 0.10f;  // projected threshold
                 if (dialogSectionActive && scoreEnv >= sectionVoiceActive
@@ -694,18 +711,20 @@ private:
     bool  spectrallyCollapsed {false};
 
     // HF-presence index (v0.4). HP at 4 kHz on raw input → ms → ratio against
-    // raw broadband ms → 500 ms EMA. Discriminates intimate from projected
-    // dialog (offline analysis showed ~0.03 vs ~0.08 in real material) and
-    // is gated below 0.015 to no-op when the dialog detector mis-fires on
-    // music with vocals. Held through section gaps via the inSectionGap
-    // branch in process(), so the first phrase post-pause keeps its floor.
-    float hfHpCoef     {0};
-    float hfHpY[2]     {0, 0};
-    float hfHpX[2]     {0, 0};
-    float hfMs         {1.0e-12f};
-    float rawMs        {1.0e-12f};
-    float presenceCoef {0};
-    float presenceEma  {0.0f};
+    // raw broadband ms → asymmetric EMA (200 ms attack, 3 s release).
+    // Discriminates intimate from projected dialog (offline analysis showed
+    // ~0.03 vs ~0.08 in real material) and is gated below 0.005 to no-op when
+    // the dialog detector mis-fires on pure music. Held through section gaps
+    // via the inSectionGap branch in process(), so the first phrase post-pause
+    // keeps its floor.
+    float hfHpCoef       {0};
+    float hfHpY[2]       {0, 0};
+    float hfHpX[2]       {0, 0};
+    float hfMs           {1.0e-12f};
+    float rawMs          {1.0e-12f};
+    float presenceAttCoef{0};
+    float presenceRelCoef{0};
+    float presenceEma    {0.0f};
 
     // M/S center-dominance for the speech band. Voice is mono and centered
     // (centerDom ~1.0); keys, pads, cymbals carry side energy. Used as a
