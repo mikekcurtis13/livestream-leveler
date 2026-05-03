@@ -640,7 +640,32 @@ public:
                                                           1.0f - crestFactor });
                 const float effDepth      = params.depth * (1.0f - 0.95f * bedness);
 
-                float gainTarget = (effTarget - lufs) * effDepth;
+                // Comfort-band depth reduction (v0.5.4): when program sits
+                // within ~15 dB of effTarget in either direction, reduce
+                // AGC depth so already-controlled content keeps more of its
+                // natural dynamic. Big moments (chorus / music sections at
+                // controlled levels) and stingers / hot transients aren't
+                // pulled toward target as aggressively; the mix engineer's
+                // relative levels are preserved. Extremes (intimate prayer
+                // at −38, very hot incoming material 20+ LU above target)
+                // still get full AGC treatment.
+                //
+                // Smoothstep curve: at-target → 60 % depth reduction; at
+                // 15 dB distance → 0 % reduction (full depth). The curve is
+                // gentle near the band edge so transitions feel continuous,
+                // not stepped. Symmetric in distance-from-target so both
+                // boost and cut directions get the same easing.
+                constexpr float comfortBandDb     = 15.0f;
+                constexpr float comfortMaxReduce  = 0.6f;
+                const float distanceFromTarget    = std::abs (effTarget - lufs);
+                const float comfortT              = std::clamp (
+                    distanceFromTarget / comfortBandDb, 0.0f, 1.0f);
+                const float comfortNorm           =
+                    1.0f - comfortT * comfortT * (3.0f - 2.0f * comfortT);
+                const float comfortReduction     = comfortNorm * comfortMaxReduce;
+                const float effDepthFinal        = effDepth * (1.0f - comfortReduction);
+
+                float gainTarget = (effTarget - lufs) * effDepthFinal;
 
                 // Dialog floor: when in a confirmed dialog section AND voice
                 // is sounding right now, ensure the gain target is at least
