@@ -126,6 +126,14 @@ public:
         // scale the engage-hold time so song drops don't trip DBIAS.
         musicCtxCoef = (float) std::exp (-1.0 / (sampleRate * 30.0));
 
+        // Confidence-weighted ballistics smoother (v0.5.2). Tracks how
+        // "confident" the voice score currently is. scoreEnv at 0 (clear
+        // music) or 1 (clear voice) → high confidence → fast ballistics.
+        // scoreEnv near 0.5 (ambiguous) → low confidence → slower ballistics.
+        // 1 s TC so brief score-envelope dips don't shift ballistics on
+        // every syllable; long enough to reflect sustained ambiguity.
+        confSmoothCoef = (float) std::exp (-1.0 / (sampleRate * 1.0));
+
         reset();
         updateBallistics();
         updateHold();
@@ -169,6 +177,9 @@ public:
         // is; this prevents a transient sparseness=1 spike on first load.
         baselineLufs = -23.0f;
         lastSparseness = 0.0f;
+        // Initialise confidence at 1.0 (full) so first-block ballistics
+        // run at nominal speed; smooths down if scoreEnv lands near 0.5.
+        confSmooth = 1.0f;
         subFracSlow  = 0.0f;
         spectrallyCollapsed = false;
         MbpMs        = 1.0e-12f;
@@ -690,7 +701,19 @@ public:
 
                 const float gainClamped = std::clamp (gainTarget, -params.maxCutDb, params.maxBoostDb);
                 const bool  reducing    = gainClamped < gainDb;
-                const float c           = reducing ? attCoef : relCoef;
+
+                // Confidence-weighted ballistics: blend nominal coefs with
+                // 3×-slower variants based on smoothed scoreEnv distance
+                // from 0.5. Confidence = 1 − 4·s·(1−s), peaks at s=0
+                // (clear music) and s=1 (clear voice), bottoms at s=0.5
+                // (ambiguous). Goal: don't grab gain aggressively when
+                // the detector isn't sure if it's voice or music.
+                const float confidence = 1.0f - 4.0f * scoreEnv * (1.0f - scoreEnv);
+                confSmooth = confSmoothCoef * confSmooth
+                           + (1.0f - confSmoothCoef) * confidence;
+                const float fastC = reducing ? attCoef     : relCoef;
+                const float slowC = reducing ? slowAttCoef : slowRelCoef;
+                const float c     = confSmooth * fastC + (1.0f - confSmooth) * slowC;
                 gainDb = c * gainDb + (1.0f - c) * gainClamped;
                 }
             }
@@ -709,6 +732,13 @@ private:
     {
         attCoef = (float) std::exp (-1.0 / (sr * params.attackMs  * 0.001));
         relCoef = (float) std::exp (-1.0 / (sr * params.releaseMs * 0.001));
+        // 3× slower variants used during ambiguous voice detection
+        // (scoreEnv around 0.5). Keeps AGC from over-engaging on
+        // marginal content like solo acoustic + vocal song intros where
+        // the existing detector chain sometimes false-positives until
+        // the music-context EMA catches up.
+        slowAttCoef = (float) std::exp (-1.0 / (sr * 3.0 * params.attackMs  * 0.001));
+        slowRelCoef = (float) std::exp (-1.0 / (sr * 3.0 * params.releaseMs * 0.001));
     }
 
     void updateHold()
@@ -800,6 +830,17 @@ private:
     float baselineLufsCoef {0};
     float baselineLufs     {-23.0f};
     float lastSparseness   {0.0f};
+
+    // Confidence-weighted ballistics (v0.5.2). slowAttCoef/slowRelCoef are
+    // 3× slower variants of the nominal AGC ballistics, blended in via
+    // confSmooth based on how confident the voice detector is. Confidence
+    // peaks at scoreEnv=0 (clear music) and scoreEnv=1 (clear voice);
+    // bottoms at scoreEnv=0.5 (ambiguous). 1 s smoothing on confidence so
+    // ballistics don't flicker on every syllable.
+    float slowAttCoef    {0};
+    float slowRelCoef    {0};
+    float confSmoothCoef {0};
+    float confSmooth     {1.0f};
 
     // M/S center-dominance for the speech band. Voice is mono and centered
     // (centerDom ~1.0); keys, pads, cymbals carry side energy. Used as a
