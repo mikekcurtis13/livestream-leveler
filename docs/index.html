@@ -286,6 +286,19 @@
   <p><strong>Color story.</strong> <span style="color:var(--sage)">Sage</span> = setpoints — landmarks you set once per program and don't touch. <span style="color:var(--coral)">Coral</span> = effort — how hard the processor works. <span style="color:var(--tan)">Tan</span> = the perceptual layer; Dialog Bias is alone there because it's the only knob that knows about voice vs music.</p>
 </div>
 
+<h2><span class="accent"></span>Set the plugin up to succeed</h2>
+
+<p>Stream Leveler is bumper bowling — it keeps things from going off the edges, but it's not a fix-everything. The engineer's job is to deliver a stream-ready feed; the plugin's job is to catch the edges. Two anchors get you there:</p>
+
+<ol>
+  <li><strong>Anchor on a full chorus at show level.</strong> While the band is playing a full-energy chorus — your loudest, most spectrally complete content — adjust <strong>Input Trim</strong> until the LUFS-S reading sits at Target. Don't touch Input Trim after this. The chorus is your ceiling; everything quieter falls naturally into the AGC's range.</li>
+  <li><strong>Place dialog with the desk's variable mix send.</strong> When the pastor speaks, use the variable send that drives the pastor mic into the stream bus to land dialog at the dashed teal <strong>DBIAS</strong> line on the LUFS meter (sitting <code>Target − Dialog Bias</code> LU below Target — at the defaults that's <code>−21 LUFS</code>). This is the stream listener's perceptual home for spoken word.</li>
+</ol>
+
+<div class="callout sage">
+  <p><strong>Why two anchors instead of one knob.</strong> The chorus pins the ceiling; the dialog placement pins the conversational floor. Between them the AGC has a sane working range and dialog vs band sits where listeners expect on a stream feed. A common practice that helps: send the pastor's mic ~+10 dB hotter to the stream bus than to the house. Stream listeners don't have the room context that fills out perception live, so dialog has to carry harder — that pre-boost at the desk is the kind of macro perceptual placement an experienced engineer does anyway. The leveler then picks up the micro: catching deviations, applying the dialog floor on soft prayers, smoothing through sparse cadence.</p>
+</div>
+
 <h2><span class="accent"></span>The Leveler row</h2>
 
 <p>Everything that shapes how the AGC behaves: where to land it (Input Trim, Target LUFS), how far it's allowed to swing (Range), how fast it chases (Speed), and when it should stop chasing (Gate).</p>
