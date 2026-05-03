@@ -126,20 +126,13 @@ public:
         // scale the engage-hold time so song drops don't trip DBIAS.
         musicCtxCoef = (float) std::exp (-1.0 / (sampleRate * 30.0));
 
-        // Confidence-weighted ballistics smoother. Tracks how "confident"
-        // the voice score currently is. scoreEnv at 0 (clear music) or 1
-        // (clear voice) → high confidence → fast ballistics. scoreEnv near
-        // 0.5 (ambiguous) → low confidence → slower ballistics.
-        //
-        // Asymmetric (v0.5.3): 100 ms attack so we commit to "confident"
-        // within a phrase of clear voice / clear music; 3 s release so
-        // brief breath-gap dips in scoreEnv (1.5 s natural release on the
-        // score envelope) don't lower confidence and falsely slow
-        // ballistics on intimate prayer. v0.5.2 used a symmetric 1 s EMA
-        // which averaged breath dips into "partially confident" and
-        // regressed Window A by 1.3 LU — the bug this fixes.
-        confSmoothAttCoef = (float) std::exp (-1.0 / (sampleRate * 0.1));
-        confSmoothRelCoef = (float) std::exp (-1.0 / (sampleRate * 3.0));
+        // Confidence-weighted ballistics smoother (v0.5.2). Tracks how
+        // "confident" the voice score currently is. scoreEnv at 0 (clear
+        // music) or 1 (clear voice) → high confidence → fast ballistics.
+        // scoreEnv near 0.5 (ambiguous) → low confidence → slower ballistics.
+        // 1 s TC so brief score-envelope dips don't shift ballistics on
+        // every syllable; long enough to reflect sustained ambiguity.
+        confSmoothCoef = (float) std::exp (-1.0 / (sampleRate * 1.0));
 
         reset();
         updateBallistics();
@@ -713,12 +706,11 @@ public:
                 // 3×-slower variants based on smoothed scoreEnv distance
                 // from 0.5. Confidence = 1 − 4·s·(1−s), peaks at s=0
                 // (clear music) and s=1 (clear voice), bottoms at s=0.5
-                // (ambiguous). Asymmetric smoother — fast attack, slow
-                // release — so brief breath-gap dips don't lower confidence.
+                // (ambiguous). Goal: don't grab gain aggressively when
+                // the detector isn't sure if it's voice or music.
                 const float confidence = 1.0f - 4.0f * scoreEnv * (1.0f - scoreEnv);
-                const float cc = (confidence > confSmooth) ? confSmoothAttCoef
-                                                            : confSmoothRelCoef;
-                confSmooth = cc * confSmooth + (1.0f - cc) * confidence;
+                confSmooth = confSmoothCoef * confSmooth
+                           + (1.0f - confSmoothCoef) * confidence;
                 const float fastC = reducing ? attCoef     : relCoef;
                 const float slowC = reducing ? slowAttCoef : slowRelCoef;
                 const float c     = confSmooth * fastC + (1.0f - confSmooth) * slowC;
@@ -845,11 +837,10 @@ private:
     // peaks at scoreEnv=0 (clear music) and scoreEnv=1 (clear voice);
     // bottoms at scoreEnv=0.5 (ambiguous). 1 s smoothing on confidence so
     // ballistics don't flicker on every syllable.
-    float slowAttCoef       {0};
-    float slowRelCoef       {0};
-    float confSmoothAttCoef {0};
-    float confSmoothRelCoef {0};
-    float confSmooth        {1.0f};
+    float slowAttCoef    {0};
+    float slowRelCoef    {0};
+    float confSmoothCoef {0};
+    float confSmooth     {1.0f};
 
     // M/S center-dominance for the speech band. Voice is mono and centered
     // (centerDom ~1.0); keys, pads, cymbals carry side energy. Used as a
