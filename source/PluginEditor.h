@@ -27,10 +27,10 @@ private:
     juce::Image logoImage;
 
     juce::Slider inTrimKnob, targetKnob, rangeKnob, glueKnob;
-    juce::Slider voiceBiasKnob, speedKnob, depthKnob, gateKnob, ceilingKnob;
+    juce::Slider dialogBiasKnob, speedKnob, depthKnob, gateKnob, ceilingKnob;
     juce::Slider popKnob;
     juce::Label  inTrimLbl,  targetLbl,  rangeLbl, glueLbl;
-    juce::Label  voiceBiasLbl, speedLbl, depthLbl, gateLbl, ceilingLbl;
+    juce::Label  dialogBiasLbl, speedLbl, depthLbl, gateLbl, ceilingLbl;
     juce::Label  popLbl;
     juce::ToggleButton bypassButton { "Bypass" };
 
@@ -42,7 +42,7 @@ private:
     using SAttach = juce::AudioProcessorValueTreeState::SliderAttachment;
     using BAttach = juce::AudioProcessorValueTreeState::ButtonAttachment;
     std::unique_ptr<SAttach> inTrimAtt, targetAtt, rangeAtt, glueAtt;
-    std::unique_ptr<SAttach> voiceBiasAtt, speedAtt, depthAtt, gateAtt, ceilingAtt;
+    std::unique_ptr<SAttach> dialogBiasAtt, speedAtt, depthAtt, gateAtt, ceilingAtt;
     std::unique_ptr<SAttach> popAtt;
     std::unique_ptr<BAttach> bypassAtt;
 
@@ -56,7 +56,7 @@ private:
     float currentGateLufs   {-55.0f};
     float currentMaxGain    {12.0f};
     float currentMaxCut     {-24.0f};
-    float currentVoiceBiasLu{5.0f};   // raw VBIAS knob value (LU offset target)
+    float currentDialogBiasLu{5.0f};  // raw DBIAS knob value (LU offset target)
     bool  currentGateActive {false};
 
     // Peak meter ballistics (display-only, run in timerCallback at 30 Hz).

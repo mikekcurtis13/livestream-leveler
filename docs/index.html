@@ -283,7 +283,7 @@
 </div>
 
 <div class="callout sage">
-  <p><strong>Color story.</strong> <span style="color:var(--sage)">Sage</span> = setpoints — landmarks you set once per program and don't touch. <span style="color:var(--coral)">Coral</span> = effort — how hard the processor works. <span style="color:var(--tan)">Tan</span> = the perceptual layer; Voice Bias is alone there because it's the only knob that knows about voice vs music.</p>
+  <p><strong>Color story.</strong> <span style="color:var(--sage)">Sage</span> = setpoints — landmarks you set once per program and don't touch. <span style="color:var(--coral)">Coral</span> = effort — how hard the processor works. <span style="color:var(--tan)">Tan</span> = the perceptual layer; Dialog Bias is alone there because it's the only knob that knows about voice vs music.</p>
 </div>
 
 <h2><span class="accent"></span>The Leveler row</h2>
@@ -353,12 +353,12 @@
 
 <div class="control tan">
   <div class="label">
-    <div class="name">Voice Bias</div>
+    <div class="name">Dialog Bias</div>
     <div class="range">0 to 10 LU · default 5</div>
   </div>
   <div class="body">
-    <p>When the detector hears a voice, this lowers the effective LUFS target by up to N LU. Keeps a pastor or host from perceptually punching over the band at the same measured loudness.</p>
-    <p>The dashed teal <strong>VOX</strong> line on the LUFS meter shows where dialog is being steered. The <strong>VBIAS</strong> column meter shows the live amount of bias actually being applied.</p>
+    <p>When the detector hears spoken dialog, this lowers the effective LUFS target by up to N LU. Keeps a pastor or host from perceptually punching over the band at the same measured loudness.</p>
+    <p>The dashed teal <strong>DBIAS</strong> line on the LUFS meter shows where dialog is being steered. The <strong>DBIAS</strong> column meter shows the live amount of bias actually being applied.</p>
   </div>
 </div>
 
@@ -416,7 +416,7 @@
     <ul>
       <li><strong>TRGT</strong> (coral) — where you want the loudness to land.</li>
       <li><strong>GATE</strong> (sage) — gate threshold; brightens when active.</li>
-      <li><strong>VOX</strong> (dashed teal) — where voice is steered (target − Voice Bias).</li>
+      <li><strong>DBIAS</strong> (dashed teal) — where dialog is steered (target − Dialog Bias).</li>
     </ul>
   </div>
 </div>
@@ -433,11 +433,11 @@
 
 <div class="control teal">
   <div class="label">
-    <div class="name">VBIAS</div>
+    <div class="name">DBIAS</div>
     <div class="range">0 to 10 LU</div>
   </div>
   <div class="body">
-    <p>Current voice-bias amount. Stays at 0 on music, rises into voice content.</p>
+    <p>Current dialog-bias amount. Stays at 0 on music, rises into dialog content.</p>
   </div>
 </div>
 

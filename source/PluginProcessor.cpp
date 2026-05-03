@@ -11,7 +11,7 @@ namespace
     constexpr auto pMaxCut     = "maxCut";    // legacy: kept in APVTS for state compat; superseded by agcRange
     constexpr auto pAgcRange   = "agcRange";  // single bipolar-magnitude replacement for the two above
     constexpr auto pDepth      = "depth";     // displayed as "Pressure" — id kept for state compat
-    constexpr auto pVoiceBias  = "voiceBias";
+    constexpr auto pDialogBias = "voiceBias";  // displayed as "Dialog Bias" in v0.3+; id kept for state compat
     constexpr auto pCeiling    = "ceiling";
     constexpr auto pOutTrim    = "outTrim";   // legacy: kept in APVTS for state compat; no UI
     constexpr auto pGlue       = "glue";
@@ -125,7 +125,7 @@ StreamLevelerProcessor::createLayout()
         juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 8.5f));
 
     layout.add (std::make_unique<FParam>(
-        juce::ParameterID { pVoiceBias, 1 }, "Voice Bias",
+        juce::ParameterID { pDialogBias, 1 }, "Dialog Bias",
         juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 5.0f));
 
     layout.add (std::make_unique<FParam>(
@@ -137,7 +137,7 @@ StreamLevelerProcessor::createLayout()
         juce::NormalisableRange<float>(-12.0f, 12.0f, 0.1f), 0.0f));
 
     // Glue — one-knob broadcast comp between AGC and limiter. Knob reads
-    // 0..10 (matches Speed / Adherence / Voice Bias visual scale); default
+    // 0..10 (matches Speed / Adherence / Dialog Bias visual scale); default
     // 3.0 ≈ 30% strength, conservative — ~0.5–1 dB avg GR on dense program,
     // transparent on sparse/voice. DSP normalizes to 0..1 internally.
     layout.add (std::make_unique<FParam>(
@@ -246,7 +246,7 @@ void StreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, 
                          sizeof (float) * (size_t) numSamples);
 
         levelerGrDb.store (0.0f, std::memory_order_relaxed);
-        voiceBiasDb.store (0.0f, std::memory_order_relaxed);
+        dialogBiasDb.store (0.0f, std::memory_order_relaxed);
         glueGrDb   .store (0.0f, std::memory_order_relaxed);
         limiterGrDb.store (0.0f, std::memory_order_relaxed);
         gateActive .store (false, std::memory_order_relaxed);
@@ -271,7 +271,7 @@ void StreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, 
     const float gateLufs  = apvts.getRawParameterValue (pGate     )->load();
     const float agcRange  = apvts.getRawParameterValue (pAgcRange )->load();
     const float depth     = apvts.getRawParameterValue (pDepth    )->load();
-    const float voiceBias = apvts.getRawParameterValue (pVoiceBias)->load();
+    const float dialogBias = apvts.getRawParameterValue (pDialogBias)->load();
     const float ceiling   = apvts.getRawParameterValue (pCeiling  )->load();
     const float outTrim   = apvts.getRawParameterValue (pOutTrim  )->load();
     const float glueAmt   = apvts.getRawParameterValue (pGlue     )->load();
@@ -326,7 +326,7 @@ void StreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, 
     // Adherence 0..10 → depth 0.0..1.0 (linear). Knob displays "8.0 (80%)" at
     // default, which matches a literal depth of 0.80.
     lp.depth      = juce::jlimit (0.0f, 1.0f, depth * 0.1f);
-    lp.voiceBias  = voiceBias;            // 0..10 LU offset directly (= max bias amount)
+    lp.dialogBias = dialogBias;           // 0..10 LU offset directly (= max bias amount)
     leveler.setParams (lp);
 
     // Knob is 0..10 to match the rest of the UI's "intensity" knobs; the
@@ -347,12 +347,12 @@ void StreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, 
 
     float* io[2] = { buffer.getWritePointer (0), buffer.getWritePointer (1) };
 
-    // Long-term loudness AGC drives toward the LUFS target. Voice Bias inside
+    // Long-term loudness AGC drives toward the LUFS target. Dialog Bias inside
     // the AGC lowers the effective target on high-crest content (voice) so the
     // pastor doesn't perceptually punch above the band at the same LUFS.
     const float lvlGr = leveler.process (io, numSamples);
     levelerGrDb.store (lvlGr, std::memory_order_relaxed);
-    voiceBiasDb.store (leveler.getLastBiasDb(), std::memory_order_relaxed);
+    dialogBiasDb.store (leveler.getLastBiasDb(), std::memory_order_relaxed);
     gateActive .store (leveler.isGated(),       std::memory_order_relaxed);
 
     // Broadcast-glue compressor between AGC and limiter. 90 Hz HPF on its

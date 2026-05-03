@@ -64,7 +64,7 @@ namespace
     //   LUFS bar                   46 .. 90    (44 wide)
     //   TRGT label space           90 .. 122   (32 wide)
     //   AGC col                   122 .. 154   (32 wide)
-    //   VBIAS col                 160 .. 192
+    //   DBIAS col                 160 .. 192
     //   LIM col                   198 .. 230
     //   PEAK col                  236 .. 268   (panel right edge = 278)
     constexpr int kPanelPadL    = 6;
@@ -81,13 +81,13 @@ namespace
     constexpr int kLufsBarX     = kLufsTickX + kLufsTickW;                        // 46
 
     constexpr int kAgcColX      = kLufsBarX + kLufsBarW + kTrgtSpaceW;            // 122
-    constexpr int kVBiasColX    = kAgcColX + kThinColW + kColGap;                 // 160
-    constexpr int kLimColX      = kVBiasColX + kThinColW + kColGap;               // 198
+    constexpr int kDBiasColX    = kAgcColX + kThinColW + kColGap;                 // 160
+    constexpr int kLimColX      = kDBiasColX + kThinColW + kColGap;               // 198
     constexpr int kPeakColX     = kLimColX + kThinColW + kColGap;                 // 236
 
     // Bars are centered within each thin column.
     constexpr int kAgcBarX      = kAgcColX   + (kThinColW - kThinBarW) / 2;       // 131
-    constexpr int kVBiasBarX    = kVBiasColX + (kThinColW - kThinBarW) / 2;       // 169
+    constexpr int kDBiasBarX    = kDBiasColX + (kThinColW - kThinBarW) / 2;       // 169
     constexpr int kLimBarX      = kLimColX   + (kThinColW - kThinBarW) / 2;       // 207
     constexpr int kPeakBarX     = kPeakColX  + (kThinColW - kThinBarW) / 2;       // 245
 
@@ -333,7 +333,7 @@ StreamLevelerEditor::StreamLevelerEditor (StreamLevelerProcessor& p)
     // Color story:
     //   Sage  = setpoints / landmarks (set once per program, don't touch)
     //   Coral = effort / behavior     (how hard the processor works)
-    //   Tan   = the perceptual layer  (Voice Bias — alone, because it's the
+    //   Tan   = the perceptual layer  (Dialog Bias — alone, because it's the
     //                                  only knob that knows voice vs music)
     // Row 1 — Leveler (everything that shapes how the AGC behaves)
     styleKnob (inTrimKnob,    kCol_brandSage);
@@ -343,14 +343,14 @@ StreamLevelerEditor::StreamLevelerEditor (StreamLevelerProcessor& p)
     styleKnob (gateKnob,      kCol_brandSage);
 
     // Row 2 — Tweaks (perception + post-AGC processing)
-    styleKnob (voiceBiasKnob, kCol_brandTan);
+    styleKnob (dialogBiasKnob, kCol_brandTan);
     styleKnob (depthKnob,     kCol_brandCoral);
     styleKnob (glueKnob,      kCol_brandCoral);
     styleKnob (popKnob,       kCol_brandCoral);
     styleKnob (ceilingKnob,   kCol_brandSage);
 
     for (auto* s : { &inTrimKnob, &targetKnob, &rangeKnob, &speedKnob, &gateKnob,
-                     &voiceBiasKnob, &depthKnob, &glueKnob, &popKnob, &ceilingKnob })
+                     &dialogBiasKnob, &depthKnob, &glueKnob, &popKnob, &ceilingKnob })
         addAndMakeVisible (*s);
 
     addAndMakeVisible (bypassButton);
@@ -379,14 +379,14 @@ StreamLevelerEditor::StreamLevelerEditor (StreamLevelerProcessor& p)
     styleLabel (speedLbl,     "Speed");
     styleLabel (gateLbl,      "Gate");
 
-    styleLabel (voiceBiasLbl, "Voice Bias");
+    styleLabel (dialogBiasLbl, "Dialog Bias");
     styleLabel (depthLbl,     "Adherence");
     styleLabel (glueLbl,      "Glue");
     styleLabel (popLbl,       "Lo Pop");
     styleLabel (ceilingLbl,   "True Peak");
 
     for (auto* l : { &inTrimLbl, &targetLbl, &rangeLbl, &speedLbl, &gateLbl,
-                     &voiceBiasLbl, &depthLbl, &glueLbl, &popLbl, &ceilingLbl })
+                     &dialogBiasLbl, &depthLbl, &glueLbl, &popLbl, &ceilingLbl })
         addAndMakeVisible (*l);
 
     // APVTS attachments — preserve existing parameter IDs for state compat.
@@ -395,7 +395,7 @@ StreamLevelerEditor::StreamLevelerEditor (StreamLevelerProcessor& p)
     rangeAtt     = std::make_unique<SAttach>(p.apvts, "agcRange",  rangeKnob);
     glueAtt      = std::make_unique<SAttach>(p.apvts, "glue",      glueKnob);
 
-    voiceBiasAtt = std::make_unique<SAttach>(p.apvts, "voiceBias", voiceBiasKnob);
+    dialogBiasAtt = std::make_unique<SAttach>(p.apvts, "voiceBias", dialogBiasKnob);  // legacy id, kept for state compat
     speedAtt     = std::make_unique<SAttach>(p.apvts, "speed",     speedKnob);
     depthAtt     = std::make_unique<SAttach>(p.apvts, "depth",     depthKnob);
     gateAtt      = std::make_unique<SAttach>(p.apvts, "gate",      gateKnob);
@@ -673,16 +673,16 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
                         juce::Justification::centredLeft);
         }
 
-        // VOX marker (teal) — sits at TRGT − VBIAS knob LU. Moves with the
+        // DBIAS marker (teal) — sits at TRGT − DBIAS knob LU. Moves with the
         // knob: at knob 5 it's 5 LU under TRGT, at knob 3 it's 3 LU under,
         // and so on. This is the operator-set "where dialog should land"
-        // goal post. The VBIAS column meter shows the live amount of bias
+        // goal post. The DBIAS column meter shows the live amount of bias
         // actually being applied (between 0 and the knob value). Drawn in
-        // teal (matching the VBIAS bar) so it stands off the cream LUFS
+        // teal (matching the DBIAS bar) so it stands off the cream LUFS
         // fill — tan blended into the bar.
-        if (currentVoiceBiasLu > 0.1f)
+        if (currentDialogBiasLu > 0.1f)
         {
-            const float vy = lufsToY (currentTargetLufs - currentVoiceBiasLu);
+            const float vy = lufsToY (currentTargetLufs - currentDialogBiasLu);
             const float dashes[] = { 3.0f, 2.5f };
             g.setColour (kCol_agcTeal.withAlpha (0.9f));
             g.drawDashedLine (juce::Line<float> (lufsBar.getX() - 2.0f, vy,
@@ -692,7 +692,7 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
             auto lf = sansFont (10.5f, true);
             g.setColour (kCol_agcTeal);
             g.setFont (lf);
-            g.drawText ("VOX",
+            g.drawText ("DBIAS",
                         juce::Rectangle<int> (kLufsBarX + kLufsBarW + 4, (int) vy - 8, kTrgtSpaceW - 6, 16),
                         juce::Justification::centredLeft);
         }
@@ -777,16 +777,16 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
         g.drawRect (rect, 1.0f);
     }
 
-    // ── VBIAS bar (teal, fills from top) ──────────────────────────────────
+    // ── DBIAS bar (teal, fills from top) ──────────────────────────────────
     {
         constexpr float maxBiasDb = 10.0f;
         const float frac = juce::jlimit (0.0f, 1.0f, currentBiasDb / maxBiasDb);
-        const auto vbiasStr = juce::String (currentBiasDb, 1);
-        const auto vbiasLabelCol = kCol_agcTeal;
-        drawColLabel   (kVBiasColX, kThinColW, "VBIAS",  vbiasLabelCol);
-        drawColReadout (kVBiasColX, kThinColW, vbiasStr, vbiasLabelCol);
+        const auto dbiasStr = juce::String (currentBiasDb, 1);
+        const auto dbiasLabelCol = kCol_agcTeal;
+        drawColLabel   (kDBiasColX, kThinColW, "DBIAS",  dbiasLabelCol);
+        drawColReadout (kDBiasColX, kThinColW, dbiasStr, dbiasLabelCol);
 
-        const juce::Rectangle<float> rect ((float) kVBiasBarX, (float) kBarTopY,
+        const juce::Rectangle<float> rect ((float) kDBiasBarX, (float) kBarTopY,
                                            (float) kThinBarW, (float) kBarH);
         g.setColour (kCol_well);
         g.fillRoundedRectangle (rect, 2.0f);
@@ -1066,8 +1066,8 @@ void StreamLevelerEditor::resized()
 
     juce::Slider* row1Knobs[5]  = { &inTrimKnob,    &targetKnob, &rangeKnob, &speedKnob, &gateKnob };
     juce::Label*  row1Labels[5] = { &inTrimLbl,     &targetLbl,  &rangeLbl,  &speedLbl,  &gateLbl  };
-    juce::Slider* row2Knobs[5]  = { &voiceBiasKnob, &depthKnob,  &glueKnob,  &popKnob,   &ceilingKnob };
-    juce::Label*  row2Labels[5] = { &voiceBiasLbl,  &depthLbl,   &glueLbl,   &popLbl,    &ceilingLbl  };
+    juce::Slider* row2Knobs[5]  = { &dialogBiasKnob, &depthKnob,  &glueKnob,  &popKnob,   &ceilingKnob };
+    juce::Label*  row2Labels[5] = { &dialogBiasLbl,  &depthLbl,   &glueLbl,   &popLbl,    &ceilingLbl  };
 
     layoutRow (row1Knobs, row1Labels, kKnobAreaY);
     layoutRow (row2Knobs, row2Labels, kKnobAreaY + rowH + kRowGap);
@@ -1174,7 +1174,7 @@ void StreamLevelerEditor::timerCallback()
     const float lm  = proc.getMomentaryLufs();    // bouncy — drives the M hero readout
     const float pk  = proc.getOutputPeakDb();
     const float lvl = proc.getLevelerGrDb();
-    const float vb  = proc.getVoiceBiasDb();
+    const float vb  = proc.getDialogBiasDb();
     const float lim = proc.getLimiterGrDb();
     const float tg  = proc.apvts.getRawParameterValue ("target")   ->load();
     const float gt  = proc.apvts.getRawParameterValue ("gate")     ->load();
@@ -1187,7 +1187,7 @@ void StreamLevelerEditor::timerCallback()
     const float ar  = proc.apvts.getRawParameterValue ("agcRange") ->load();
     const float mb  =  ar * 1.2f;
     const float mc  = -ar * 2.4f;
-    const float vbk = proc.apvts.getRawParameterValue ("voiceBias")->load();
+    const float dbk = proc.apvts.getRawParameterValue ("voiceBias")->load();  // legacy id
     const bool  ga  = proc.isGateActive();
 
     // Peak-hold ballistics: instant attack, 1.5s hold, 12 dB/s decay.
@@ -1217,7 +1217,7 @@ void StreamLevelerEditor::timerCallback()
      || std::abs (gt  - currentGateLufs)   > 0.01f
      || std::abs (mb  - currentMaxGain)     > 0.01f
      || std::abs (mc  - currentMaxCut)      > 0.01f
-     || std::abs (vbk - currentVoiceBiasLu) > 0.01f
+     || std::abs (dbk - currentDialogBiasLu) > 0.01f
      || ga != currentGateActive
      // Always repaint while peak hold is decaying so the line moves smoothly.
      || peakHoldTimer > 0.0f)
@@ -1232,7 +1232,7 @@ void StreamLevelerEditor::timerCallback()
         currentGateLufs   = gt;
         currentMaxGain    = mb;
         currentMaxCut     = mc;
-        currentVoiceBiasLu = vbk;
+        currentDialogBiasLu = dbk;
         currentGateActive = ga;
         repaint();
     }

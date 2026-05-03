@@ -26,7 +26,7 @@ public:
         float gateLufs   = -45.0f;   // freeze below this loudness
         float gateHoldMs = 250.0f;   // once gated, stay gated at least this long
         float depth      = 1.0f;     // 0..1: how much of the loudness error to correct
-        float voiceBias  = 5.0f;     // 0..10 LU: max offset applied to AGC target on detected voice
+        float dialogBias = 5.0f;     // 0..10 LU: max offset applied to AGC target on detected voice
     };
 
     void prepare (double sampleRate, int numChannels)
@@ -48,7 +48,7 @@ public:
         // across a phrase so the crest reading reflects the program, not the
         // last sample.
         peakRelCoef = (float) std::exp (-1.0 / (sampleRate * 0.500));  // ~500 ms
-        // Voice Bias smoothing — fast attack so VBIAS reaches its working
+        // Dialog Bias smoothing — fast attack so DBIAS reaches its working
         // value within the first phrase, moderate release so a syllable gap
         // or short breath doesn't drop the bias and force a re-ramp on the
         // next phrase. Release stays short of 1.5 s so when the band comes
@@ -105,7 +105,7 @@ public:
 
         // Music-context EMA: ~30 s time constant. Reaches ~0.6 after 30s of
         // pure music, decays back to 0 after ~30s of voice/silence. Used to
-        // scale the engage-hold time so song drops don't trip VBIAS.
+        // scale the engage-hold time so song drops don't trip DBIAS.
         musicCtxCoef = (float) std::exp (-1.0 / (sampleRate * 30.0));
 
         reset();
@@ -160,7 +160,7 @@ public:
 
     const Params& getParams() const noexcept { return params; }
 
-    // Magnitude of the active Voice Bias target offset, in dB (positive).
+    // Magnitude of the active Dialog Bias target offset, in dB (positive).
     float getLastBiasDb() const noexcept { return lastBiasDb; }
 
     // True while the gate is freezing the AGC integrator.
@@ -313,7 +313,7 @@ public:
 
             if (! gated && ! spectrallyCollapsed)
             {
-                // Voice Bias: lower the effective target when the program is
+                // Dialog Bias: lower the effective target when the program is
                 // voice-dominant so a soloed pastor doesn't punch perceptually
                 // above the band at the same LUFS reading. Two features:
                 //   1. Speech-band crest factor (peak vs RMS, 200–4000 Hz):
@@ -330,8 +330,8 @@ public:
                 // directly, which lets a typical voice file saturate the
                 // score. Music with high crest but low mod still scores 0.
                 //
-                // The Voice Bias knob is a literal LU offset (0..10): knob 5
-                // means "voice should sit 5 LU under target". Score = 1.0 on
+                // The Dialog Bias knob is a literal LU offset (0..10): knob 5
+                // means "dialog should sit 5 LU under target". Score = 1.0 on
                 // sustained dialog so the bias actually reaches the knob
                 // value rather than hanging halfway.
                 //
@@ -380,7 +380,7 @@ public:
                     }
                 }
 
-                // Voice-presence score (independent of the VBIAS knob, also
+                // Voice-presence score (independent of the DBIAS knob, also
                 // used to scale AGC depth on bed-like content below).
                 const float modFloor  = modActive ? modRelease : modEngage;
                 const float modNorm   = modActive
@@ -410,12 +410,12 @@ public:
                 if (rawScore >= scoreEnv) scoreEnv = rawScore;
                 else                      scoreEnv = scoreRelCoef * scoreEnv + (1.0f - scoreRelCoef) * rawScore;
 
-                const float biasTargetDb = params.voiceBias * scoreEnv;
+                const float biasTargetDb = params.dialogBias * scoreEnv;
 
-                // VBIAS = 0 short-circuits to a hard zero offset — no smoothing
+                // DBIAS = 0 short-circuits to a hard zero offset — no smoothing
                 // tail, no detector influence on the AGC target. Pull the knob
                 // to 0 and the perceptual layer is fully out of the chain.
-                if (params.voiceBias <= 0.0f) lastBiasDb = 0.0f;
+                if (params.dialogBias <= 0.0f) lastBiasDb = 0.0f;
                 else
                 {
                     const float biasC = (biasTargetDb > lastBiasDb) ? biasAttCoef : biasRelCoef;
@@ -551,7 +551,7 @@ private:
     float MbpMs        {1.0e-12f};
     float SbpMs        {1.0e-12f};
 
-    // Voice-bias detector state: hysteresis on modGate (committed once mod
+    // Dialog-bias detector state: hysteresis on modGate (committed once mod
     // crosses engage threshold; only released when it falls below a lower
     // release threshold) plus a short hold on the score itself so brief
     // mod dips between phrases don't make the bias hiccup.
@@ -562,7 +562,7 @@ private:
     // "Recent program type" memory. Slow EMA over ~30s of "this looks like
     // music" (audio present + mod low). When high, voice detection requires
     // a longer dwell before engaging — so a song drop with solo vocal does
-    // not flip VBIAS on for the few seconds before the band returns. After
+    // not flip DBIAS on for the few seconds before the band returns. After
     // sustained sermon (or silence), this decays and engagement is fast.
     float musicCtxCoef {0};
     float musicCtx     {0.0f};
