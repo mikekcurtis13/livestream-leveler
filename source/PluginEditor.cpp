@@ -400,6 +400,30 @@ StreamLevelerEditor::StreamLevelerEditor (StreamLevelerProcessor& p)
 
     addAndMakeVisible (bypassButton);
 
+    // Tandem Mode pill — three-state click-to-cycle in the center of the
+    // Tandem Comp knob. AUTO renders A/U coral and T/O sage; DIALOG is a
+    // sage mic icon; MUSIC is a coral ♫. Pill is always brought to the
+    // front of its parent's z-order to guarantee it paints over the
+    // slider beneath.
+    tandemModeButton = std::make_unique<TandemModePill> (
+        kCol_brandCoral, kCol_brandSage, kCol_brandCream, kCol_well);
+    tandemModeButton->onClick = [this]
+    {
+        if (auto* tp = proc.apvts.getParameter ("tandemMode"))
+        {
+            const int curIdx = (int) (tp->getValue() * 2.0f + 0.5f);
+            const int nxtIdx = (curIdx + 1) % 3;
+            tp->beginChangeGesture();
+            tp->setValueNotifyingHost (tp->convertTo0to1 ((float) nxtIdx));
+            tp->endChangeGesture();
+        }
+    };
+    // Add as a CHILD of the slider — JUCE always paints children after
+    // the parent's paint() returns, so the pill is guaranteed to render
+    // over the rotary regardless of LookAndFeel implementation. Bounds
+    // become slider-local in resized() below.
+    glueKnob.addAndMakeVisible (*tandemModeButton);
+
     // Audio I/O button — only meaningful when running as the standalone
     // .app. In hosted plugin builds the host owns the audio pipeline.
     // We check at click-time rather than construction-time because
@@ -714,7 +738,7 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
             g.setColour (kCol_brandCoral);
             g.setFont (lf);
             g.drawText ("TRGT",
-                        juce::Rectangle<int> (kLufsBarX + kLufsBarW + 4, (int) ty - 8, kTrgtSpaceW - 6, 16),
+                        juce::Rectangle<int> (kLufsBarX + kLufsBarW + 2, (int) ty - 8, kTrgtSpaceW - 2, 16),
                         juce::Justification::centredLeft);
         }
 
@@ -738,7 +762,7 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
             g.setColour (kCol_brandSage);
             g.setFont (lf);
             g.drawText ("DBIAS",
-                        juce::Rectangle<int> (kLufsBarX + kLufsBarW + 4, (int) vy - 8, kTrgtSpaceW - 6, 16),
+                        juce::Rectangle<int> (kLufsBarX + kLufsBarW + 2, (int) vy - 8, kTrgtSpaceW - 2, 16),
                         juce::Justification::centredLeft);
         }
     }
@@ -1117,6 +1141,23 @@ void StreamLevelerEditor::resized()
     layoutRow (row1Knobs, row1Labels, kKnobAreaY);
     layoutRow (row2Knobs, row2Labels, kKnobAreaY + rowH + kRowGap);
 
+    // Tandem Mode pill — bounds are slider-LOCAL because the pill is a
+    // child of the glueKnob slider (set up in the constructor). The
+    // slider's local space puts (0,0) at its top-left, with the rotary
+    // area filling the slider's width and the upper (kSliderH-26) px in
+    // height (the text-box takes the bottom 26 px).
+    if (tandemModeButton)
+    {
+        constexpr int kBtnW     = 44;
+        constexpr int kBtnH     = 20;
+        constexpr int kTextBoxH = 26;
+        const int knobCx_local = kSliderW / 2;
+        const int knobCy_local = (kSliderH - kTextBoxH) / 2;
+        tandemModeButton->setBounds (knobCx_local - kBtnW / 2,
+                                     knobCy_local - kBtnH / 2,
+                                     kBtnW, kBtnH);
+    }
+
     // Bypass pill — top-right of header
     constexpr int kHeaderBtnW = 128;
     constexpr int kHeaderBtnH = 34;
@@ -1251,6 +1292,18 @@ void StreamLevelerEditor::timerCallback()
     // RMS smoother — display ballistics only. Not a true RMS, just a slow
     // follow of (peak - 3) so the peak meter shows a stable underbar.
     rmsSmoothDb += (pk - 3.0f - rmsSmoothDb) * 0.08f;
+
+    // Tandem Mode pill — re-sync from the param value so preset loads
+    // and host automation update the pill's render state.
+    if (tandemModeButton)
+    {
+        const int tm = (int) proc.apvts.getRawParameterValue ("tandemMode")->load();
+        if (tm != currentTandemMode)
+        {
+            currentTandemMode = tm;
+            tandemModeButton->setMode (juce::jlimit (0, 2, tm));
+        }
+    }
 
     // Tandem Comp knob: outer arc stays brandTan; the inner center disc
     // doubles as a GR meter, filling bottom-up. Colour lerps coral → sage

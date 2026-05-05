@@ -15,6 +15,7 @@ namespace
     constexpr auto pCeiling    = "ceiling";
     constexpr auto pOutTrim    = "outTrim";   // legacy: kept in APVTS for state compat; no UI
     constexpr auto pGlue       = "glue";
+    constexpr auto pTandemMode = "tandemMode";   // 0 = Auto, 1 = Dialog, 2 = Music
     constexpr auto pPop        = "pop";
     constexpr auto pBypass     = "bypass";
 }
@@ -165,6 +166,14 @@ StreamLevelerProcessor::createLayout()
 
     layout.add (std::make_unique<BParam>(
         juce::ParameterID { pBypass, 1 }, "Bypass", false));
+
+    // Tandem Comp mode override:
+    //   0 = Auto    — leveler's dialog-bias signal drives the crossfade
+    //   1 = Dialog  — force dialog-tuned comp regardless of detection
+    //   2 = Music   — force music-tuned comp regardless of detection
+    layout.add (std::make_unique<juce::AudioParameterChoice>(
+        juce::ParameterID { pTandemMode, 1 }, "Tandem Mode",
+        juce::StringArray { "Auto", "Dialog", "Music" }, 0));
 
     return layout;
 }
@@ -433,12 +442,18 @@ void StreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, 
                              && lfPeakDb > -15.0f
                              && lfRatio > 0.35f;
 
-    // Voice-mode gate: bias must be meaningfully applied (≥ 2.5 dB) for
-    // the comp to swap to speech tuning. Below that the AGC's bias is
-    // tentative — flipping the comp character on tentative detection
-    // makes the algorithm feel jumpy on borderline material.
-    const float speechTarget = (! transientSurge && leveler.getLastBiasDb() > 2.5f)
-                                   ? 1.0f : 0.0f;
+    // Speech target = the dialog-comp weight in the crossfade.
+    //   Auto    : driven by leveler bias (>2.5 dB → dialog tuning)
+    //   Dialog  : forced 1.0
+    //   Music   : forced 0.0
+    // Surge override snaps to music in 10 ms regardless of mode source —
+    // the kick-driven walk-on safety net even in forced Dialog mode.
+    const int tandemModeChoice = (int) apvts.getRawParameterValue (pTandemMode)->load();
+    float speechTarget;
+    if      (tandemModeChoice == 1) speechTarget = 1.0f;                                   // forced Dialog
+    else if (tandemModeChoice == 2) speechTarget = 0.0f;                                   // forced Music
+    else                            speechTarget = (leveler.getLastBiasDb() > 2.5f) ? 1.0f : 0.0f;  // Auto
+    if (transientSurge) speechTarget = 0.0f;
 
     const float rampMs = transientSurge                          ? 0.010f
                        : (speechTarget > busCompSpeechMixState)  ? 0.300f

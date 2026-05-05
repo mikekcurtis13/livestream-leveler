@@ -4,6 +4,7 @@
 
 #include "BetaOverlay.h"
 #include "PluginProcessor.h"
+#include "TandemModePill.h"
 
 class StreamLevelerEditor final : public juce::AudioProcessorEditor,
                                    private juce::Timer
@@ -33,6 +34,12 @@ private:
     juce::Label  dialogBiasLbl, speedLbl, depthLbl, gateLbl, ceilingLbl;
     juce::Label  popLbl;
     juce::ToggleButton bypassButton { "Bypass" };
+
+    // Tandem Comp mode override — Auto / Dialog / Music. Click cycles
+    // through the three states. Custom pill component lives inside the
+    // Tandem Comp knob's center disc.
+    std::unique_ptr<TandemModePill> tandemModeButton;
+    int                             currentTandemMode { -1 };
 
     // Visible only when running as the standalone .app — opens JUCE's
     // Audio/MIDI settings dialog so testers can pick an interface and
