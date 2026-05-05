@@ -15,7 +15,6 @@ namespace
     const auto kCol_brandSage   = juce::Colour::fromRGB (0x83, 0xad, 0xa3);  // #83ada3
     const auto kCol_brandTan    = juce::Colour::fromRGB (0xa1, 0x8d, 0x6c);  // #a18d6c
     const auto kCol_brandCream  = juce::Colour::fromRGB (0xec, 0xe3, 0xd2);  // #ece3d2
-    const auto kCol_agcTeal     = juce::Colour::fromRGB (0x2a, 0xab, 0xbd);  // #2aabbd
     const auto kCol_peakMid     = juce::Colour::fromRGB (0x0f, 0x68, 0x78);  // #0f6878
     const auto kCol_gateBright  = juce::Colour::fromRGB (0xb0, 0xd8, 0xd0);  // brightened sage
     const auto kCol_nearBlack   = juce::Colour::fromRGB (0x08, 0x0e, 0x10);  // window bg
@@ -25,7 +24,7 @@ namespace
     const auto kCol_border      = kCol_brandCream.withAlpha (0.15f);
     const auto kCol_dimText     = kCol_brandCream.withAlpha (0.42f);
     const auto kCol_midText     = kCol_brandCream.withAlpha (0.65f);
-    const auto kCol_knobLabel   = kCol_brandCream.withAlpha (0.72f);
+    const auto kCol_knobLabel   = kCol_brandCream.withAlpha (0.92f);
 
     // ── LUFS scale ─────────────────────────────────────────────────────────
     constexpr float kLufsTop    = 0.0f;
@@ -237,6 +236,52 @@ namespace
             g.drawEllipse (cx - (innerR - 1.0f), cy - (innerR - 1.0f),
                            (innerR - 1.0f) * 2.0f, (innerR - 1.0f) * 2.0f, 1.0f);
 
+            // Optional GR meter ring around the center disc. Used by the
+            // Tandem Comp knob to show live gain reduction with a colour
+            // that tracks which algorithm is currently dominating (coral
+            // for music-tuned, sage for dialog-tuned). Geometry matches
+            // the outer rotary arc — sweep starts at 7:30 and ends at
+            // 4:30 with the gap at the bottom — so the inner GR ring
+            // reads as a visual "twin" of the outer knob arc. A full
+            // sweep = full GR (6 dB ceiling, see timerCallback()).
+            const auto& props = slider.getProperties();
+            if (props.contains ("grAmount"))
+            {
+                const float grNorm = juce::jlimit (0.0f, 1.0f,
+                                                   (float) (double) props["grAmount"]);
+
+                const float ringR = innerR + 4.0f;
+                const float ringStartA = startAngle + juce::MathConstants<float>::halfPi;
+                const float ringEndA   = endAngle   + juce::MathConstants<float>::halfPi;
+                const float ringValueA = ringStartA + grNorm * (ringEndA - ringStartA);
+
+                // Track (faint white) — drawn always so the empty ring
+                // shape reads even at zero GR.
+                {
+                    juce::Path track;
+                    track.addCentredArc (cx, cy, ringR, ringR, 0.0f,
+                                         ringStartA, ringEndA, true);
+                    g.setColour (juce::Colour::fromFloatRGBA (1.0f, 1.0f, 1.0f, 0.05f));
+                    g.strokePath (track, juce::PathStrokeType (4.0f,
+                                                                juce::PathStrokeType::curved,
+                                                                juce::PathStrokeType::rounded));
+                }
+
+                if (grNorm > 0.005f)
+                {
+                    const auto grCol = juce::Colour::fromString (
+                        props["grColour"].toString());
+
+                    juce::Path fill;
+                    fill.addCentredArc (cx, cy, ringR, ringR, 0.0f,
+                                         ringStartA, ringValueA, true);
+                    g.setColour (grCol);
+                    g.strokePath (fill, juce::PathStrokeType (4.0f,
+                                                               juce::PathStrokeType::curved,
+                                                               juce::PathStrokeType::rounded));
+                }
+            }
+
             // Dot indicator
             const float dotR = 2.5f;
             const float dr   = radius - 3.0f;
@@ -336,18 +381,18 @@ StreamLevelerEditor::StreamLevelerEditor (StreamLevelerProcessor& p)
     //   Tan   = the perceptual layer  (Dialog Bias — alone, because it's the
     //                                  only knob that knows voice vs music)
     // Row 1 — Leveler (everything that shapes how the AGC behaves)
-    styleKnob (inTrimKnob,    kCol_brandSage);
-    styleKnob (targetKnob,    kCol_brandSage);
+    styleKnob (inTrimKnob,    kCol_brandTan);
+    styleKnob (targetKnob,    kCol_brandCoral);
     styleKnob (rangeKnob,     kCol_brandCoral);
     styleKnob (speedKnob,     kCol_brandCoral);
     styleKnob (gateKnob,      kCol_brandSage);
 
     // Row 2 — Tweaks (perception + post-AGC processing)
-    styleKnob (dialogBiasKnob, kCol_brandTan);
+    styleKnob (dialogBiasKnob, kCol_brandSage);
     styleKnob (depthKnob,     kCol_brandCoral);
-    styleKnob (glueKnob,      kCol_brandCoral);
+    styleKnob (glueKnob,      kCol_brandTan);
     styleKnob (popKnob,       kCol_brandCoral);
-    styleKnob (ceilingKnob,   kCol_brandSage);
+    styleKnob (ceilingKnob,   kCol_brandTan);
 
     for (auto* s : { &inTrimKnob, &targetKnob, &rangeKnob, &speedKnob, &gateKnob,
                      &dialogBiasKnob, &depthKnob, &glueKnob, &popKnob, &ceilingKnob })
@@ -381,7 +426,7 @@ StreamLevelerEditor::StreamLevelerEditor (StreamLevelerProcessor& p)
 
     styleLabel (dialogBiasLbl, "Dialog Bias");
     styleLabel (depthLbl,     "Adherence");
-    styleLabel (glueLbl,      "Glue");
+    styleLabel (glueLbl,      "Tandem Comp");
     styleLabel (popLbl,       "Lo Pop");
     styleLabel (ceilingLbl,   "True Peak");
 
@@ -650,7 +695,7 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
 
             // Label sits in the tick-strip column. Tick numbers are on integer
             // 10-dB rows; gate is typically at -55, so the two don't collide.
-            auto lf = sansFont (10.5f, true);
+            auto lf = sansFont (12.0f, true);
             g.setFont (lf);
             const int labelW = kLufsBarX - kColGroupX - 2;
             g.drawText ("GATE",
@@ -665,7 +710,7 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
             g.fillRect (juce::Rectangle<float> (lufsBar.getX() - 2.0f, ty - 0.75f,
                                                 kLufsBarW + 4.0f, 1.5f));
 
-            auto lf = sansFont (10.5f, true);
+            auto lf = sansFont (12.0f, true);
             g.setColour (kCol_brandCoral);
             g.setFont (lf);
             g.drawText ("TRGT",
@@ -684,13 +729,13 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
         {
             const float vy = lufsToY (currentTargetLufs - currentDialogBiasLu);
             const float dashes[] = { 3.0f, 2.5f };
-            g.setColour (kCol_agcTeal.withAlpha (0.9f));
+            g.setColour (kCol_brandSage.withAlpha (0.9f));
             g.drawDashedLine (juce::Line<float> (lufsBar.getX() - 2.0f, vy,
                                                   lufsBar.getRight() + 2.0f, vy),
                               dashes, 2, 1.5f);
 
-            auto lf = sansFont (10.5f, true);
-            g.setColour (kCol_agcTeal);
+            auto lf = sansFont (12.0f, true);
+            g.setColour (kCol_brandSage);
             g.setFont (lf);
             g.drawText ("DBIAS",
                         juce::Rectangle<int> (kLufsBarX + kLufsBarW + 4, (int) vy - 8, kTrgtSpaceW - 6, 16),
@@ -710,7 +755,7 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
 
         // Animated label color: dim → fully colored as |agcDb| approaches ~1.5
         const float fade = juce::jlimit (0.0f, 1.0f, std::abs (agcDb) / 1.5f);
-        const auto baseRgb = agcDb >= 0.0f ? kCol_agcTeal : kCol_brandCoral;
+        const auto baseRgb = agcDb >= 0.0f ? kCol_brandSage : kCol_brandCoral;
         const auto dimCol = kCol_brandCream.withAlpha (0.75f);
         const auto labelCol = dimCol.interpolatedWith (baseRgb.withAlpha (0.75f + fade * 0.25f), fade * 0.7f + 0.3f);
 
@@ -752,7 +797,7 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
         if (agcDb > 0.05f && currentMaxGain > 0.05f)
         {
             const float h = std::min (agcDb * pixPerDb, boostZone.getHeight());
-            g.setColour (kCol_agcTeal);
+            g.setColour (kCol_brandSage);
             g.fillRect (juce::Rectangle<float> (rect.getX(), centerY - h, rect.getWidth(), h));
         }
         else if (agcDb < -0.05f && currentMaxCut < -0.05f)
@@ -782,7 +827,7 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
         constexpr float maxBiasDb = 10.0f;
         const float frac = juce::jlimit (0.0f, 1.0f, currentBiasDb / maxBiasDb);
         const auto dbiasStr = juce::String (currentBiasDb, 1);
-        const auto dbiasLabelCol = kCol_agcTeal;
+        const auto dbiasLabelCol = kCol_brandSage;
         drawColLabel   (kDBiasColX, kThinColW, "DBIAS",  dbiasLabelCol);
         drawColReadout (kDBiasColX, kThinColW, dbiasStr, dbiasLabelCol);
 
@@ -798,7 +843,7 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
             juce::Path clip;
             clip.addRoundedRectangle (rect, 2.0f);
             g.reduceClipRegion (clip);
-            g.setColour (kCol_peakMid);
+            g.setColour (kCol_brandSage);
             g.fillRect (rect.withHeight (fillH));
         }
 
@@ -1206,6 +1251,35 @@ void StreamLevelerEditor::timerCallback()
     // RMS smoother — display ballistics only. Not a true RMS, just a slow
     // follow of (peak - 3) so the peak meter shows a stable underbar.
     rmsSmoothDb += (pk - 3.0f - rmsSmoothDb) * 0.08f;
+
+    // Tandem Comp knob: outer arc stays brandTan; the inner center disc
+    // doubles as a GR meter, filling bottom-up. Colour lerps coral → sage
+    // depending on which algorithm is dominating the music↔dialog
+    // crossfade (read from the processor's busCompSpeechMix atomic).
+    // Properties drive the LookAndFeel — see drawRotarySlider().
+    {
+        const float bcMix = proc.getBusCompSpeechMix();
+        const float gr    = proc.getGlueGrDb();
+        // Normalize to 6 dB visual ceiling — beyond that the meter pegs.
+        // Matches the tone of the LIM bar (12 dB scale): the Glue rarely
+        // applies more than ~3 dB GR even on dense program, so 6 dB gives
+        // visible dynamics without making 1 dB look like nothing.
+        constexpr float kGrCeilingDb = 6.0f;
+        const float grNorm = juce::jlimit (0.0f, 1.0f, gr / kGrCeilingDb);
+
+        // Threshold-guard the property writes so we only repaint the knob
+        // when something visibly changed.
+        if (std::abs (bcMix  - currentBusCompMix) > 0.01f
+         || std::abs (grNorm - currentBusCompGrNorm) > 0.01f)
+        {
+            currentBusCompMix    = bcMix;
+            currentBusCompGrNorm = grNorm;
+            const auto col = kCol_brandCoral.interpolatedWith (kCol_brandSage, bcMix);
+            glueKnob.getProperties().set ("grAmount", grNorm);
+            glueKnob.getProperties().set ("grColour", col.toString());
+            glueKnob.repaint();
+        }
+    }
 
     if (std::abs (l   - currentLufs)       > 0.05f
      || std::abs (lm  - currentLufsM)      > 0.05f

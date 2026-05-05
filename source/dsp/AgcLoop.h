@@ -197,6 +197,11 @@ public:
     // True while the gate is freezing the AGC integrator.
     bool isGated() const noexcept { return gated; }
 
+    // True while the leveler's confidence-weighted detector says we're in a
+    // dialog section. Used by the Bus Comp stage to crossfade to a speech-
+    // tuned compressor when the user has Dialog Bias engaged.
+    bool isDialogSection() const noexcept { return dialogSectionActive; }
+
     // HF-presence index (raw HF/total ratio, EMA-smoothed). Intimate dialog
     // reads ~0.03; projected ~0.08; handheld announcer ~0.15. Modulates the
     // dialog-floor offset internally; exposed for diagnostics/UI.

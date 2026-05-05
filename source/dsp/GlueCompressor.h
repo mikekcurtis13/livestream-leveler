@@ -30,8 +30,26 @@ namespace mkc::dsp
 class GlueCompressor
 {
 public:
+    // Two tuning presets baked in. The PluginProcessor instantiates two
+    // GlueCompressor objects (one Music, one Speech) and crossfades their
+    // outputs based on the leveler's dialog-section detector.
+    //
+    // Music (default): 90 Hz HPF detector, 10 ms attack, 80/600 ms dual
+    // release, 3:1 ratio, 6 dB knee. Same as the original Glue — tuned
+    // around dense program with transient interest.
+    //
+    // Speech: 120 Hz HPF (above most male fundamentals; sidechain reads
+    // syllabic energy, not chest-voice body), 35 ms attack (lets plosives
+    // through unmolested), 300/1000 ms dual release (no inter-syllable
+    // pumping), 2.5:1 ratio (gentle leveling), 8 dB knee (transparent
+    // engagement). Same architecture, different ballistics — the goal is
+    // smooth dialog leveling without grabbing transients the way the
+    // music tuning would.
+    enum class Voice { Music, Speech };
+
     struct Params
     {
+        Voice voice  = Voice::Music;
         float amount = 0.0f;   // 0..1; 0 = effective bypass
     };
 
@@ -40,23 +58,31 @@ public:
         sr  = sampleRate;
         nch = numChannels;
 
-        // 1-pole 90 Hz high-pass on the detector. Coefficient form matches
-        // the project's existing convention (see AgcLoop):
+        // 1-pole high-pass on the detector. Coefficient form matches the
+        // project's existing convention (see AgcLoop):
         //   y[n] = a * (y[n-1] + x[n] - x[n-1]),  a = exp(-2π fc / fs)
-        constexpr float fcHp = 90.0f;
-        hpCoef = (float) std::exp (-2.0 * M_PI * fcHp / sampleRate);
+        // Two cutoffs prepared so process() can pick at zero cost; selection
+        // happens via params.voice.
+        hpCoefMusic  = (float) std::exp (-2.0 * M_PI *  90.0 / sampleRate);
+        hpCoefSpeech = (float) std::exp (-2.0 * M_PI * 120.0 / sampleRate);
 
         // RMS smoother — short window so transients still contribute, but
         // long enough to ride syllable-scale energy rather than per-sample.
         rmsCoef = (float) std::exp (-1.0 / (sampleRate * 0.010));   // ~10 ms
 
-        // Single attack, dual release. Auto-release blends between fast and
-        // slow based on how much GR is currently engaged: light GR releases
-        // fast (punchy on transients), heavy GR releases slow (smooth on
-        // sustained density). Optimod / classic broadcast-processor behavior.
-        attCoef     = (float) std::exp (-1.0 / (sampleRate * 0.010));   // 10 ms
-        relCoefFast = (float) std::exp (-1.0 / (sampleRate * 0.080));   // 80 ms
-        relCoefSlow = (float) std::exp (-1.0 / (sampleRate * 0.600));   // 600 ms
+        // Music ballistics (Optimod-style): fast attack, fast-on-light /
+        // slow-on-heavy auto-release. Punchy on transients, smooth on
+        // sustained density.
+        attCoefMusic      = (float) std::exp (-1.0 / (sampleRate * 0.010));   // 10 ms
+        relCoefFastMusic  = (float) std::exp (-1.0 / (sampleRate * 0.080));   // 80 ms
+        relCoefSlowMusic  = (float) std::exp (-1.0 / (sampleRate * 0.600));   // 600 ms
+
+        // Speech ballistics: slower attack lets plosives through (no
+        // clamping P/B/T transients); slower release floors keep the comp
+        // from pumping between syllables.
+        attCoefSpeech     = (float) std::exp (-1.0 / (sampleRate * 0.035));   // 35 ms
+        relCoefFastSpeech = (float) std::exp (-1.0 / (sampleRate * 0.300));   // 300 ms
+        relCoefSlowSpeech = (float) std::exp (-1.0 / (sampleRate * 1.000));   // 1 s
 
         // Makeup tracker — slow EMA over the GR envelope (~2 s) so makeup
         // tracks the program's average density rather than fighting every
@@ -120,17 +146,32 @@ public:
         }
 
         constexpr float ln10over20 = 0.11512925465f;
-        constexpr float ratio      = 3.0f;
-        constexpr float kneeDb     = 6.0f;
-        constexpr float halfKnee   = 0.5f * kneeDb;
-        constexpr float oneOverRat = 1.0f / ratio;
-        constexpr float slope      = 1.0f - oneOverRat;
+
+        const bool  speech     = (params.voice == Voice::Speech);
+        const float ratio      = speech ? 2.5f : 3.0f;
+        const float kneeDb     = speech ? 8.0f : 6.0f;
+        const float halfKnee   = 0.5f * kneeDb;
+        const float oneOverRat = 1.0f / ratio;
+        const float slope      = 1.0f - oneOverRat;
+        const float hpCoef      = speech ? hpCoefSpeech      : hpCoefMusic;
+        const float attCoef     = speech ? attCoefSpeech     : attCoefMusic;
+        const float relCoefFast = speech ? relCoefFastSpeech : relCoefFastMusic;
+        const float relCoefSlow = speech ? relCoefSlowSpeech : relCoefSlowMusic;
 
         // amount → threshold (downward as knob rises). Makeup is GR-tracking
         // and computed per-sample below, not a static function of amount.
-        //   0.00 : thr +6 dBFS (above program), no comp
-        //   1.00 : thr -22 dBFS (deep into program), heavy comp
-        const float thrDb = 6.0f - 28.0f * params.amount;
+        // Music tuning is front-loaded so even the lower half of the knob's
+        // travel produces visible GR — typical post-AGC program peaks at
+        // -6 to -4 dBFS, so a -8.7 dBFS threshold at the default catches
+        // them continuously (~1–3 dB GR). Speech threshold sits 3 dB lower
+        // across the curve so syllabic content engages earlier — combined
+        // with the gentler ratio (2.5:1) and wider knee (8 dB), this lands
+        // as smooth leveling rather than peak grabbing.
+        //   Music  knob 0/3/5/10  : thr 0 (off) / -8.7 / -12.5 / -22 dBFS
+        //   Speech knob 0/3/5/10  : thr 0 (off) / -17.2 / -20 / -27 dBFS
+        // The short-circuit above already handles knob 0.
+        const float thrDb = speech ? (-13.0f - 14.0f * params.amount)
+                                    : (-3.0f - 19.0f * params.amount);
 
         // Baseline lift: the "Glue character" — a small +1.5 dB persistent
         // lift once any meaningful amount is dialed in. Soft-ramps 0 → 1.5
@@ -224,16 +265,23 @@ private:
     double sr  {48000.0};
     int    nch {2};
 
-    float hpCoef  {0};
+    // Two pre-computed coefficient sets — process() picks via params.voice
+    // each block at zero cost (no recompute, no branchy per-sample lookup).
+    float hpCoefMusic       {0};
+    float hpCoefSpeech      {0};
+    float attCoefMusic      {0};
+    float attCoefSpeech     {0};
+    float relCoefFastMusic  {0};
+    float relCoefFastSpeech {0};
+    float relCoefSlowMusic  {0};
+    float relCoefSlowSpeech {0};
+
     float hpY[2]  {0, 0};
     float hpX[2]  {0, 0};
 
     float rmsCoef {0};
     float rmsMs   {1.0e-12f};
 
-    float attCoef     {0};
-    float relCoefFast {0};
-    float relCoefSlow {0};
     float envDb       {0};
     float grDb        {0};
 

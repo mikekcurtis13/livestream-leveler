@@ -59,6 +59,14 @@ private:
     float currentDialogBiasLu{7.0f};  // raw DBIAS knob value (LU offset target)
     bool  currentGateActive {false};
 
+    // Tandem Comp inner-disc GR meter state. The outer arc is static
+    // brandTan; the inner disc fills bottom-up to show live gain
+    // reduction, with colour lerping coral (music) → sage (dialog) on
+    // currentBusCompMix. Both values cached to threshold-guard the
+    // property writes that drive the knob's repaint.
+    float currentBusCompMix    {0.0f};
+    float currentBusCompGrNorm {0.0f};
+
     // Peak meter ballistics (display-only, run in timerCallback at 30 Hz).
     float peakHoldDb     {-24.0f};
     float peakHoldTimer  {0.0f};

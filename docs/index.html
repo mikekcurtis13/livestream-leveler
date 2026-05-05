@@ -261,13 +261,13 @@
 <header>
   <h1>Stream Leveler<span class="tag">BETA</span></h1>
   <p>Bumper-bowling for stream feeds. Holds the loudness target without mangling tone.</p>
-  <p style="margin-top:10px;font-size:15px;">AGC catches long-term drift. Glue handles medium-term density. Lo Pop adds the 2nd harmonic that lets bass survive small speakers. The true-peak limiter catches whatever slips past. <strong>Four stages, one signal chain.</strong></p>
+  <p style="margin-top:10px;font-size:15px;">AGC catches long-term drift. Tandem Comp handles medium-term density with two algorithms — one tuned for music, one for dialog — that the leveler crossfades between based on voice detection. Lo Pop adds the 2nd harmonic that lets bass survive small speakers. The true-peak limiter catches whatever slips past. <strong>Four stages, one signal chain.</strong></p>
 </header>
 
 <div class="callout teal">
   <p><strong>Signal flow.</strong></p>
-  <pre style="margin:8px 0 0;font-size:14px;line-height:1.6;color:var(--cream);"><code>Input Trim &rarr; AGC &rarr; Glue &rarr; Lo Pop &rarr; True Peak Limiter</code></pre>
-  <p style="margin-top:10px;">Read it left to right and that's the order each sample sees. Input Trim is a static landing gain; the AGC drives long-term loudness; Glue compresses program density; Lo Pop adds asymmetric saturation for small-speaker translation; the True Peak limiter is the brickwall.</p>
+  <pre style="margin:8px 0 0;font-size:14px;line-height:1.6;color:var(--cream);"><code>Input Trim &rarr; AGC &rarr; Tandem Comp &rarr; Lo Pop &rarr; True Peak Limiter</code></pre>
+  <p style="margin-top:10px;">Read it left to right and that's the order each sample sees. Input Trim is a static landing gain; the AGC drives long-term loudness; Tandem Comp is a dual-mode buss compressor that auto-selects music or dialog character based on the leveler's voice detection; Lo Pop adds asymmetric saturation for small-speaker translation; the True Peak limiter is the brickwall.</p>
 </div>
 
 <h2 class="start"><span class="accent"></span>Quick start</h2>
@@ -283,7 +283,7 @@
 </div>
 
 <div class="callout sage">
-  <p><strong>Color story.</strong> <span style="color:var(--sage)">Sage</span> = setpoints — landmarks you set once per program and don't touch. <span style="color:var(--coral)">Coral</span> = effort — how hard the processor works. <span style="color:var(--tan)">Tan</span> = the perceptual layer; Dialog Bias is alone there because it's the only knob that knows about voice vs music.</p>
+  <p><strong>Color story.</strong> <span style="color:var(--coral)">Coral</span> = effort knobs (Target LUFS, Range, Speed, Adherence, Lo Pop) and music-mode indicators. <span style="color:var(--sage)">Sage</span> = thresholds and dialog awareness (Gate, Dialog Bias, dialog-mode indicators). <span style="color:var(--tan)">Tan</span> = framing knobs that bracket the chain (Input Trim, Tandem Comp, True Peak). Tandem Comp's outer arc stays tan; the inner GR ring shifts coral → sage as the comp swaps between music and dialog tunings.</p>
 </div>
 
 <h2><span class="accent"></span>Set the plugin up to succeed</h2>
@@ -303,7 +303,7 @@
 
 <p>Everything that shapes how the AGC behaves: where to land it (Input Trim, Target LUFS), how far it's allowed to swing (Range), how fast it chases (Speed), and when it should stop chasing (Gate).</p>
 
-<div class="control sage">
+<div class="control tan">
   <div class="label">
     <div class="name">Input Trim</div>
     <div class="range">−24 to +24 dB · default 0</div>
@@ -313,7 +313,7 @@
   </div>
 </div>
 
-<div class="control sage">
+<div class="control coral">
   <div class="label">
     <div class="name">Target LUFS</div>
     <div class="range">−32 to −8 LUFS · default −14</div>
@@ -364,7 +364,7 @@
 
 <p>Perception and post-AGC processing — voice awareness, how rigidly it adheres to target, how much glue, how much low-end pop, and the brickwall ceiling. Most material works with the defaults; reach for these when something specific isn't quite right.</p>
 
-<div class="control tan">
+<div class="control sage">
   <div class="label">
     <div class="name">Dialog Bias</div>
     <div class="range">0 to 10 LU · default 7</div>
@@ -385,14 +385,16 @@
   </div>
 </div>
 
-<div class="control coral">
+<div class="control tan">
   <div class="label">
-    <div class="name">Glue</div>
-    <div class="range">0 to 10 · default 3.0</div>
+    <div class="name">Tandem Comp</div>
+    <div class="range">0 to 10 · default 5.0</div>
   </div>
   <div class="body">
-    <p>Broadcast-style compression between the AGC and Lo Pop. A 90 Hz high-pass on the detector keeps kick and bass from pumping the comp; auto-makeup keeps perceived loudness aligned with the AGC's target across the knob's range. Program-dependent release — punchy on transients, smooth on sustained density.</p>
-    <p><strong>0</strong> is effectively bypass. <strong>3</strong> (default) is barely-there glue, ~0.5–1 dB average GR on dense program. <strong>5</strong> is noticeably denser. <strong>10</strong> is aggressive broadcast squish.</p>
+    <p>Two compressors in parallel — one tuned for music (10 ms attack, 80/600 ms dual release, 3:1 ratio, 6 dB knee), one for dialog (35 ms attack, 300/1000 ms dual release, 2.5:1 ratio, 8 dB knee, 120 Hz HPF detector) — crossfaded based on what the leveler hears. Music tuning preserves transients; dialog tuning levels syllabic dynamics without grabbing plosives or pumping between syllables. Both share a 90 Hz HPF detector (60 Hz on dialog), GR-tracking auto-makeup, and a +1.5 dB baseline lift.</p>
+    <p>The crossfade is gated on the AGC's active dialog-bias output: when bias is being applied at ≥ 2.5 dB, the comp swaps to dialog tuning. A low-frequency surge detector (kick/sub above −15 dBFS, LF/wideband peak ratio &gt; 0.35) snaps it back to music in 10 ms — so a presenter intro followed immediately by a hard-hitting walk-on track lands on music tuning, not dialog tuning, regardless of the bias state.</p>
+    <p>The knob's outer arc stays tan; the inner ring shows live GR (a full sweep = 6 dB) and lerps coral → sage as the algorithm crossfades.</p>
+    <p><strong>0</strong> is effectively bypass. <strong>5</strong> (default) is moderate program-dependent leveling. <strong>10</strong> is aggressive broadcast squish.</p>
   </div>
 </div>
 
@@ -402,12 +404,12 @@
     <div class="range">0 to 10 · default 3.0</div>
   </div>
   <div class="body">
-    <p>Asymmetric saturator after Glue. Adds 2nd harmonic so the perceived bass survives translation to phones, laptops, and car dashboards that can't reproduce the fundamental — same psychoacoustic mechanism behind RBass / Maxx Bass / Renaissance Bass. The downstream limiter catches anything that overshoots, so this stage doesn't need its own peak ceiling.</p>
+    <p>Asymmetric saturator after Tandem Comp. Adds 2nd harmonic so the perceived bass survives translation to phones, laptops, and car dashboards that can't reproduce the fundamental — same psychoacoustic mechanism behind RBass / Maxx Bass / Renaissance Bass. The downstream limiter catches anything that overshoots, so this stage doesn't need its own peak ceiling.</p>
     <p><strong>0</strong> is fully bypassed. <strong>3</strong> (default) is a gentle 2nd-harmonic add that's transparent on voice. <strong>10</strong> is the maximum asymmetric shape — audible bass thickening, still clean on transients thanks to the internal 2× oversampling and bounded waveshaper.</p>
   </div>
 </div>
 
-<div class="control sage">
+<div class="control tan">
   <div class="label">
     <div class="name">True Peak</div>
     <div class="range">−6 to −0.5 dB · default −1</div>
@@ -460,7 +462,7 @@
     <div class="range">0 to 12 dB</div>
   </div>
   <div class="body">
-    <p>True-peak limiter gain reduction. If this is constantly active, lower Target LUFS, pull Glue down, or raise the True Peak ceiling — whichever fits the source.</p>
+    <p>True-peak limiter gain reduction. If this is constantly active, lower Target LUFS, pull Tandem Comp down, or raise the True Peak ceiling — whichever fits the source.</p>
   </div>
 </div>
 

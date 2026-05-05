@@ -8,10 +8,16 @@
   h1 { font-size: 18px; margin: 0 0 12px; font-weight: 600; }
   p  { margin: 0 0 10px; }
   code { font-family: "SF Mono", Menlo, monospace; font-size: 12px;
-         background: #f1f1f4; padding: 1px 4px; border-radius: 3px; }
+         color: #1c1c1e; background: #f1f1f4;
+         padding: 1px 4px; border-radius: 3px; }
   ul { margin: 4px 0 12px 18px; padding: 0; }
   li { margin-bottom: 4px; }
   .small { color: #6b6b73; font-size: 12px; }
+  @media (prefers-color-scheme: dark) {
+    body { color: #f2f2f5; }
+    code { color: #f2f2f5; background: #2a2a2d; }
+    .small { color: #9a9aa2; }
+  }
 </style>
 </head>
 <body>

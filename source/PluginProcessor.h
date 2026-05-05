@@ -50,6 +50,10 @@ public:
     float getLimiterGrDb()   const noexcept { return limiterGrDb.load (std::memory_order_relaxed); }
     float getOutputPeakDb()  const noexcept { return outputPeakDb.load(std::memory_order_relaxed); }
     bool  isGateActive()     const noexcept { return gateActive.load (std::memory_order_relaxed); }
+    // 0..1 weight currently applied to the speech-tuned Bus Comp output.
+    // Editor reads this each tick to lerp the Bus Comp knob's fill colour
+    // between the music (coral) and dialog (teal) brand colours.
+    float getBusCompSpeechMix() const noexcept { return busCompSpeechMix.load (std::memory_order_relaxed); }
 
     bool  isBetaExpired()    const noexcept { return betaExpired.load (std::memory_order_relaxed); }
     void  refreshBetaExpiration() noexcept  { betaExpired.store (mkc::beta::isExpired(), std::memory_order_relaxed); }
@@ -66,7 +70,8 @@ private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 
     mkc::dsp::AgcLoop         leveler;
-    mkc::dsp::GlueCompressor  glue;
+    mkc::dsp::GlueCompressor  glue;          // music-tuned   (coral knob)
+    mkc::dsp::GlueCompressor  glueSpeech;    // speech-tuned  (sage knob)
     mkc::dsp::PopSaturator    pop;
     mkc::dsp::TruePeakLimiter limiter;
     mkc::dsp::LoudnessMeter   momentaryMeter;   // 400 ms — for the bouncing M readout
@@ -78,6 +83,30 @@ private:
     std::atomic<float> limiterGrDb  {0.0f};
     std::atomic<float> outputPeakDb {-100.0f};
     std::atomic<bool>  gateActive   {false};
+    // Smoothed crossfade weight (0 = music, 1 = speech). Updated by
+    // processInternal each block based on Dialog Bias engagement and the
+    // leveler's dialogSectionActive detector. Scratch buffer for the
+    // speech-tuned Bus Comp's parallel output, written every block.
+    std::atomic<float> busCompSpeechMix {0.0f};
+    float              busCompSpeechMixState {0.0f};   // audio-thread state for the ramp
+    // Low-pass filtered detector state used to spot music walk-ons during
+    // dialog sections. The audio path stays full-band; this is purely a
+    // sidechain to override the bias-driven crossfade. Walk-ons almost
+    // always have a big LF hit (kick/sub), and voice has minimal energy
+    // below ~80 Hz, so an LF surge above a slow-tracked baseline forces
+    // the Tandem Comp back to music mode regardless of bias state. Same
+    // 1-pole HPF coefficient form as elsewhere in the project, used here
+    // as a low-pass via direct EMA on the mid signal.
+    // Two-pole LPF state (cascade of two 1-pole stages) for the surge
+    // detector. 2-pole at 60 Hz gives 12 dB/oct rolloff, attenuating voice
+    // fundamentals (85-180 Hz) by 5-18 dB while passing kick/sub (50-80 Hz)
+    // cleanly. The 1-pole at 80 Hz that this replaced false-fired on loud
+    // syllables because its slope wasn't steep enough to reject male
+    // voice fundamentals.
+    float              busCompLfState1       {0.0f};
+    float              busCompLfState2       {0.0f};
+    float              busCompLfBaselineDb   {-50.0f}; // slow EMA of LP block peak
+    juce::AudioBuffer<float> speechScratch;            // parallel buffer for the speech comp
     std::atomic<bool>  betaExpired  {false};
     std::atomic<bool>  licensed     {false};
 
