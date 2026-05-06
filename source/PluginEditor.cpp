@@ -1243,8 +1243,8 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
     // Layout:
     //   Row 1 (5 cells, full-width AGC banner):
     //     Input Trim · Target LUFS · Range · Pull · Dialog Bias
-    //   Row 2 (left 2 cells continue AGC, right 3 cells are Everything
-    //          Else with its own banner):
+    //   Row 2 (left 2 cells continue AGC, right 3 cells are Vibe &
+    //          Limiter with its own banner):
     //     Speed · Gate || Tandem Comp · Lo Pop · True Peak
     //
     // The L-shape is drawn as one continuous panel (full row 1 + the
@@ -1324,7 +1324,7 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
         (void) row2BodyTop;
     }
 
-    // ── Everything Else panel (bottom-right) ────────────────────────────
+    // ── Vibe & Limiter panel (bottom-right) ─────────────────────────────
     {
         const float left  = (float) agcSplitX;
         const float top   = (float) (kKnobAreaY + rowH + kRowGap);
@@ -1339,7 +1339,7 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
         g.drawRect (body, 1.0f);
 
         drawBanner (juce::Rectangle<float> (left, top, w, (float) kHeaderBarH),
-                    "Everything Else", kCol_brandSage);
+                    "Vibe & Limiter", kCol_brandSage);
     }
 }
 
@@ -1412,7 +1412,7 @@ void StreamLevelerEditor::resized()
     //   Row 1: Input Trim · Target LUFS · Range · Pull · Dialog Bias
     //   Row 2: Speed · Gate || Tandem Comp · Lo Pop · True Peak
     // Speed and Gate continue the AGC group on row 2's left side; the
-    // remaining three knobs sit under the "Everything Else" banner.
+    // remaining three knobs sit under the "Vibe & Limiter" banner.
     juce::Slider* row1Knobs[5]  = { &inTrimKnob,    &targetKnob,    &rangeKnob, &depthKnob, &dialogBiasKnob };
     juce::Label*  row1Labels[5] = { &inTrimLbl,     &targetLbl,     &rangeLbl,  &depthLbl,  &dialogBiasLbl  };
     juce::Slider* row2Knobs[5]  = { &speedKnob,     &gateKnob,      &glueKnob,  &popKnob,   &ceilingKnob    };
