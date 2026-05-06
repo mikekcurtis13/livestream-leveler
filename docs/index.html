@@ -284,7 +284,7 @@
 </div>
 
 <div class="callout sage">
-  <p><strong>Color story.</strong> <span style="color:var(--coral)">Coral</span> = effort knobs (Target LUFS, Range, Speed, Pull, Lo Pop) and music-mode indicators. <span style="color:var(--sage)">Sage</span> = thresholds and dialog awareness (Gate, Dialog Bias, dialog-mode indicators). <span style="color:var(--tan)">Tan</span> = framing knobs that bracket the chain (Input Trim, Tandem Comp, True Peak). Tandem Comp's outer arc stays tan; the inner GR ring shifts coral → sage as the comp swaps between music and dialog tunings.</p>
+  <p><strong>Color story.</strong> <span style="color:var(--coral)">Coral</span> = effort knobs (Target LUFS, Range, Speed, Lo Pop) and music-mode indicators. <span style="color:var(--sage)">Sage</span> = thresholds and dialog awareness (Gate, Dialog Bias, dialog-mode indicators). <span style="color:var(--tan)">Tan</span> = framing knobs whose outer arc is neutral and whose inner disc carries live data (Input Trim, Range, Pull, Tandem Comp, True Peak). Most inner discs double as live meters — bidirectional AGC GR on Range and Pull (with white ticks marking each knob's cap), Tandem Comp GR with coral→sage colour tracking dialog modulation, limiter GR on True Peak. Lo Pop's inner disc lights up coral as you push the saturator. Gate flashes a small sage circle when the AGC is gated. Dialog Bias's inner disc fills sage with the live bias amount.</p>
 </div>
 
 <h2><span class="accent"></span>Set the plugin up to succeed</h2>
@@ -377,13 +377,14 @@
   </div>
 </div>
 
-<div class="control coral">
+<div class="control tan">
   <div class="label">
     <div class="name">Pull</div>
     <div class="range">0 to 10 · default 7</div>
   </div>
   <div class="body">
     <p>How forcefully the AGC pulls toward the target. Range is <em>how far</em> it can move; Pull is <em>how hard</em>. <strong>0</strong> floats freely; <strong>10</strong> locks tight. Default 7 (70%) handles most material — pull it down on dynamic music, push it up on conference/podcast feeds.</p>
+    <p>The inner disc fills bidirectionally with the AGC's live signed gain (sage clockwise = boost, coral counter-clockwise = cut). The white tick marks the user's cap (Pull × Range as a fraction of the AGC's full authority); fill rises to meet the tick when the AGC is using everything Pull has allowed.</p>
   </div>
 </div>
 

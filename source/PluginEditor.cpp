@@ -384,6 +384,28 @@ namespace
                 g.fillEllipse (cx - dotR, cy - dotR, dotR * 2.0f, dotR * 2.0f);
             }
 
+            // Optional saturation glow — radial coral gradient inside
+            // the centre disc, intensity proportional to the knob's
+            // saturation amount. Used by Lo Pop to give a "lighting up"
+            // visual as the user pushes the saturator harder.
+            if (props.contains ("saturationGlow"))
+            {
+                const float glow = juce::jlimit (0.0f, 1.0f,
+                    (float) (double) props["saturationGlow"]);
+                if (glow > 0.005f)
+                {
+                    const float glowR = innerR * 0.95f;
+                    juce::ColourGradient grad (
+                        kCol_brandCoral.withAlpha (juce::jmin (0.85f, glow * 0.85f + 0.05f)),
+                        cx, cy,
+                        kCol_brandCoral.withAlpha (0.0f),
+                        cx + glowR, cy,
+                        true);
+                    g.setGradientFill (grad);
+                    g.fillEllipse (cx - glowR, cy - glowR, glowR * 2.0f, glowR * 2.0f);
+                }
+            }
+
             // Dot indicator
             const float dotR = 2.5f;
             const float dr   = radius - 3.0f;
@@ -491,7 +513,7 @@ StreamLevelerEditor::StreamLevelerEditor (StreamLevelerProcessor& p)
 
     // Row 2 — Tweaks (perception + post-AGC processing)
     styleKnob (dialogBiasKnob, kCol_brandSage);
-    styleKnob (depthKnob,     kCol_brandCoral);
+    styleKnob (depthKnob,     kCol_brandTan);
     styleKnob (glueKnob,      kCol_brandTan);
     styleKnob (popKnob,       kCol_brandCoral);
     styleKnob (ceilingKnob,   kCol_brandTan);
@@ -1548,6 +1570,25 @@ void StreamLevelerEditor::timerCallback()
         currentGateDotActive = ga;
         gateKnob.getProperties().set ("gateActive", ga);
         gateKnob.repaint();
+    }
+
+    // Lo Pop inner-disc — radial coral gradient inside the centre disc
+    // that lights up progressively as the user pushes into the
+    // saturator. Tracks the knob value (0..10 → 0..1 normalised). At 0
+    // the disc is dark; at 10 it glows coral. The saturator's drive is
+    // already target-relative (post-AGC level into the shaper is the
+    // same regardless of LUFS target), so knob value is the natural
+    // proxy for "how hard the saturator is being pushed."
+    {
+        const float popKnobVal = proc.apvts.getRawParameterValue ("pop")->load();
+        const float popNorm    = juce::jlimit (0.0f, 1.0f, popKnobVal / 10.0f);
+
+        if (std::abs (popNorm - currentPopGlowNorm) > 0.01f)
+        {
+            currentPopGlowNorm = popNorm;
+            popKnob.getProperties().set ("saturationGlow", popNorm);
+            popKnob.repaint();
+        }
     }
 
     if (std::abs (l   - currentLufs)       > 0.05f

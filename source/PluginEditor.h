@@ -103,6 +103,11 @@ private:
     // knob lights when the AGC is gated.
     bool currentGateDotActive {false};
 
+    // Lo Pop knob inner-disc state. Coral radial gradient that scales
+    // with the knob value (0..1 normalised). Disc dark at 0, glows
+    // coral at 10.
+    float currentPopGlowNorm {0.0f};
+
     // Peak meter ballistics (display-only, run in timerCallback at 30 Hz).
     float peakHoldDb     {-24.0f};
     float peakHoldTimer  {0.0f};
