@@ -108,6 +108,14 @@ private:
     // coral at 10.
     float currentPopGlowNorm {0.0f};
 
+    // Target LUFS knob inner-ring state. Tan fill maps the LUFS scale
+    // to the inner ring; coral tick at user's target; teal tick at
+    // DBIAS line (target − Dialog Bias). Cached to threshold-guard
+    // property writes.
+    float currentTargetRingLufs   {-60.0f};
+    float currentTargetRingTarget {-14.0f};
+    float currentTargetRingDbias  {-21.0f};
+
     // Peak meter ballistics (display-only, run in timerCallback at 30 Hz).
     float peakHoldDb     {-24.0f};
     float peakHoldTimer  {0.0f};

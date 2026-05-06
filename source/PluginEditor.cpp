@@ -377,11 +377,80 @@ namespace
             // Optional gate-active indicator — small filled circle in
             // the centre disc that turns on when the AGC is gated. Used
             // by the Gate knob to mirror the LUFS bar's gate-active tint.
-            if (props.contains ("gateActive") && (bool) props["gateActive"])
+            // Read as int to avoid juce::var's `operator bool()` quirk
+            // (which can return whether the var is defined rather than
+            // the stored bool value depending on JUCE version).
+            if (props.contains ("gateActive") && (int) props["gateActive"] != 0)
             {
                 const float dotR = innerR * 0.42f;
                 g.setColour (kCol_gateBright.withAlpha (0.85f));
                 g.fillEllipse (cx - dotR, cy - dotR, dotR * 2.0f, dotR * 2.0f);
+            }
+
+            // Optional LUFS-bar inner ring — a smaller version of the main
+            // LUFS meter mapped onto the inner ring. Tan fill from the
+            // bottom of the visible arc up to the current LUFS value;
+            // coral tick marks the user's target; teal tick marks the
+            // DBIAS line (target − Dialog Bias). Used by Target LUFS so
+            // the user can see live LUFS, target, and DBIAS at a glance
+            // on the knob itself.
+            if (props.contains ("lufsValue"))
+            {
+                constexpr float kLufsBottomVal = -60.0f;
+                constexpr float kLufsTopVal    =   0.0f;
+                auto lufsToA = [&] (float lu)
+                {
+                    const float t = juce::jlimit (0.0f, 1.0f,
+                        (lu - kLufsBottomVal) / (kLufsTopVal - kLufsBottomVal));
+                    return ringStartA + t * (ringEndA - ringStartA);
+                };
+
+                // Track behind the fill — same faint white as other
+                // inner-ring meters, so the empty arc reads.
+                {
+                    juce::Path track;
+                    track.addCentredArc (cx, cy, ringR, ringR, 0.0f,
+                                         ringStartA, ringEndA, true);
+                    g.setColour (juce::Colour::fromFloatRGBA (1.0f, 1.0f, 1.0f, 0.05f));
+                    g.strokePath (track, juce::PathStrokeType (4.0f,
+                                                                juce::PathStrokeType::curved,
+                                                                juce::PathStrokeType::rounded));
+                }
+
+                const float lufsValue = (float) (double) props["lufsValue"];
+                if (lufsValue > kLufsBottomVal + 0.5f)
+                {
+                    const float currentA = lufsToA (lufsValue);
+                    juce::Path fill;
+                    fill.addCentredArc (cx, cy, ringR, ringR, 0.0f,
+                                         ringStartA, currentA, true);
+                    g.setColour (kCol_brandTan.withAlpha (0.85f));
+                    g.strokePath (fill, juce::PathStrokeType (4.0f,
+                                                               juce::PathStrokeType::curved,
+                                                               juce::PathStrokeType::rounded));
+                }
+
+                // Tick helper for the LUFS markers — same geometry as
+                // the bidirectional knob ticks, slightly longer for
+                // visibility against the tan fill.
+                constexpr float lufsTickLen = 5.0f;
+                auto drawLufsTick = [&] (float angle, juce::Colour c)
+                {
+                    const float ax = cx + ringR * std::cos (angle - juce::MathConstants<float>::halfPi);
+                    const float ay = cy + ringR * std::sin (angle - juce::MathConstants<float>::halfPi);
+                    const float bx = cx + (ringR + lufsTickLen) * std::cos (angle - juce::MathConstants<float>::halfPi);
+                    const float by = cy + (ringR + lufsTickLen) * std::sin (angle - juce::MathConstants<float>::halfPi);
+                    g.setColour (c);
+                    g.drawLine (ax, ay, bx, by, 1.6f);
+                };
+
+                if (props.contains ("lufsTarget"))
+                    drawLufsTick (lufsToA ((float) (double) props["lufsTarget"]),
+                                  kCol_brandCoral.withAlpha (0.9f));
+
+                if (props.contains ("lufsDbias"))
+                    drawLufsTick (lufsToA ((float) (double) props["lufsDbias"]),
+                                  kCol_peakMid.withAlpha (0.9f));
             }
 
             // Optional saturation glow — radial coral gradient inside
@@ -1564,12 +1633,40 @@ void StreamLevelerEditor::timerCallback()
 
     // Gate inner-disc — small filled sage circle that lights when the
     // AGC is gated, mirroring the LUFS bar's gate-active sage tint.
-    // Just a boolean property — the LookAndFeel paints the dot.
+    // Stored as int so the LookAndFeel's read-as-int comparison works
+    // regardless of juce::var's operator bool() behaviour.
     if (ga != currentGateDotActive)
     {
         currentGateDotActive = ga;
-        gateKnob.getProperties().set ("gateActive", ga);
+        gateKnob.getProperties().set ("gateActive", ga ? 1 : 0);
         gateKnob.repaint();
+    }
+
+    // Target LUFS inner ring — small version of the main LUFS bar
+    // mapped to the knob's inner disc. Tan fill from bottom of the
+    // arc up to current LUFS, coral tick at the user's target setting,
+    // teal tick at the DBIAS line (target − Dialog Bias). Gives an
+    // at-a-glance read of where the program currently sits relative to
+    // both anchors without scanning the meters column.
+    {
+        const float lufsTargetLine = tg;
+        const float dbiasLine      = tg - dbk;
+        // Use the short-term LUFS reading (already smoothed) — same
+        // signal that drives the main LUFS bar fill.
+        const float lufsValue      = l;
+
+        if (std::abs (lufsValue       - currentTargetRingLufs)   > 0.05f
+         || std::abs (lufsTargetLine  - currentTargetRingTarget) > 0.01f
+         || std::abs (dbiasLine       - currentTargetRingDbias)  > 0.01f)
+        {
+            currentTargetRingLufs   = lufsValue;
+            currentTargetRingTarget = lufsTargetLine;
+            currentTargetRingDbias  = dbiasLine;
+            targetKnob.getProperties().set ("lufsValue",  lufsValue);
+            targetKnob.getProperties().set ("lufsTarget", lufsTargetLine);
+            targetKnob.getProperties().set ("lufsDbias",  dbiasLine);
+            targetKnob.repaint();
+        }
     }
 
     // Lo Pop inner-disc — radial coral gradient that responds to the
