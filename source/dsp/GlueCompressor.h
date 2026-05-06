@@ -162,16 +162,16 @@ public:
         // and computed per-sample below, not a static function of amount.
         // Music tuning is front-loaded so even the lower half of the knob's
         // travel produces visible GR — typical post-AGC program peaks at
-        // -6 to -4 dBFS, so a -8.7 dBFS threshold at the default catches
-        // them continuously (~1–3 dB GR). Speech threshold sits 3 dB lower
-        // across the curve so syllabic content engages earlier — combined
-        // with the gentler ratio (2.5:1) and wider knee (8 dB), this lands
-        // as smooth leveling rather than peak grabbing.
-        //   Music  knob 0/3/5/10  : thr 0 (off) / -8.7 / -12.5 / -22 dBFS
-        //   Speech knob 0/3/5/10  : thr 0 (off) / -17.2 / -20 / -27 dBFS
+        // -6 to -4 dBFS, so a -7.7 dBFS threshold at the default catches
+        // them continuously (~1–3 dB GR). Speech threshold sits below the
+        // music curve so syllabic content engages earlier — combined with
+        // the gentler ratio (2.5:1) and wider knee (8 dB), this lands as
+        // smooth leveling rather than peak grabbing.
+        //   Music  knob 0/3/5/10  : thr 0 (off) / -7.7  / -11.5 / -21   dBFS
+        //   Speech knob 0/3/5/10  : thr 0 (off) / -14.7 / -17.5 / -24.5 dBFS
         // The short-circuit above already handles knob 0.
-        const float thrDb = speech ? (-13.0f - 14.0f * params.amount)
-                                    : (-3.0f - 19.0f * params.amount);
+        const float thrDb = speech ? (-10.5f - 14.0f * params.amount)
+                                    : ( -2.0f - 19.0f * params.amount);
 
         // Baseline lift: the "Glue character" — a small +1.5 dB persistent
         // lift once any meaningful amount is dialed in. Soft-ramps 0 → 1.5
