@@ -70,34 +70,35 @@ private:
     // brandTan; the inner disc fills bottom-up to show live gain
     // reduction, with colour lerping coral (music) → sage (dialog) on
     // currentBusCompMix. Both values cached to threshold-guard the
-    // property writes that drive the knob's repaint.
-    float currentBusCompMix    {0.0f};
-    float currentBusCompGrNorm {0.0f};
+    // property writes that drive the knob's repaint. Sentinel initials
+    // force first-tick writes so the ring renders even at idle.
+    float currentBusCompMix    {-1.0f};
+    float currentBusCompGrNorm {-1.0f};
 
     // Pull knob inner-disc state. Bidirectional fill (signed AGC GR);
     // white tick marks the user's Pull-of-Range cap (pullFrac * rangeFrac)
     // — the position the meter pegs at when AGC reaches its allowed reach.
-    float currentPullBoostNorm {0.0f};
-    float currentPullCutNorm   {0.0f};
-    float currentPullTickPos   {0.0f};
+    float currentPullBoostNorm {-1.0f};
+    float currentPullCutNorm   {-1.0f};
+    float currentPullTickPos   {-1.0f};
 
     // Range knob inner-disc state. Bidirectional — anchors at 12 o'clock
     // and fills CW (sage, boost) or CCW (coral, cut) based on the AGC's
     // signed GR, normalized against the AGC's absolute max authority on
     // each side (+15 dB boost / −24 dB cut at full Range). White tick
     // scales with the Range knob to mark the user's current cap.
-    float currentRangeBoostNorm {0.0f};
-    float currentRangeCutNorm   {0.0f};
-    float currentRangeTickPos   {0.0f};
+    float currentRangeBoostNorm {-1.0f};
+    float currentRangeCutNorm   {-1.0f};
+    float currentRangeTickPos   {-1.0f};
 
     // Dialog Bias knob inner-disc state. Magnitude meter, sage. Fill is
     // currentBias / userDialogBiasSetting (so full = your knob is fully
     // engaged right now).
-    float currentDbiasNorm {0.0f};
+    float currentDbiasNorm {-1.0f};
 
     // True Peak knob inner-disc state. Magnitude meter, coral. Fill is
     // currentLimiterGr / 12 dB.
-    float currentLimGrNorm {0.0f};
+    float currentLimGrNorm {-1.0f};
 
     // Gate knob inner-disc state. Boolean — sage filled circle on the
     // knob lights when the AGC is gated.
@@ -106,15 +107,18 @@ private:
     // Lo Pop knob inner-disc state. Coral radial gradient that scales
     // with the knob value (0..1 normalised). Disc dark at 0, glows
     // coral at 10.
-    float currentPopGlowNorm {0.0f};
+    float currentPopGlowNorm {-1.0f};
 
     // Target LUFS knob inner-ring state. Tan fill maps the LUFS scale
     // to the inner ring; coral tick at user's target; teal tick at
     // DBIAS line (target − Dialog Bias). Cached to threshold-guard
-    // property writes.
-    float currentTargetRingLufs   {-60.0f};
-    float currentTargetRingTarget {-14.0f};
-    float currentTargetRingDbias  {-21.0f};
+    // property writes. Initial sentinel values are far out-of-range
+    // so the first timer tick always writes the properties — even at
+    // silence with knobs at defaults — so the ring renders on first
+    // open instead of waiting for a value change.
+    float currentTargetRingLufs   {-999.0f};
+    float currentTargetRingTarget {-999.0f};
+    float currentTargetRingDbias  {-999.0f};
 
     // Peak meter ballistics (display-only, run in timerCallback at 30 Hz).
     float peakHoldDb     {-24.0f};
