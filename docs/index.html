@@ -284,7 +284,7 @@
 </div>
 
 <div class="callout sage">
-  <p><strong>Color story.</strong> <span style="color:var(--coral)">Coral</span> = effort knobs (Target LUFS, Range, Speed, Adherence, Lo Pop) and music-mode indicators. <span style="color:var(--sage)">Sage</span> = thresholds and dialog awareness (Gate, Dialog Bias, dialog-mode indicators). <span style="color:var(--tan)">Tan</span> = framing knobs that bracket the chain (Input Trim, Tandem Comp, True Peak). Tandem Comp's outer arc stays tan; the inner GR ring shifts coral → sage as the comp swaps between music and dialog tunings.</p>
+  <p><strong>Color story.</strong> <span style="color:var(--coral)">Coral</span> = effort knobs (Target LUFS, Range, Speed, Pull, Lo Pop) and music-mode indicators. <span style="color:var(--sage)">Sage</span> = thresholds and dialog awareness (Gate, Dialog Bias, dialog-mode indicators). <span style="color:var(--tan)">Tan</span> = framing knobs that bracket the chain (Input Trim, Tandem Comp, True Peak). Tandem Comp's outer arc stays tan; the inner GR ring shifts coral → sage as the comp swaps between music and dialog tunings.</p>
 </div>
 
 <h2><span class="accent"></span>Set the plugin up to succeed</h2>
@@ -358,6 +358,7 @@
   </div>
   <div class="body">
     <p>LUFS threshold below which the AGC stops chasing. Prevents the leveler from boosting silence and noise floors. The sage tint in the LUFS bar shows when the gate is active; drag the <strong>GATE</strong> marker to set it directly on the meter.</p>
+    <p style="font-size:14px;color:var(--dim);margin-top:8px;"><em>This is a safety net for silence, not a noise gate in the dynamics sense.</em> On most live program the input never gets quiet enough to trip it, so the gate sits idle by design. It only fires during dead silence between sets, comms drops, or pre-show — when you don't want the AGC pulling +12 dB on a noise floor.</p>
   </div>
 </div>
 
@@ -378,11 +379,11 @@
 
 <div class="control coral">
   <div class="label">
-    <div class="name">Adherence</div>
+    <div class="name">Pull</div>
     <div class="range">0 to 10 · default 7</div>
   </div>
   <div class="body">
-    <p>How rigidly the AGC sticks to the target. <strong>0</strong> floats freely; <strong>10</strong> locks tight. The default 7 (70%) handles most material — pull it down on dynamic music, push it up on conference/podcast feeds.</p>
+    <p>How forcefully the AGC pulls toward the target. Range is <em>how far</em> it can move; Pull is <em>how hard</em>. <strong>0</strong> floats freely; <strong>10</strong> locks tight. Default 7 (70%) handles most material — pull it down on dynamic music, push it up on conference/podcast feeds.</p>
   </div>
 </div>
 
@@ -408,6 +409,8 @@
   <div class="body">
     <p>Asymmetric saturator after Tandem Comp. Adds 2nd harmonic so the perceived bass survives translation to phones, laptops, and car dashboards that can't reproduce the fundamental — same psychoacoustic mechanism behind RBass / Maxx Bass / Renaissance Bass. The downstream limiter catches anything that overshoots, so this stage doesn't need its own peak ceiling.</p>
     <p><strong>0</strong> is fully bypassed. <strong>3</strong> (default) is a gentle 2nd-harmonic add that's transparent on voice. <strong>10</strong> is the maximum asymmetric shape — audible bass thickening, still clean on transients thanks to the internal 2× oversampling and bounded waveshaper.</p>
+    <p style="font-size:14px;color:var(--dim);margin-top:8px;"><em>Lo Pop is by design a tonal enhancement, not a transparent stage like the rest of the chain.</em> The 2nd harmonic of a 60–80 Hz fundamental lands at 120–160 Hz, which can mask the natural low-mid character of dense instruments (piano body, organ, low guitar) on ear-fatiguing material. If you hear the low mids feel weaker than expected, drop Lo Pop to 1–2 or 0 — the rest of the chain is unchanged.</p>
+    <p style="font-size:14px;color:var(--dim);margin-top:6px;">Saturation drive scales inversely with Target LUFS, so the relative shaping stays consistent regardless of where you've set the loudness target. The same Lo Pop value feels the same at −14 LUFS as it does at −8 LUFS.</p>
   </div>
 </div>
 

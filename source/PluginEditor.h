@@ -74,6 +74,21 @@ private:
     float currentBusCompMix    {0.0f};
     float currentBusCompGrNorm {0.0f};
 
+    // Pull knob inner-disc state. Mirrors the AGC's signed gain — disc
+    // fills bottom-up with magnitude proportional to |AGC GR|; colour
+    // tracks sign (teal-bright when boosting, brand coral when cutting).
+    // Cached for threshold-guarded property writes.
+    float currentPullGrNorm {0.0f};
+    bool  currentPullCutting {false};
+
+    // Range knob inner-disc state. Bidirectional — anchors at 12 o'clock
+    // and fills CW (sage, boost) or CCW (coral, cut) based on the AGC's
+    // signed GR, normalized against the AGC's max authority on each side
+    // (+12 dB boost / -24 dB cut at full Range). Tan ticks at the arc
+    // extents mark the absolute max.
+    float currentRangeBoostNorm {0.0f};
+    float currentRangeCutNorm   {0.0f};
+
     // Peak meter ballistics (display-only, run in timerCallback at 30 Hz).
     float peakHoldDb     {-24.0f};
     float peakHoldTimer  {0.0f};

@@ -469,10 +469,32 @@ public:
 
                 const float rawScore = modNorm * musicGate * centerWeight;
 
+                // Applause / broadband-noise detector. Applause crashes the
+                // score because it has very low speechFrac (broadband, not
+                // speech-band) AND high HF fraction (clapping clicks are
+                // HF-rich). Voice has speechFrac > 0.85 even when loud;
+                // music varies but rarely combines low speechFrac with
+                // sustained high HF energy. When this fires we FREEZE
+                // scoreEnv at its current value rather than releasing — so
+                // dialog applause moments don't drop DBIAS, and the comp
+                // stays in dialog character through the gap.
+                //
+                // Thresholds are first-pass; tune against beta recordings.
+                //   speechFrac < 0.45 : broadband, not speech-dominant
+                //   hiFrac     > 0.30 : HF-rich, applause-typical
+                //   ! gated           : actual energy is present
+                const float hiFrac = hiMs / std::max (bpMs + subMs + hiMs, 1.0e-12f);
+                const bool applauseLike = (! gated)
+                                       && (speechFrac < 0.45f)
+                                       && (hiFrac     > 0.30f);
+
                 // Score hold: instant attack, ~800 ms release smooths brief
-                // mod dips through inter-phrase pauses.
-                if (rawScore >= scoreEnv) scoreEnv = rawScore;
-                else                      scoreEnv = scoreRelCoef * scoreEnv + (1.0f - scoreRelCoef) * rawScore;
+                // mod dips through inter-phrase pauses. Applause freeze
+                // overrides the release so the score doesn't decay during
+                // detected applause moments.
+                if (rawScore >= scoreEnv)      scoreEnv = rawScore;
+                else if (applauseLike)         { /* hold scoreEnv — applause */ }
+                else                           scoreEnv = scoreRelCoef * scoreEnv + (1.0f - scoreRelCoef) * rawScore;
 
                 // Dialog-section detection. Once voice has been confidently
                 // detected for ~2 s, enter "dialog section" — and stay in it
@@ -715,8 +737,8 @@ public:
                 // enough to lift output to (effTarget − floorOffsetLU).
                 // Uses full params.depth (not bedness-suppressed) so the
                 // floor actually pulls — bedness was the thing dragging
-                // dialog way below intent. Adherence still applies via
-                // params.depth, so users at low Adherence get a softer floor.
+                // dialog way below intent. Pull still applies via
+                // params.depth, so users at low Pull get a softer floor.
                 //
                 // v0.4: floor offset is HF-presence-modulated.
                 //   intimate (HF ~0.03)  → 3 LU offset → MORE lift

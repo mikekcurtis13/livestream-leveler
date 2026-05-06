@@ -36,7 +36,10 @@ class PopSaturator
 public:
     struct Params
     {
-        float amount = 0.0f;   // 0..1; 0 = effective bypass
+        float amount     = 0.0f;     // 0..1; 0 = effective bypass
+        float targetLufs = -14.0f;   // post-AGC LUFS target — saturation drive
+                                     // scales inversely so the relative
+                                     // shaping stays consistent across targets
     };
 
     void prepare (double sampleRate, int numChannels)
@@ -87,11 +90,28 @@ public:
         const float asymPad    = 1.0f + 9.0f * (1.0f - params.amount);
         const float invAsymPad = 1.0f / asymPad;
 
+        // Target-relative drive scaling. Reference is −14 LUFS — at that
+        // target driveScale = 1.0 and the saturator behaves as before.
+        // At hotter targets (−10, −8) the post-AGC program is louder, so
+        // without this scaling the same "amount" knob hits the shaper's
+        // nonlinear region harder and produces more distortion. driveScale
+        // pre-attenuates the input into the shaper to match the −14 LUFS
+        // operating point; invDriveScale post-amplifies the residue so
+        // the final shaped contribution sits at the actual program level.
+        // Net: the user feels the same relative saturation at any target.
+        constexpr float kReferenceLufs = -14.0f;
+        const float headroomFromRef    = kReferenceLufs - params.targetLufs;   // <0 hotter, >0 quieter
+        const float driveScale    = std::exp (0.11512925465f * headroomFromRef);
+        const float invDriveScale = 1.0f / driveScale;
+
         for (int n = 0; n < numSamples; ++n)
         {
             for (int ch = 0; ch < nch; ++ch)
             {
-                const float drySample = io[ch][n];
+                // Pre-scale into the saturator's −14 LUFS-equivalent
+                // operating point. The dry path still sees the original
+                // input level via the post-scale below.
+                const float drySample = io[ch][n] * driveScale;
 
                 // 2x oversampling: synthesise a half-step sample via the
                 // same 4-tap interpolator Density2 uses. Coefficient
@@ -147,7 +167,12 @@ public:
                 dcLp[ch] += dcCoef * (diffSum - dcLp[ch]);
                 const float diffSumDcBlocked = diffSum - dcLp[ch];
 
-                io[ch][n] = drySample + diffSumDcBlocked;
+                // Post-scale the entire saturated signal back to the
+                // original level. drySample passes through unchanged
+                // (drySample * invDriveScale = io_orig), and the residue
+                // gets amplified by invDriveScale to land at the actual
+                // program level rather than the −14 LUFS-equivalent level.
+                io[ch][n] = (drySample + diffSumDcBlocked) * invDriveScale;
             }
         }
     }

@@ -88,7 +88,17 @@ public:
         auto osBlock = os->processSamplesUp (bbBlock);
 
         const int   osN     = (int) osBlock.getNumSamples();
-        const float ceiling = std::exp (0.11512925465f * params.ceilingDb);
+        // Safety margin for downsample filter ripple. The 4× equiripple
+        // half-band FIR has small passband overshoot (~0.05–0.1 dB) that
+        // can let discrete-sample peaks at the project rate land slightly
+        // above the ISP-domain clamp. Internal ceiling sits 0.1 dB below
+        // the user-set value so post-downsample peaks land at the ceiling
+        // (or below) on actual renders. Empirical: Reaper renders at
+        // user ceiling −1.0 dBTP previously read −0.9 dBFS; with this
+        // margin they read ~−1.0 dBFS.
+        constexpr float kCeilingSafetyMarginDb = 0.1f;
+        const float ceiling = std::exp (0.11512925465f
+                                        * (params.ceilingDb - kCeilingSafetyMarginDb));
         float       maxGrDb = 0.0f;
 
         for (int i = 0; i < osN; ++i)

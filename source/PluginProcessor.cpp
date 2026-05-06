@@ -10,7 +10,7 @@ namespace
     constexpr auto pMaxGain    = "maxGain";   // legacy: kept in APVTS for state compat; superseded by agcRange
     constexpr auto pMaxCut     = "maxCut";    // legacy: kept in APVTS for state compat; superseded by agcRange
     constexpr auto pAgcRange   = "agcRange";  // single bipolar-magnitude replacement for the two above
-    constexpr auto pDepth      = "depth";     // displayed as "Pressure" — id kept for state compat
+    constexpr auto pDepth      = "depth";     // displayed as "Pull" (was "Pressure" / "Adherence") — id kept for state compat
     constexpr auto pDialogBias = "voiceBias";  // displayed as "Dialog Bias" in v0.3+; id kept for state compat
     constexpr auto pCeiling    = "ceiling";
     constexpr auto pOutTrim    = "outTrim";   // legacy: kept in APVTS for state compat; no UI
@@ -122,7 +122,7 @@ StreamLevelerProcessor::createLayout()
             })));
 
     layout.add (std::make_unique<FParam>(
-        juce::ParameterID { pDepth, 1 }, "Adherence",
+        juce::ParameterID { pDepth, 1 }, "Pull",
         juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 7.0f));
 
     layout.add (std::make_unique<FParam>(
@@ -138,7 +138,7 @@ StreamLevelerProcessor::createLayout()
         juce::NormalisableRange<float>(-12.0f, 12.0f, 0.1f), 0.0f));
 
     // Glue — one-knob broadcast comp between AGC and limiter. Knob reads
-    // 0..10 (matches Speed / Adherence / Dialog Bias visual scale); default
+    // 0..10 (matches Speed / Pull / Dialog Bias visual scale); default
     // 3.0 ≈ 30% strength, conservative — ~0.5–1 dB avg GR on dense program,
     // transparent on sparse/voice. DSP normalizes to 0..1 internally.
     layout.add (std::make_unique<FParam>(
@@ -338,8 +338,9 @@ void StreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, 
     lp.maxBoostDb = agcRange * 1.5f;
     lp.maxCutDb   = agcRange * 2.4f;
     lp.gateLufs   = gateLufs;
-    // Adherence 0..10 → depth 0.0..1.0 (linear). Knob displays "8.0 (80%)" at
-    // default, which matches a literal depth of 0.80.
+    // Pull 0..10 → depth 0.0..1.0 (linear). Knob displays "8.0 (80%)" at
+    // default, which matches a literal depth of 0.80. Internal param ID
+    // remains "depth" for state compatibility with older presets.
     lp.depth      = juce::jlimit (0.0f, 1.0f, depth * 0.1f);
     lp.dialogBias = dialogBias;           // 0..10 LU offset directly (= max bias amount)
     leveler.setParams (lp);
@@ -352,7 +353,10 @@ void StreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, 
     const float busCompAmt01 = juce::jlimit (0.0f, 1.0f, glueAmt * 0.1f);
 
     mkc::dsp::PopSaturator::Params pp;
-    pp.amount = juce::jlimit (0.0f, 1.0f, popAmt * 0.1f);
+    pp.amount     = juce::jlimit (0.0f, 1.0f, popAmt * 0.1f);
+    pp.targetLufs = target;   // saturation drive scales inversely with target
+                              // so relative shaping stays consistent across
+                              // LUFS targets (no extra distortion at hot targets)
     pop.setParams (pp);
 
     mkc::dsp::TruePeakLimiter::Params tpl;

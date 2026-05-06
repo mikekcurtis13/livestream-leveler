@@ -236,23 +236,30 @@ namespace
             g.drawEllipse (cx - (innerR - 1.0f), cy - (innerR - 1.0f),
                            (innerR - 1.0f) * 2.0f, (innerR - 1.0f) * 2.0f, 1.0f);
 
-            // Optional GR meter ring around the center disc. Used by the
-            // Tandem Comp knob to show live gain reduction with a colour
-            // that tracks which algorithm is currently dominating (coral
-            // for music-tuned, sage for dialog-tuned). Geometry matches
-            // the outer rotary arc — sweep starts at 7:30 and ends at
-            // 4:30 with the gap at the bottom — so the inner GR ring
-            // reads as a visual "twin" of the outer knob arc. A full
-            // sweep = full GR (6 dB ceiling, see timerCallback()).
+            // Optional GR meter ring around the center disc.
+            //
+            // Mode 1 — bottom-up magnitude fill ("grAmount" property).
+            // Used by Tandem Comp and Pull. Single direction, color from
+            // "grColour". A full sweep represents the meter's ceiling.
+            //
+            // Mode 2 — bidirectional signed fill ("grAmountBoost" +
+            // "grAmountCut" properties). Used by Range. Anchors at
+            // 12 o'clock (centre of the visible arc); CW = sage (boost),
+            // CCW = coral (cut). Tan ticks at the absolute extents mark
+            // the maximum AGC authority at full Range.
             const auto& props = slider.getProperties();
-            if (props.contains ("grAmount"))
+            const float ringR = innerR + 4.0f;
+            const float ringStartA = startAngle + juce::MathConstants<float>::halfPi;
+            const float ringEndA   = endAngle   + juce::MathConstants<float>::halfPi;
+
+            const bool bidirectional = props.contains ("grAmountBoost")
+                                    || props.contains ("grAmountCut");
+
+            if (props.contains ("grAmount") && ! bidirectional)
             {
                 const float grNorm = juce::jlimit (0.0f, 1.0f,
                                                    (float) (double) props["grAmount"]);
 
-                const float ringR = innerR + 4.0f;
-                const float ringStartA = startAngle + juce::MathConstants<float>::halfPi;
-                const float ringEndA   = endAngle   + juce::MathConstants<float>::halfPi;
                 const float ringValueA = ringStartA + grNorm * (ringEndA - ringStartA);
 
                 // Track (faint white) — drawn always so the empty ring
@@ -279,6 +286,81 @@ namespace
                     g.strokePath (fill, juce::PathStrokeType (4.0f,
                                                                juce::PathStrokeType::curved,
                                                                juce::PathStrokeType::rounded));
+                }
+            }
+            else if (bidirectional)
+            {
+                const float grBoost = juce::jlimit (0.0f, 1.0f,
+                    props.contains ("grAmountBoost")
+                        ? (float) (double) props["grAmountBoost"] : 0.0f);
+                const float grCut = juce::jlimit (0.0f, 1.0f,
+                    props.contains ("grAmountCut")
+                        ? (float) (double) props["grAmountCut"] : 0.0f);
+
+                // Centre of the visible arc — 12 o'clock — is the midpoint
+                // between ringStartA (7:30) and ringEndA (4:30).
+                const float ringCentreA = 0.5f * (ringStartA + ringEndA);
+                const float halfSweep   = 0.5f * (ringEndA - ringStartA);
+
+                // Track behind both halves so the empty arc shape reads.
+                {
+                    juce::Path track;
+                    track.addCentredArc (cx, cy, ringR, ringR, 0.0f,
+                                         ringStartA, ringEndA, true);
+                    g.setColour (juce::Colour::fromFloatRGBA (1.0f, 1.0f, 1.0f, 0.05f));
+                    g.strokePath (track, juce::PathStrokeType (4.0f,
+                                                                juce::PathStrokeType::curved,
+                                                                juce::PathStrokeType::rounded));
+                }
+
+                // Boost (CW from centre) — sage.
+                if (grBoost > 0.005f)
+                {
+                    const float endA = ringCentreA + grBoost * halfSweep;
+                    juce::Path fill;
+                    fill.addCentredArc (cx, cy, ringR, ringR, 0.0f,
+                                         ringCentreA, endA, true);
+                    g.setColour (juce::Colour::fromString (
+                        props.contains ("grColourBoost")
+                            ? props["grColourBoost"].toString()
+                            : juce::String ("ff83ada3")));   // brand sage
+                    g.strokePath (fill, juce::PathStrokeType (4.0f,
+                                                               juce::PathStrokeType::curved,
+                                                               juce::PathStrokeType::rounded));
+                }
+
+                // Cut (CCW from centre) — coral.
+                if (grCut > 0.005f)
+                {
+                    const float endA = ringCentreA - grCut * halfSweep;
+                    juce::Path fill;
+                    fill.addCentredArc (cx, cy, ringR, ringR, 0.0f,
+                                         endA, ringCentreA, true);
+                    g.setColour (juce::Colour::fromString (
+                        props.contains ("grColourCut")
+                            ? props["grColourCut"].toString()
+                            : juce::String ("ffe55a53")));   // brand coral
+                    g.strokePath (fill, juce::PathStrokeType (4.0f,
+                                                               juce::PathStrokeType::curved,
+                                                               juce::PathStrokeType::rounded));
+                }
+
+                // Tick marks at the absolute extents — mark the AGC's
+                // maximum authority at full Range. Tan with moderate
+                // alpha so they read without competing with the live fill.
+                {
+                    g.setColour (kCol_brandTan.withAlpha (0.6f));
+                    constexpr float tickLen = 4.0f;
+                    auto drawTick = [&] (float angle)
+                    {
+                        const float ax = cx + ringR * std::cos (angle - juce::MathConstants<float>::halfPi);
+                        const float ay = cy + ringR * std::sin (angle - juce::MathConstants<float>::halfPi);
+                        const float bx = cx + (ringR + tickLen) * std::cos (angle - juce::MathConstants<float>::halfPi);
+                        const float by = cy + (ringR + tickLen) * std::sin (angle - juce::MathConstants<float>::halfPi);
+                        g.drawLine (ax, ay, bx, by, 1.2f);
+                    };
+                    drawTick (ringStartA);   // cut max (7:30)
+                    drawTick (ringEndA);     // boost max (4:30)
                 }
             }
 
@@ -422,7 +504,14 @@ StreamLevelerEditor::StreamLevelerEditor (StreamLevelerProcessor& p)
     // the parent's paint() returns, so the pill is guaranteed to render
     // over the rotary regardless of LookAndFeel implementation. Bounds
     // become slider-local in resized() below.
+    //
+    // setAlwaysOnTop ensures the pill stays at the top of the slider's
+    // z-order even if the slider's internal text-box label or any future
+    // child gets added after this point. Without it, the pill was
+    // invisible in v0.6.x — likely because the slider's internal
+    // children re-ordered after our addAndMakeVisible.
     glueKnob.addAndMakeVisible (*tandemModeButton);
+    tandemModeButton->setAlwaysOnTop (true);
 
     // Audio I/O button — only meaningful when running as the standalone
     // .app. In hosted plugin builds the host owns the audio pipeline.
@@ -449,7 +538,7 @@ StreamLevelerEditor::StreamLevelerEditor (StreamLevelerProcessor& p)
     styleLabel (gateLbl,      "Gate");
 
     styleLabel (dialogBiasLbl, "Dialog Bias");
-    styleLabel (depthLbl,     "Adherence");
+    styleLabel (depthLbl,     "Pull");
     styleLabel (glueLbl,      "Tandem Comp");
     styleLabel (popLbl,       "Lo Pop");
     styleLabel (ceilingLbl,   "True Peak");
@@ -1332,6 +1421,67 @@ void StreamLevelerEditor::timerCallback()
             glueKnob.getProperties().set ("grAmount", grNorm);
             glueKnob.getProperties().set ("grColour", col.toString());
             glueKnob.repaint();
+        }
+    }
+
+    // Pull knob inner-disc GR meter — mirrors the AGC's signed gain.
+    // Reuses the same drawRotarySlider "grAmount + grColour" properties
+    // that the Tandem Comp knob uses; LookAndFeel paints the inner ring
+    // with magnitude and colour from these properties. Higher Pull
+    // settings drive the AGC harder on the same content, so the disc
+    // fill grows with engagement — gives the user direct visual
+    // feedback that Pull is doing something.
+    //
+    // AGC.process() returns lastGrDb = -gainDb, so:
+    //   lvlGr > 0  → AGC is cutting   → coral (matches AGC bar)
+    //   lvlGr < 0  → AGC is boosting  → sage  (matches AGC bar)
+    // Magnitude scaled to a 12 dB visual ceiling (matches the Range
+    // knob's authority of +12/-24 dB; using +12 ceiling means cuts can
+    // peg the meter on heavy content, which is a useful visual signal).
+    {
+        const float lvlGr  = proc.getLevelerGrDb();
+        const bool  cutting = (lvlGr > 0.0f);
+        constexpr float kPullGrCeilingDb = 12.0f;
+        const float pullGrNorm = juce::jlimit (0.0f, 1.0f,
+                                               std::abs (lvlGr) / kPullGrCeilingDb);
+
+        if (std::abs (pullGrNorm - currentPullGrNorm) > 0.01f
+         || cutting != currentPullCutting)
+        {
+            currentPullGrNorm  = pullGrNorm;
+            currentPullCutting = cutting;
+            const auto col = cutting ? kCol_brandCoral : kCol_brandSage;
+            depthKnob.getProperties().set ("grAmount", pullGrNorm);
+            depthKnob.getProperties().set ("grColour", col.toString());
+            depthKnob.repaint();
+        }
+    }
+
+    // Range knob inner-disc — bidirectional GR meter. Anchors at the
+    // top of the visible arc (12 o'clock) and fills clockwise (sage,
+    // boost) or counter-clockwise (coral, cut) based on the AGC's
+    // signed GR. Each side normalises against the AGC's max authority
+    // on that side: +12 dB boost / -24 dB cut at full Range. Tan ticks
+    // at the arc extents mark those absolute maxima — the visible
+    // ring is "how much of the AGC's allowed reach is currently in
+    // use, by direction."
+    {
+        const float lvlGr = proc.getLevelerGrDb();   // +cut, -boost
+        constexpr float kMaxBoostDb = 12.0f;
+        constexpr float kMaxCutDb   = 24.0f;
+        const float boostNorm = juce::jlimit (0.0f, 1.0f,
+                                              std::max (-lvlGr, 0.0f) / kMaxBoostDb);
+        const float cutNorm   = juce::jlimit (0.0f, 1.0f,
+                                              std::max ( lvlGr, 0.0f) / kMaxCutDb);
+
+        if (std::abs (boostNorm - currentRangeBoostNorm) > 0.01f
+         || std::abs (cutNorm   - currentRangeCutNorm)   > 0.01f)
+        {
+            currentRangeBoostNorm = boostNorm;
+            currentRangeCutNorm   = cutNorm;
+            rangeKnob.getProperties().set ("grAmountBoost", boostNorm);
+            rangeKnob.getProperties().set ("grAmountCut",   cutNorm);
+            rangeKnob.repaint();
         }
     }
 
