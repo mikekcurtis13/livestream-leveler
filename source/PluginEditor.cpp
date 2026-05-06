@@ -374,16 +374,23 @@ namespace
                 }
             }
 
-            // Optional gate-active indicator — small filled circle in
-            // the centre disc that turns on when the AGC is gated. Used
-            // by the Gate knob to mirror the LUFS bar's gate-active tint.
-            // Read as int to avoid juce::var's `operator bool()` quirk
-            // (which can return whether the var is defined rather than
-            // the stored bool value depending on JUCE version).
+            // Optional gate-active indicator — soft sage gradient in the
+            // centre disc that turns on when the AGC is gated. Mirrors
+            // the LUFS bar's gate-active tint with the same gradient
+            // softness as the Lo Pop saturation glow. Read as int to
+            // avoid juce::var's `operator bool()` quirk (which can
+            // return whether the var is defined rather than the stored
+            // bool value depending on JUCE version).
             if (props.contains ("gateActive") && (int) props["gateActive"] != 0)
             {
-                const float dotR = innerR * 0.42f;
-                g.setColour (kCol_gateBright.withAlpha (0.85f));
+                const float dotR = innerR * 0.65f;
+                juce::ColourGradient grad (
+                    kCol_gateBright.withAlpha (0.80f),
+                    cx, cy,
+                    kCol_gateBright.withAlpha (0.0f),
+                    cx + dotR, cy,
+                    true);
+                g.setGradientFill (grad);
                 g.fillEllipse (cx - dotR, cy - dotR, dotR * 2.0f, dotR * 2.0f);
             }
 
