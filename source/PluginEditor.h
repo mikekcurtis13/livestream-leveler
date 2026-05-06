@@ -74,20 +74,34 @@ private:
     float currentBusCompMix    {0.0f};
     float currentBusCompGrNorm {0.0f};
 
-    // Pull knob inner-disc state. Mirrors the AGC's signed gain — disc
-    // fills bottom-up with magnitude proportional to |AGC GR|; colour
-    // tracks sign (teal-bright when boosting, brand coral when cutting).
-    // Cached for threshold-guarded property writes.
-    float currentPullGrNorm {0.0f};
-    bool  currentPullCutting {false};
+    // Pull knob inner-disc state. Bidirectional fill (signed AGC GR);
+    // white tick marks the user's Pull-of-Range cap (pullFrac * rangeFrac)
+    // — the position the meter pegs at when AGC reaches its allowed reach.
+    float currentPullBoostNorm {0.0f};
+    float currentPullCutNorm   {0.0f};
+    float currentPullTickPos   {0.0f};
 
     // Range knob inner-disc state. Bidirectional — anchors at 12 o'clock
     // and fills CW (sage, boost) or CCW (coral, cut) based on the AGC's
-    // signed GR, normalized against the AGC's max authority on each side
-    // (+12 dB boost / -24 dB cut at full Range). Tan ticks at the arc
-    // extents mark the absolute max.
+    // signed GR, normalized against the AGC's absolute max authority on
+    // each side (+15 dB boost / −24 dB cut at full Range). White tick
+    // scales with the Range knob to mark the user's current cap.
     float currentRangeBoostNorm {0.0f};
     float currentRangeCutNorm   {0.0f};
+    float currentRangeTickPos   {0.0f};
+
+    // Dialog Bias knob inner-disc state. Magnitude meter, sage. Fill is
+    // currentBias / userDialogBiasSetting (so full = your knob is fully
+    // engaged right now).
+    float currentDbiasNorm {0.0f};
+
+    // True Peak knob inner-disc state. Magnitude meter, coral. Fill is
+    // currentLimiterGr / 12 dB.
+    float currentLimGrNorm {0.0f};
+
+    // Gate knob inner-disc state. Boolean — sage filled circle on the
+    // knob lights when the AGC is gated.
+    bool currentGateDotActive {false};
 
     // Peak meter ballistics (display-only, run in timerCallback at 30 Hz).
     float peakHoldDb     {-24.0f};

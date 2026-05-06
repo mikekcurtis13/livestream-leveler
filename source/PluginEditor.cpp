@@ -345,11 +345,21 @@ namespace
                                                                juce::PathStrokeType::rounded));
                 }
 
-                // Tick marks at the absolute extents — mark the AGC's
-                // maximum authority at full Range. Tan with moderate
-                // alpha so they read without competing with the live fill.
+                // Tick marks scale with the knob's authority. Position is
+                // sent in via "tickPosBoost" / "tickPosCut" properties as
+                // a 0..1 fraction of the half-sweep (defaults to 1.0 if
+                // unset, i.e. full extent). White with moderate alpha.
                 {
-                    g.setColour (kCol_brandTan.withAlpha (0.6f));
+                    const float tickPosBoost = props.contains ("tickPosBoost")
+                        ? juce::jlimit (0.0f, 1.0f, (float) (double) props["tickPosBoost"])
+                        : 1.0f;
+                    const float tickPosCut   = props.contains ("tickPosCut")
+                        ? juce::jlimit (0.0f, 1.0f, (float) (double) props["tickPosCut"])
+                        : 1.0f;
+                    const float boostTickA = ringCentreA + tickPosBoost * halfSweep;
+                    const float cutTickA   = ringCentreA - tickPosCut   * halfSweep;
+
+                    g.setColour (juce::Colours::white.withAlpha (0.55f));
                     constexpr float tickLen = 4.0f;
                     auto drawTick = [&] (float angle)
                     {
@@ -359,9 +369,19 @@ namespace
                         const float by = cy + (ringR + tickLen) * std::sin (angle - juce::MathConstants<float>::halfPi);
                         g.drawLine (ax, ay, bx, by, 1.2f);
                     };
-                    drawTick (ringStartA);   // cut max (7:30)
-                    drawTick (ringEndA);     // boost max (4:30)
+                    if (tickPosBoost > 0.005f) drawTick (boostTickA);
+                    if (tickPosCut   > 0.005f) drawTick (cutTickA);
                 }
+            }
+
+            // Optional gate-active indicator — small filled circle in
+            // the centre disc that turns on when the AGC is gated. Used
+            // by the Gate knob to mirror the LUFS bar's gate-active tint.
+            if (props.contains ("gateActive") && (bool) props["gateActive"])
+            {
+                const float dotR = innerR * 0.42f;
+                g.setColour (kCol_gateBright.withAlpha (0.85f));
+                g.fillEllipse (cx - dotR, cy - dotR, dotR * 2.0f, dotR * 2.0f);
             }
 
             // Dot indicator
@@ -1424,65 +1444,110 @@ void StreamLevelerEditor::timerCallback()
         }
     }
 
-    // Pull knob inner-disc GR meter — mirrors the AGC's signed gain.
-    // Reuses the same drawRotarySlider "grAmount + grColour" properties
-    // that the Tandem Comp knob uses; LookAndFeel paints the inner ring
-    // with magnitude and colour from these properties. Higher Pull
-    // settings drive the AGC harder on the same content, so the disc
-    // fill grows with engagement — gives the user direct visual
-    // feedback that Pull is doing something.
+    // Bidirectional AGC-GR meters on Pull and Range. Both knobs share
+    // the same fill normalisation (against the AGC's absolute max
+    // authority on each side: +15 dB boost / −24 dB cut at full Range
+    // — values match the processor's lp.maxBoostDb = ar*1.5 and
+    // lp.maxCutDb = ar*2.4 mapping). What differs is the WHITE TICK
+    // position: Range's tick marks the user's Range cap; Pull's tick
+    // marks the user's Pull-of-Range cap. When AGC is pegged at its
+    // current allowed reach, the fill rises to meet the tick.
     //
-    // AGC.process() returns lastGrDb = -gainDb, so:
-    //   lvlGr > 0  → AGC is cutting   → coral (matches AGC bar)
-    //   lvlGr < 0  → AGC is boosting  → sage  (matches AGC bar)
-    // Magnitude scaled to a 12 dB visual ceiling (matches the Range
-    // knob's authority of +12/-24 dB; using +12 ceiling means cuts can
-    // peg the meter on heavy content, which is a useful visual signal).
+    //   Range tick boost = ar/10                        (Range's cap on absolute)
+    //   Range tick cut   = ar/10
+    //   Pull  tick boost = pullSetting/10 * ar/10        (Pull's cap inside Range)
+    //   Pull  tick cut   = pullSetting/10 * ar/10
     {
-        const float lvlGr  = proc.getLevelerGrDb();
-        const bool  cutting = (lvlGr > 0.0f);
-        constexpr float kPullGrCeilingDb = 12.0f;
-        const float pullGrNorm = juce::jlimit (0.0f, 1.0f,
-                                               std::abs (lvlGr) / kPullGrCeilingDb);
+        const float lvlGr      = proc.getLevelerGrDb();          // +cut, -boost
+        const float pullSetting = proc.apvts.getRawParameterValue ("depth")->load();   // 0..10
+        constexpr float kMaxBoostDb = 15.0f;   // ar*1.5 at ar=10
+        constexpr float kMaxCutDb   = 24.0f;   // ar*2.4 at ar=10
 
-        if (std::abs (pullGrNorm - currentPullGrNorm) > 0.01f
-         || cutting != currentPullCutting)
-        {
-            currentPullGrNorm  = pullGrNorm;
-            currentPullCutting = cutting;
-            const auto col = cutting ? kCol_brandCoral : kCol_brandSage;
-            depthKnob.getProperties().set ("grAmount", pullGrNorm);
-            depthKnob.getProperties().set ("grColour", col.toString());
-            depthKnob.repaint();
-        }
-    }
-
-    // Range knob inner-disc — bidirectional GR meter. Anchors at the
-    // top of the visible arc (12 o'clock) and fills clockwise (sage,
-    // boost) or counter-clockwise (coral, cut) based on the AGC's
-    // signed GR. Each side normalises against the AGC's max authority
-    // on that side: +12 dB boost / -24 dB cut at full Range. Tan ticks
-    // at the arc extents mark those absolute maxima — the visible
-    // ring is "how much of the AGC's allowed reach is currently in
-    // use, by direction."
-    {
-        const float lvlGr = proc.getLevelerGrDb();   // +cut, -boost
-        constexpr float kMaxBoostDb = 12.0f;
-        constexpr float kMaxCutDb   = 24.0f;
         const float boostNorm = juce::jlimit (0.0f, 1.0f,
                                               std::max (-lvlGr, 0.0f) / kMaxBoostDb);
         const float cutNorm   = juce::jlimit (0.0f, 1.0f,
                                               std::max ( lvlGr, 0.0f) / kMaxCutDb);
 
+        const float rangeFrac = juce::jlimit (0.0f, 1.0f, ar / 10.0f);
+        const float pullFrac  = juce::jlimit (0.0f, 1.0f, pullSetting / 10.0f);
+        const float pullTick  = pullFrac * rangeFrac;
+
+        // Range knob — fill + tick at rangeFrac (scales with Range knob).
         if (std::abs (boostNorm - currentRangeBoostNorm) > 0.01f
-         || std::abs (cutNorm   - currentRangeCutNorm)   > 0.01f)
+         || std::abs (cutNorm   - currentRangeCutNorm)   > 0.01f
+         || std::abs (rangeFrac - currentRangeTickPos)   > 0.01f)
         {
             currentRangeBoostNorm = boostNorm;
             currentRangeCutNorm   = cutNorm;
+            currentRangeTickPos   = rangeFrac;
             rangeKnob.getProperties().set ("grAmountBoost", boostNorm);
             rangeKnob.getProperties().set ("grAmountCut",   cutNorm);
+            rangeKnob.getProperties().set ("tickPosBoost",  rangeFrac);
+            rangeKnob.getProperties().set ("tickPosCut",    rangeFrac);
             rangeKnob.repaint();
         }
+
+        // Pull knob — fill + tick at pullFrac * rangeFrac. Same fill data
+        // as Range; the difference is the tick position (Pull's cap inside
+        // Range's cap). When Pull is at the same value as Range, the two
+        // ticks align.
+        if (std::abs (boostNorm - currentPullBoostNorm) > 0.01f
+         || std::abs (cutNorm   - currentPullCutNorm)   > 0.01f
+         || std::abs (pullTick  - currentPullTickPos)   > 0.01f)
+        {
+            currentPullBoostNorm = boostNorm;
+            currentPullCutNorm   = cutNorm;
+            currentPullTickPos   = pullTick;
+            depthKnob.getProperties().set ("grAmountBoost", boostNorm);
+            depthKnob.getProperties().set ("grAmountCut",   cutNorm);
+            depthKnob.getProperties().set ("tickPosBoost",  pullTick);
+            depthKnob.getProperties().set ("tickPosCut",    pullTick);
+            depthKnob.repaint();
+        }
+    }
+
+    // Dialog Bias inner-disc — magnitude meter showing the live bias
+    // amount being applied. Sage colour (matches the knob's theme).
+    // Normalised against the user's Dialog Bias setting (so a "full"
+    // disc means "your knob value is fully engaged right now"). When
+    // Dialog Bias is set to 0, the disc is dark.
+    {
+        const float biasMag    = std::max (vb, 0.0f);
+        const float biasCeil   = std::max (dbk, 0.1f);   // avoid /0
+        const float biasNorm   = juce::jlimit (0.0f, 1.0f, biasMag / biasCeil);
+
+        if (std::abs (biasNorm - currentDbiasNorm) > 0.01f)
+        {
+            currentDbiasNorm = biasNorm;
+            dialogBiasKnob.getProperties().set ("grAmount", biasNorm);
+            dialogBiasKnob.getProperties().set ("grColour", kCol_brandSage.toString());
+            dialogBiasKnob.repaint();
+        }
+    }
+
+    // True Peak inner-disc — limiter GR meter. Coral (limiter only ever
+    // cuts). 12 dB visual ceiling matches the LIM column meter's scale.
+    {
+        constexpr float kLimGrCeilingDb = 12.0f;
+        const float limNorm = juce::jlimit (0.0f, 1.0f, lim / kLimGrCeilingDb);
+
+        if (std::abs (limNorm - currentLimGrNorm) > 0.01f)
+        {
+            currentLimGrNorm = limNorm;
+            ceilingKnob.getProperties().set ("grAmount", limNorm);
+            ceilingKnob.getProperties().set ("grColour", kCol_brandCoral.toString());
+            ceilingKnob.repaint();
+        }
+    }
+
+    // Gate inner-disc — small filled sage circle that lights when the
+    // AGC is gated, mirroring the LUFS bar's gate-active sage tint.
+    // Just a boolean property — the LookAndFeel paints the dot.
+    if (ga != currentGateDotActive)
+    {
+        currentGateDotActive = ga;
+        gateKnob.getProperties().set ("gateActive", ga);
+        gateKnob.repaint();
     }
 
     if (std::abs (l   - currentLufs)       > 0.05f
