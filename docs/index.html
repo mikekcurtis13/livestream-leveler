@@ -261,13 +261,14 @@
 <header>
   <h1>Stream Leveler<span class="tag">BETA</span></h1>
   <p>Bumper-bowling for stream feeds. Holds the loudness target without mangling tone.</p>
-  <p style="margin-top:10px;font-size:15px;">AGC catches long-term drift. Tandem Comp handles medium-term density with two algorithms — one tuned for music, one for dialog — that the leveler crossfades between based on voice detection. Lo Pop adds the 2nd harmonic that lets bass survive small speakers. The true-peak limiter catches whatever slips past. <strong>Four stages, one signal chain.</strong></p>
+  <p style="margin-top:10px;font-size:15px;">Built for live stream feeds across the spectrum — church services, corporate keynotes and conferences, sports broadcasts, and large-format productions like the Sphere. Anywhere a single bus has to balance presenters, music, and unpredictable transitions for a stream listener who isn't in the room.</p>
+  <p style="margin-top:10px;font-size:15px;">AGC catches long-term drift. Tandem Comp is a single dual-detector compressor whose detector parameters smoothly modulate between a music character and a dialog character based on what the leveler hears. Lo Pop adds the 2nd harmonic that lets bass survive small speakers. The true-peak limiter catches whatever slips past. <strong>Four stages, one signal chain.</strong></p>
 </header>
 
 <div class="callout teal">
   <p><strong>Signal flow.</strong></p>
   <pre style="margin:8px 0 0;font-size:14px;line-height:1.6;color:var(--cream);"><code>Input Trim &rarr; AGC &rarr; Tandem Comp &rarr; Lo Pop &rarr; True Peak Limiter</code></pre>
-  <p style="margin-top:10px;">Read it left to right and that's the order each sample sees. Input Trim is a static landing gain; the AGC drives long-term loudness; Tandem Comp is a dual-mode buss compressor that auto-selects music or dialog character based on the leveler's voice detection; Lo Pop adds asymmetric saturation for small-speaker translation; the True Peak limiter is the brickwall.</p>
+  <p style="margin-top:10px;">Read it left to right and that's the order each sample sees. Input Trim is a static landing gain; the AGC drives long-term loudness; Tandem Comp is a single-path dual-detector compressor whose character modulates smoothly between music and dialog tunings based on the leveler's voice detection; Lo Pop adds asymmetric saturation for small-speaker translation; the True Peak limiter is the brickwall.</p>
 </div>
 
 <h2 class="start"><span class="accent"></span>Quick start</h2>
@@ -291,12 +292,12 @@
 <p>Stream Leveler is bumper bowling — it keeps things from going off the edges, but it's not a fix-everything. The engineer's job is to deliver a stream-ready feed; the plugin's job is to catch the edges. Two anchors get you there:</p>
 
 <ol>
-  <li><strong>Anchor on a full chorus at show level.</strong> While the band is playing a full-energy chorus — your loudest, most spectrally complete content — adjust <strong>Input Trim</strong> until the LUFS-S reading sits at Target. Don't touch Input Trim after this. The chorus is your ceiling; everything quieter falls naturally into the AGC's range.</li>
-  <li><strong>Place dialog with the desk's variable mix send.</strong> When the pastor speaks, use the variable send that drives the pastor mic into the stream bus to land dialog at the dashed teal <strong>DBIAS</strong> line on the LUFS meter (sitting <code>Target − Dialog Bias</code> LU below Target — at the defaults that's <code>−21 LUFS</code>). This is the stream listener's perceptual home for spoken word.</li>
+  <li><strong>Anchor on the loudest sustained content at show level.</strong> While the program is playing its loudest, most spectrally complete moment — a full-energy chorus, a hyped crowd swell at a sporting event, the climax of a keynote video, a peak musical cue at the Sphere — adjust <strong>Input Trim</strong> until the LUFS-S reading sits at Target. Don't touch Input Trim after this. That moment is your ceiling; everything quieter falls naturally into the AGC's range.</li>
+  <li><strong>Place dialog with the desk's variable mix send.</strong> When the presenter speaks — pastor, host, MC, broadcaster, keynote speaker — use the variable send that drives their mic into the stream bus to land dialog at the dashed teal <strong>DBIAS</strong> line on the LUFS meter (sitting <code>Target − Dialog Bias</code> LU below Target — at the defaults that's <code>−21 LUFS</code>). This is the stream listener's perceptual home for spoken word.</li>
 </ol>
 
 <div class="callout sage">
-  <p><strong>Why two anchors instead of one knob.</strong> The chorus pins the ceiling; the dialog placement pins the conversational floor. Between them the AGC has a sane working range and dialog vs band sits where listeners expect on a stream feed. A common practice that helps: send the pastor's mic ~+10 dB hotter to the stream bus than to the house. Stream listeners don't have the room context that fills out perception live, so dialog has to carry harder — that pre-boost at the desk is the kind of macro perceptual placement an experienced engineer does anyway. The leveler then picks up the micro: catching deviations, applying the dialog floor on soft prayers, smoothing through sparse cadence.</p>
+  <p><strong>Why two anchors instead of one knob.</strong> The loud anchor pins the ceiling; the dialog placement pins the conversational floor. Between them the AGC has a sane working range and dialog vs program sits where listeners expect on a stream feed. A common practice that helps: send the presenter's mic ~+10 dB hotter to the stream bus than to the house. Stream listeners don't have the room context that fills out perception live, so dialog has to carry harder — that pre-boost at the desk is the kind of macro perceptual placement an experienced engineer does anyway. The leveler then picks up the micro: catching deviations, applying the dialog floor on soft passages, smoothing through sparse cadence.</p>
 </div>
 
 <h2><span class="accent"></span>The Leveler row</h2>
@@ -370,7 +371,7 @@
     <div class="range">0 to 10 LU · default 7</div>
   </div>
   <div class="body">
-    <p>When the detector hears spoken dialog, this lowers the effective LUFS target by up to N LU. Keeps a pastor or host from perceptually punching over the band at the same measured loudness.</p>
+    <p>When the detector hears spoken dialog, this lowers the effective LUFS target by up to N LU. Keeps a presenter — pastor, host, MC, broadcaster — from perceptually punching over the music or crowd bed at the same measured loudness.</p>
     <p>The dashed teal <strong>DBIAS</strong> line on the LUFS meter shows where dialog is being steered. The <strong>DBIAS</strong> column meter shows the live amount of bias actually being applied.</p>
   </div>
 </div>
@@ -391,9 +392,10 @@
     <div class="range">0 to 10 · default 5.0</div>
   </div>
   <div class="body">
-    <p>Two compressors in parallel — one tuned for music (10 ms attack, 80/600 ms dual release, 3:1 ratio, 6 dB knee), one for dialog (35 ms attack, 300/1000 ms dual release, 2.5:1 ratio, 8 dB knee, 120 Hz HPF detector) — crossfaded based on what the leveler hears. Music tuning preserves transients; dialog tuning levels syllabic dynamics without grabbing plosives or pumping between syllables. Both share a 90 Hz HPF detector (60 Hz on dialog), GR-tracking auto-makeup, and a +1.5 dB baseline lift.</p>
-    <p>The crossfade is gated on the AGC's active dialog-bias output: when bias is being applied at ≥ 2.5 dB, the comp swaps to dialog tuning. A low-frequency surge detector (kick/sub above −15 dBFS, LF/wideband peak ratio &gt; 0.35) snaps it back to music in 10 ms — so a presenter intro followed immediately by a hard-hitting walk-on track lands on music tuning, not dialog tuning, regardless of the bias state.</p>
-    <p>The knob's outer arc stays tan; the inner ring shows live GR (a full sweep = 6 dB) and lerps coral → sage as the algorithm crossfades.</p>
+    <p>A single dual-detector compressor with a target-relative threshold. Inside, a peak detector and an RMS detector run in parallel on a 100 Hz HPF'd sidechain; their envelopes blend based on the program's running crest factor (sparse → peak-led, dense → RMS-led). The result feeds a soft-knee gain computer with GR-tracking auto-makeup and a +1.5 dB baseline lift.</p>
+    <p>What the leveler's voice detector controls isn't a crossfade between two comps — it's a coordinated modulation of the single comp's detector parameters. As dialog confidence rises, the HPF corner climbs from 100 → 250 Hz (excludes voice fundamentals from detection), peak attack tightens from 6 → 1 ms, RMS release shortens from 400 → 180 ms, and the blend gets pulled RMS-ward. The transition is smooth — there's no audio-level crossfade artifact.</p>
+    <p>The threshold scales with Target LUFS, so the comp's engagement character stays consistent regardless of which loudness target you've picked. A low-frequency surge detector (kick/sub above −15 dBFS, LF/wideband peak ratio &gt; 0.35) snaps the comp back to music character in 10 ms — so a presenter intro followed immediately by a hard-hitting walk-on track, a sports stinger, or a Sphere-scale music cue lands on music tuning, not dialog tuning, regardless of the bias state.</p>
+    <p>The knob's outer arc stays tan; the inner ring shows live GR (a full sweep = 6 dB) and lerps coral → sage tracking how much dialog modulation is currently active.</p>
     <p><strong>0</strong> is effectively bypass. <strong>5</strong> (default) is moderate program-dependent leveling. <strong>10</strong> is aggressive broadcast squish.</p>
   </div>
 </div>
