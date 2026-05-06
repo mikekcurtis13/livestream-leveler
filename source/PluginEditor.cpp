@@ -1623,14 +1623,18 @@ void StreamLevelerEditor::timerCallback()
     // the same fill normalisation (against the AGC's absolute max
     // authority on each side: +15 dB boost / −24 dB cut at full Range
     // — values match the processor's lp.maxBoostDb = ar*1.5 and
-    // lp.maxCutDb = ar*2.4 mapping). Tick positions:
-    //   Range tick = ar/10        (scales with Range knob, marks Range cap)
-    //   Pull  tick = pullVal/10   (scales with Pull knob, independent of Range)
-    // Pull's tick at pullVal/10 means: at the user's current Pull
-    // setting, this is the fraction of the AGC's potential the comp
-    // is allowed to use. At Pull=7.1 the tick sits at 71% — the meter
-    // fill never exceeds that ratio of the absolute scale because Pull
-    // is throttling the AGC.
+    // lp.maxCutDb = ar*2.4 mapping).
+    //
+    // Tick positions:
+    //   Range tick      = ar/10                (scales with Range knob)
+    //   Pull  tick boost = boostFill / pullFrac (live "if Pull were 10")
+    //   Pull  tick cut   = cutFill   / pullFrac
+    //
+    // Pull's tick is dynamic — it tracks the live fill but sits at
+    // 1/pullFrac of the fill position. At Pull=7 the tick is 1/0.7×
+    // ≈ 1.43× as far out as the fill, marking "where the AGC would
+    // have landed if Pull were 10." The visible gap between fill and
+    // tick is the amount of authority Pull is currently throttling.
     {
         const float lvlGr       = proc.getLevelerGrDb();   // +cut, -boost
         const float pullSetting = proc.apvts.getRawParameterValue ("depth")->load();
@@ -1643,7 +1647,13 @@ void StreamLevelerEditor::timerCallback()
                                               std::max ( lvlGr, 0.0f) / kMaxCutDb);
 
         const float rangeFrac = juce::jlimit (0.0f, 1.0f, ar / 10.0f);
-        const float pullTick  = juce::jlimit (0.0f, 1.0f, pullSetting / 10.0f);
+        // Pull tick = fill / pullFrac (independent per direction). 0.05
+        // floor on pullFrac avoids division-by-zero glitches when the
+        // user pulls the knob to 0; with Pull at 0 the AGC isn't
+        // actually applying GR anyway so the tick is irrelevant.
+        const float pullFrac      = juce::jlimit (0.05f, 1.0f, pullSetting / 10.0f);
+        const float pullTickBoost = juce::jlimit (0.0f, 1.0f, boostNorm / pullFrac);
+        const float pullTickCut   = juce::jlimit (0.0f, 1.0f, cutNorm   / pullFrac);
 
         // Range knob — fill + tick at rangeFrac (scales with Range knob).
         if (std::abs (boostNorm - currentRangeBoostNorm) > 0.01f
@@ -1660,21 +1670,23 @@ void StreamLevelerEditor::timerCallback()
             rangeKnob.repaint();
         }
 
-        // Pull knob — fill + tick at pullFrac * rangeFrac. Same fill data
-        // as Range; the difference is the tick position (Pull's cap inside
-        // Range's cap). When Pull is at the same value as Range, the two
-        // ticks align.
-        if (std::abs (boostNorm - currentPullBoostNorm) > 0.01f
-         || std::abs (cutNorm   - currentPullCutNorm)   > 0.01f
-         || std::abs (pullTick  - currentPullTickPos)   > 0.01f)
+        // Pull knob — fill + dynamic ticks at boost/pullFrac and
+        // cut/pullFrac respectively. Each tick tracks its own direction's
+        // fill, so when only the cut side is active the boost tick stays
+        // at 0 (no spurious mark on the unused side).
+        if (std::abs (boostNorm     - currentPullBoostNorm) > 0.01f
+         || std::abs (cutNorm       - currentPullCutNorm)   > 0.01f
+         || std::abs (pullTickBoost - currentPullTickBoost) > 0.01f
+         || std::abs (pullTickCut   - currentPullTickCut)   > 0.01f)
         {
             currentPullBoostNorm = boostNorm;
             currentPullCutNorm   = cutNorm;
-            currentPullTickPos   = pullTick;
+            currentPullTickBoost = pullTickBoost;
+            currentPullTickCut   = pullTickCut;
             depthKnob.getProperties().set ("grAmountBoost", boostNorm);
             depthKnob.getProperties().set ("grAmountCut",   cutNorm);
-            depthKnob.getProperties().set ("tickPosBoost",  pullTick);
-            depthKnob.getProperties().set ("tickPosCut",    pullTick);
+            depthKnob.getProperties().set ("tickPosBoost",  pullTickBoost);
+            depthKnob.getProperties().set ("tickPosCut",    pullTickCut);
             depthKnob.repaint();
         }
     }

@@ -76,11 +76,12 @@ private:
     float currentBusCompGrNorm {-1.0f};
 
     // Pull knob inner-disc state. Bidirectional fill (signed AGC GR);
-    // white tick marks the user's Pull-of-Range cap (pullFrac * rangeFrac)
-    // — the position the meter pegs at when AGC reaches its allowed reach.
+    // dynamic white ticks at fill/pullFrac per direction — they track
+    // the live fill but sit at "where Pull=10 would have landed."
     float currentPullBoostNorm {-1.0f};
     float currentPullCutNorm   {-1.0f};
-    float currentPullTickPos   {-1.0f};
+    float currentPullTickBoost {-1.0f};
+    float currentPullTickCut   {-1.0f};
 
     // Range knob inner-disc state. Bidirectional — anchors at 12 o'clock
     // and fills CW (sage, boost) or CCW (coral, cut) based on the AGC's
