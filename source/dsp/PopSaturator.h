@@ -53,11 +53,19 @@ public:
         constexpr float fcDc = 5.0f;
         dcCoef = 1.0f - (float) std::exp (-2.0 * M_PI * fcDc / sampleRate);
 
+        // Saturation-level envelope follower for the editor's Lo Pop
+        // inner-disc glow. Tracks the magnitude of the harmonic residue
+        // being added to the signal — fast enough to catch peaks (~20 ms
+        // attack), slow enough to read smoothly (~200 ms release).
+        satLevelAttCoef = (float) std::exp (-1.0 / (sampleRate * 0.020));
+        satLevelRelCoef = (float) std::exp (-1.0 / (sampleRate * 0.200));
+
         reset();
     }
 
     void reset()
     {
+        satLevelLin = 0.0f;
         for (int ch = 0; ch < 2; ++ch)
         {
             last1[ch] = last2[ch] = last3[ch] = 0.0f;
@@ -106,6 +114,7 @@ public:
 
         for (int n = 0; n < numSamples; ++n)
         {
+            float frameMaxRes = 0.0f;
             for (int ch = 0; ch < nch; ++ch)
             {
                 // Pre-scale into the saturator's −14 LUFS-equivalent
@@ -173,9 +182,27 @@ public:
                 // gets amplified by invDriveScale to land at the actual
                 // program level rather than the −14 LUFS-equivalent level.
                 io[ch][n] = (drySample + diffSumDcBlocked) * invDriveScale;
+
+                // Track the max residue magnitude across channels for
+                // the editor's saturation-level glow. Use the post-scale
+                // value so the meter reads against actual program level.
+                const float resAbs = std::abs (diffSumDcBlocked * invDriveScale);
+                if (resAbs > frameMaxRes) frameMaxRes = resAbs;
             }
+
+            // Update saturation-level envelope follower once per frame
+            // using the max across channels. Fast attack catches peaks;
+            // slower release smooths the visual.
+            const float c = (frameMaxRes > satLevelLin) ? satLevelAttCoef : satLevelRelCoef;
+            satLevelLin = c * satLevelLin + (1.0f - c) * frameMaxRes;
         }
     }
+
+    // Smoothed envelope of the harmonic residue magnitude — the
+    // "saturation level" the saturator is currently producing. Linear
+    // amplitude (0..~1, typically far below 1 in normal use). Used by
+    // the editor's Lo Pop inner-disc glow.
+    float getSatLevel() const noexcept { return satLevelLin; }
 
 private:
     // Tube2's asymmetric sqrt shaper, isolated. Continuous, bounded, and
@@ -231,5 +258,12 @@ private:
     // DC blocker on the residue path.
     float dcCoef {0.0f};
     float dcLp[2] {0.0f, 0.0f};
+
+    // Saturation-level envelope follower for the editor's Lo Pop glow.
+    // Tracks max-across-channels residue magnitude with asymmetric
+    // ballistics (fast attack, slow release).
+    float satLevelLin     {0.0f};
+    float satLevelAttCoef {0.0f};
+    float satLevelRelCoef {0.0f};
 };
 } // namespace mkc::dsp

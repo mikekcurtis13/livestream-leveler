@@ -1572,16 +1572,21 @@ void StreamLevelerEditor::timerCallback()
         gateKnob.repaint();
     }
 
-    // Lo Pop inner-disc — radial coral gradient inside the centre disc
-    // that lights up progressively as the user pushes into the
-    // saturator. Tracks the knob value (0..10 → 0..1 normalised). At 0
-    // the disc is dark; at 10 it glows coral. The saturator's drive is
-    // already target-relative (post-AGC level into the shaper is the
-    // same regardless of LUFS target), so knob value is the natural
-    // proxy for "how hard the saturator is being pushed."
+    // Lo Pop inner-disc — radial coral gradient that responds to the
+    // LIVE saturation level. The saturator exposes an envelope follower
+    // of its harmonic-residue magnitude (fast attack / slow release on
+    // |residue|, post-scale so values track actual program level). At
+    // rest or with knob at 0 the disc is dark; on hot peaks driven into
+    // a hot-knob saturator it glows coral.
+    //
+    // Mapping linear residue to glow: empirically the residue rarely
+    // exceeds ~0.15 in linear amplitude even at heavy settings on hot
+    // program. Use 0.20 as the visual ceiling so the meter pegs only on
+    // genuinely heavy saturation.
     {
-        const float popKnobVal = proc.apvts.getRawParameterValue ("pop")->load();
-        const float popNorm    = juce::jlimit (0.0f, 1.0f, popKnobVal / 10.0f);
+        const float popLevel = proc.getPopSatLevel();
+        constexpr float kPopGlowCeiling = 0.20f;
+        const float popNorm = juce::jlimit (0.0f, 1.0f, popLevel / kPopGlowCeiling);
 
         if (std::abs (popNorm - currentPopGlowNorm) > 0.01f)
         {

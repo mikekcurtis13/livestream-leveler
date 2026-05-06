@@ -263,6 +263,7 @@ void StreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, 
         levelerGrDb.store (0.0f, std::memory_order_relaxed);
         dialogBiasDb.store (0.0f, std::memory_order_relaxed);
         tandemGrDb .store (0.0f, std::memory_order_relaxed);
+        popSatLevel.store (0.0f, std::memory_order_relaxed);
         limiterGrDb.store (0.0f, std::memory_order_relaxed);
         gateActive .store (false, std::memory_order_relaxed);
         outputPeakDb.store (-100.0f, std::memory_order_relaxed);
@@ -485,6 +486,7 @@ void StreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, 
     // catches any sample-level overshoot, so this stage doesn't need its
     // own peak ceiling.
     pop.process (io, numSamples);
+    popSatLevel.store (pop.getSatLevel(), std::memory_order_relaxed);
 
     // Output trim before the brickwall so the user can pull headroom.
     if (std::abs (outTrim) > 1.0e-6f)

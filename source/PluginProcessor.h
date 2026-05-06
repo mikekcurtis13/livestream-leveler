@@ -48,6 +48,7 @@ public:
     float getDialogBiasDb()  const noexcept { return dialogBiasDb.load (std::memory_order_relaxed); }
     float getTandemGrDb()    const noexcept { return tandemGrDb.load (std::memory_order_relaxed); }
     float getLimiterGrDb()   const noexcept { return limiterGrDb.load (std::memory_order_relaxed); }
+    float getPopSatLevel()   const noexcept { return popSatLevel.load (std::memory_order_relaxed); }
     float getOutputPeakDb()  const noexcept { return outputPeakDb.load(std::memory_order_relaxed); }
     bool  isGateActive()     const noexcept { return gateActive.load (std::memory_order_relaxed); }
     // 0..1 dialog-modulation amount currently applied to the Tandem Comp
@@ -81,6 +82,7 @@ private:
     std::atomic<float> dialogBiasDb {0.0f};
     std::atomic<float> tandemGrDb   {0.0f};
     std::atomic<float> limiterGrDb  {0.0f};
+    std::atomic<float> popSatLevel  {0.0f};   // Lo Pop residue envelope (linear), drives editor glow
     std::atomic<float> outputPeakDb {-100.0f};
     std::atomic<bool>  gateActive   {false};
     // Smoothed dialog-modulation amount (dbiasNorm), 0 = music endpoint,
