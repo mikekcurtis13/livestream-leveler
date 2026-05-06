@@ -1307,12 +1307,13 @@ void StreamLevelerEditor::timerCallback()
 
     // Tandem Comp knob: outer arc stays brandTan; the inner center disc
     // doubles as a GR meter, filling bottom-up. Colour lerps coral → sage
-    // depending on which algorithm is dominating the music↔dialog
-    // crossfade (read from the processor's busCompSpeechMix atomic).
-    // Properties drive the LookAndFeel — see drawRotarySlider().
+    // tracking the comp's dialog modulation (0 = music endpoint coral,
+    // 1 = dialog endpoint sage), read from the processor's
+    // tandemDialogMix atomic. Properties drive the LookAndFeel — see
+    // drawRotarySlider().
     {
-        const float bcMix = proc.getBusCompSpeechMix();
-        const float gr    = proc.getGlueGrDb();
+        const float bcMix = proc.getTandemDialogMix();
+        const float gr    = proc.getTandemGrDb();
         // Normalize to 6 dB visual ceiling — beyond that the meter pegs.
         // Matches the tone of the LIM bar (12 dB scale): the Glue rarely
         // applies more than ~3 dB GR even on dense program, so 6 dB gives

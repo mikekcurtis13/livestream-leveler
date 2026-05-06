@@ -181,13 +181,9 @@ StreamLevelerProcessor::createLayout()
 void StreamLevelerProcessor::prepareToPlay (double sampleRate, int blockSize)
 {
     leveler.prepare (sampleRate, 2);
-    glue       .prepare (sampleRate, 2);
-    glueSpeech .prepare (sampleRate, 2);
+    tandem .prepare (sampleRate, 2);
     pop    .prepare (sampleRate, 2);
-    limiter .prepare (sampleRate, 2, blockSize);
-
-    speechScratch.setSize (2, blockSize);
-    speechScratch.clear();
+    limiter.prepare (sampleRate, 2, blockSize);
 
     // Reset detector so a fresh playback session doesn't open with a
     // stale "quiet" baseline triggering a surge on first block.
@@ -266,7 +262,7 @@ void StreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, 
 
         levelerGrDb.store (0.0f, std::memory_order_relaxed);
         dialogBiasDb.store (0.0f, std::memory_order_relaxed);
-        glueGrDb   .store (0.0f, std::memory_order_relaxed);
+        tandemGrDb .store (0.0f, std::memory_order_relaxed);
         limiterGrDb.store (0.0f, std::memory_order_relaxed);
         gateActive .store (false, std::memory_order_relaxed);
         outputPeakDb.store (-100.0f, std::memory_order_relaxed);
@@ -349,16 +345,11 @@ void StreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, 
     leveler.setParams (lp);
 
     // Knob is 0..10 to match the rest of the UI's "intensity" knobs; the
-    // comp itself takes 0..1. Both instances see the same amount —
-    // they're run in parallel with different ballistics and crossfaded
-    // based on the leveler's dialog-section detector.
+    // comp itself takes 0..1. Single Tandem Comp instance — DBIAS modulates
+    // detector parameters between music and dialog endpoints rather than
+    // crossfading two separate comps (v0.6 architecture). Tandem.setParams
+    // is called below once dbiasNorm is computed.
     const float busCompAmt01 = juce::jlimit (0.0f, 1.0f, glueAmt * 0.1f);
-    mkc::dsp::GlueCompressor::Params gp;
-    gp.amount = busCompAmt01;
-    gp.voice  = mkc::dsp::GlueCompressor::Voice::Music;
-    glue.setParams (gp);
-    gp.voice  = mkc::dsp::GlueCompressor::Voice::Speech;
-    glueSpeech.setParams (gp);
 
     mkc::dsp::PopSaturator::Params pp;
     pp.amount = juce::jlimit (0.0f, 1.0f, popAmt * 0.1f);
@@ -380,15 +371,22 @@ void StreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, 
     dialogBiasDb.store (leveler.getLastBiasDb(), std::memory_order_relaxed);
     gateActive .store (leveler.isGated(),       std::memory_order_relaxed);
 
-    // Tandem Comp — music vs dialog crossfade between two GlueCompressor
-    // instances tuned differently. Gate normally follows the leveler's
-    // active dialog-bias application (lastBiasDb > 0.3); ramps are
-    // 300 ms engaging dialog, 150 ms releasing back to music.
+    // Tandem Comp v0.7 — single-path dual-detector compressor with
+    // DBIAS-modulated detector parameters. The two-instance crossfade
+    // architecture (v0.6) is gone. dbiasNorm (0..1) lerps a set of
+    // detector params between a music endpoint and a dialog endpoint
+    // inside the comp; same value drives the editor's knob colour.
     //
-    // LF surge override: forces music mode (with a 10 ms snap ramp) when
-    // a kick/sub-driven walk-on lands during a section where the bias
-    // signal hasn't fallen yet — the corporate-gig "presenter, then
-    // hard walk-on" case.
+    // dbiasNorm sources:
+    //   Auto    : leveler bias / dbiasFullScale (5 dB), clamped 0..1
+    //   Dialog  : forced 1.0
+    //   Music   : forced 0.0
+    // Ramp times: 300 ms engaging dialog, 150 ms releasing back to music.
+    //
+    // LF surge override: forces dbiasNorm = 0.0 (music endpoint) with a
+    // 10 ms snap ramp when a kick/sub-driven walk-on lands during a
+    // dialog section — the corporate-gig "presenter, then hard walk-on"
+    // safety net. Active in all Tandem Mode pill settings.
     //
     // Three-gate surge condition:
     //   1) LF peak ≥ 12 dB above its slow baseline (it's a transient)
@@ -442,64 +440,41 @@ void StreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, 
                              && lfPeakDb > -15.0f
                              && lfRatio > 0.35f;
 
-    // Speech target = the dialog-comp weight in the crossfade.
-    //   Auto    : driven by leveler bias (>2.5 dB → dialog tuning)
-    //   Dialog  : forced 1.0
-    //   Music   : forced 0.0
-    // Surge override snaps to music in 10 ms regardless of mode source —
-    // the kick-driven walk-on safety net even in forced Dialog mode.
+    // dbiasNorm — the single normalized value driving all DBIAS-modulated
+    // detector parameters inside TandemComp. Ramped per block at 10 ms
+    // (surge), 300 ms (engaging dialog), or 150 ms (releasing to music).
+    constexpr float dbiasFullScale = 5.0f;   // leveler bias of 5 dB → full dialog endpoint
     const int tandemModeChoice = (int) apvts.getRawParameterValue (pTandemMode)->load();
-    float speechTarget;
-    if      (tandemModeChoice == 1) speechTarget = 1.0f;                                   // forced Dialog
-    else if (tandemModeChoice == 2) speechTarget = 0.0f;                                   // forced Music
-    else                            speechTarget = (leveler.getLastBiasDb() > 2.5f) ? 1.0f : 0.0f;  // Auto
-    if (transientSurge) speechTarget = 0.0f;
 
-    const float rampMs = transientSurge                          ? 0.010f
-                       : (speechTarget > busCompSpeechMixState)  ? 0.300f
-                       : 0.150f;
-    const float rampStep = (srForRamp > 0.0)
-        ? (float) (1.0 / (srForRamp * rampMs))
+    float dbiasNormTarget;
+    if      (tandemModeChoice == 1) dbiasNormTarget = 1.0f;                              // forced Dialog
+    else if (tandemModeChoice == 2) dbiasNormTarget = 0.0f;                              // forced Music
+    else                            dbiasNormTarget = juce::jlimit (0.0f, 1.0f,          // Auto
+                                                       leveler.getLastBiasDb() / dbiasFullScale);
+    if (transientSurge) dbiasNormTarget = 0.0f;                                          // surge override
+
+    const float rampSec = transientSurge                              ? 0.010f
+                        : (dbiasNormTarget > tandemDialogMixState)    ? 0.300f
+                        : 0.150f;
+    const float blockSec_ramp = (srForRamp > 0.0)
+        ? (float) (numSamples / srForRamp)
         : 0.001f;
+    const float rampStep = blockSec_ramp / std::max (rampSec, 1.0e-3f);
+    const float dmDelta = dbiasNormTarget - tandemDialogMixState;
+    if      (dmDelta >  rampStep) tandemDialogMixState += rampStep;
+    else if (dmDelta < -rampStep) tandemDialogMixState -= rampStep;
+    else                          tandemDialogMixState  = dbiasNormTarget;
 
-    // Copy input so PodcastComp sees the same audio glue does — glue
-    // overwrites io[] in place.
-    if (speechScratch.getNumSamples() < numSamples)
-        speechScratch.setSize (2, numSamples, false, false, true);
-    for (int ch = 0; ch < 2; ++ch)
-        std::memcpy (speechScratch.getWritePointer (ch),
-                     buffer.getReadPointer (ch),
-                     sizeof (float) * (size_t) numSamples);
+    // Configure and run the single Tandem Comp.
+    mkc::dsp::TandemComp::Params tp;
+    tp.amount     = busCompAmt01;
+    tp.dbiasNorm  = tandemDialogMixState;
+    tp.targetLufs = target;
+    tandem.setParams (tp);
 
-    float* speechIo[2] = { speechScratch.getWritePointer (0),
-                           speechScratch.getWritePointer (1) };
-
-    const float glueGrMusic   = glue      .process (io,       numSamples);
-    const float glueGrSpeech  = glueSpeech.process (speechIo, numSamples);
-
-    // Per-sample crossfade ramp into the live buffer.
-    for (int n = 0; n < numSamples; ++n)
-    {
-        const float delta = speechTarget - busCompSpeechMixState;
-        if      (delta >  rampStep) busCompSpeechMixState += rampStep;
-        else if (delta < -rampStep) busCompSpeechMixState -= rampStep;
-        else                        busCompSpeechMixState  = speechTarget;
-
-        const float w = busCompSpeechMixState;
-        const float m = 1.0f - w;
-        for (int ch = 0; ch < 2; ++ch)
-        {
-            float* out = buffer.getWritePointer (ch);
-            const float* sp = speechScratch.getReadPointer (ch);
-            out[n] = out[n] * m + sp[n] * w;
-        }
-    }
-
-    // GR display tracks the comp currently dominating the mix.
-    const float glueGr = glueGrMusic  * (1.0f - busCompSpeechMixState)
-                       + glueGrSpeech * busCompSpeechMixState;
-    glueGrDb.store (glueGr, std::memory_order_relaxed);
-    busCompSpeechMix.store (busCompSpeechMixState, std::memory_order_relaxed);
+    const float tandemGr = tandem.process (io, numSamples);
+    tandemGrDb.store (tandemGr, std::memory_order_relaxed);
+    tandemDialogMix.store (tandemDialogMixState, std::memory_order_relaxed);
 
     // Asymmetric saturator after Glue: adds 2nd harmonic so the perceived
     // bass survives translation to small speakers. The downstream limiter

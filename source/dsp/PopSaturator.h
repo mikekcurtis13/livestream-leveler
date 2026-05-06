@@ -70,7 +70,7 @@ public:
     {
         if (numSamples == 0 || nch < 1) return;
 
-        // Below the threshold: fully bypass. Same pattern as GlueCompressor —
+        // Below the threshold: fully bypass. Same pattern as TandemComp —
         // saves the per-sample cost and prevents stale state from leaking
         // into the next non-zero block.
         if (params.amount <= 1.0e-4f)
@@ -142,7 +142,7 @@ public:
                 lastDiff[ch] = diffSample * 0.5f;
 
                 // 1-pole DC blocker on the residue, in LP-then-subtract form
-                // (mirrors AgcLoop / GlueCompressor convention). Without
+                // (mirrors AgcLoop / TandemComp convention). Without
                 // this, asymmetric shape DC + ATA gain piles up on the dry.
                 dcLp[ch] += dcCoef * (diffSum - dcLp[ch]);
                 const float diffSumDcBlocked = diffSum - dcLp[ch];
