@@ -438,17 +438,18 @@ namespace
                 }
 
                 // Tick helper for the LUFS markers — same geometry as
-                // the bidirectional knob ticks, slightly longer for
-                // visibility against the tan fill.
-                constexpr float lufsTickLen = 5.0f;
+                // the bidirectional knob ticks, slightly longer and
+                // thicker for visibility against the tan fill.
+                constexpr float lufsTickLen    = 7.0f;
+                constexpr float lufsTickStroke = 2.0f;
                 auto drawLufsTick = [&] (float angle, juce::Colour c)
                 {
-                    const float ax = cx + ringR * std::cos (angle - juce::MathConstants<float>::halfPi);
-                    const float ay = cy + ringR * std::sin (angle - juce::MathConstants<float>::halfPi);
+                    const float ax = cx + (ringR - 1.0f) * std::cos (angle - juce::MathConstants<float>::halfPi);
+                    const float ay = cy + (ringR - 1.0f) * std::sin (angle - juce::MathConstants<float>::halfPi);
                     const float bx = cx + (ringR + lufsTickLen) * std::cos (angle - juce::MathConstants<float>::halfPi);
                     const float by = cy + (ringR + lufsTickLen) * std::sin (angle - juce::MathConstants<float>::halfPi);
                     g.setColour (c);
-                    g.drawLine (ax, ay, bx, by, 1.6f);
+                    g.drawLine (ax, ay, bx, by, lufsTickStroke);
                 };
 
                 if (props.contains ("lufsTarget"))
