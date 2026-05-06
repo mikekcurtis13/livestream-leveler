@@ -1309,8 +1309,11 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
 
         g.setColour (kCol_well);
         g.fillPath (lBody);
-        g.setColour (kCol_border);
-        g.strokePath (lBody, juce::PathStrokeType (1.0f));
+        // Outline at 1.5 px and a touch more alpha than kCol_border so the
+        // L-extension under Speed / Gate reads clearly as part of the AGC
+        // panel rather than free-floating against the editor backdrop.
+        g.setColour (kCol_brandCream.withAlpha (0.28f));
+        g.strokePath (lBody, juce::PathStrokeType (1.5f));
 
         // Full-width AGC banner above row 1.
         drawBanner (juce::Rectangle<float> (left, (float) kKnobAreaY,
@@ -1335,8 +1338,9 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
         const juce::Rectangle<float> body (left, bodyT, w, bodyH);
         g.setColour (kCol_well);
         g.fillRect (body);
-        g.setColour (kCol_border);
-        g.drawRect (body, 1.0f);
+        // Match the AGC panel's outline weight + alpha for visual parity.
+        g.setColour (kCol_brandCream.withAlpha (0.28f));
+        g.drawRect (body, 1.5f);
 
         drawBanner (juce::Rectangle<float> (left, top, w, (float) kHeaderBarH),
                     "Vibe & Limiter", kCol_brandSage);
@@ -1619,21 +1623,17 @@ void StreamLevelerEditor::timerCallback()
     // the same fill normalisation (against the AGC's absolute max
     // authority on each side: +15 dB boost / −24 dB cut at full Range
     // — values match the processor's lp.maxBoostDb = ar*1.5 and
-    // lp.maxCutDb = ar*2.4 mapping). Both knobs' ticks sit at the same
-    // position — the current Range cap — but with different meaning:
-    //   Range tick: "this is where Range pegs the AGC's authority."
-    //   Pull  tick: "this is where the meter would peg if Pull were 10."
-    // Pull's fill rising toward the tick visually shows how much of
-    // the available AGC reach Pull is currently allowing through. At
-    // Pull=10 the AGC can actually reach the tick; at Pull<10 the
-    // fill saturates earlier, leaving visible headroom up to the tick.
-    //
-    //   Range tick boost = ar/10
-    //   Range tick cut   = ar/10
-    //   Pull  tick boost = ar/10   (= GR if Pull were 10, current Range)
-    //   Pull  tick cut   = ar/10
+    // lp.maxCutDb = ar*2.4 mapping). Tick positions:
+    //   Range tick = ar/10        (scales with Range knob, marks Range cap)
+    //   Pull  tick = pullVal/10   (scales with Pull knob, independent of Range)
+    // Pull's tick at pullVal/10 means: at the user's current Pull
+    // setting, this is the fraction of the AGC's potential the comp
+    // is allowed to use. At Pull=7.1 the tick sits at 71% — the meter
+    // fill never exceeds that ratio of the absolute scale because Pull
+    // is throttling the AGC.
     {
-        const float lvlGr = proc.getLevelerGrDb();          // +cut, -boost
+        const float lvlGr       = proc.getLevelerGrDb();   // +cut, -boost
+        const float pullSetting = proc.apvts.getRawParameterValue ("depth")->load();
         constexpr float kMaxBoostDb = 15.0f;   // ar*1.5 at ar=10
         constexpr float kMaxCutDb   = 24.0f;   // ar*2.4 at ar=10
 
@@ -1643,7 +1643,7 @@ void StreamLevelerEditor::timerCallback()
                                               std::max ( lvlGr, 0.0f) / kMaxCutDb);
 
         const float rangeFrac = juce::jlimit (0.0f, 1.0f, ar / 10.0f);
-        const float pullTick  = rangeFrac;   // GR if Pull were maxed
+        const float pullTick  = juce::jlimit (0.0f, 1.0f, pullSetting / 10.0f);
 
         // Range knob — fill + tick at rangeFrac (scales with Range knob).
         if (std::abs (boostNorm - currentRangeBoostNorm) > 0.01f
