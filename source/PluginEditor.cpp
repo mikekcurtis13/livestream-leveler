@@ -1236,21 +1236,32 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
     }
 
     // ── Knob area: section panels + header bars ───────────────────────────
+    //
+    // L-shaped Automatic Gain Control panel + Everything Else panel.
+    //
+    // The AGC group has 7 knobs that exceed a single row's 5-cell width.
+    // Layout:
+    //   Row 1 (5 cells, full-width AGC banner):
+    //     Input Trim · Target LUFS · Range · Pull · Dialog Bias
+    //   Row 2 (left 2 cells continue AGC, right 3 cells are Everything
+    //          Else with its own banner):
+    //     Speed · Gate || Tandem Comp · Lo Pop · True Peak
+    //
+    // The L-shape is drawn as one continuous panel (full row 1 + the
+    // left two cells of row 2 plus the row gap between them, so the
+    // panels read as a single unbroken volume). The Everything Else
+    // panel is a smaller rectangle covering the right three cells of
+    // row 2 with its own banner above.
     const int knobAreaW = kWinW - kKnobAreaX - kKnobAreaR;
     const int knobAreaH = kWinH - kKnobAreaY - kKnobAreaB;
     const int rowH      = (knobAreaH - kRowGap) / 2;
+    const int cellW     = knobAreaW / 5;
+    const int agcSplitX = kKnobAreaX + 2 * cellW;   // boundary between AGC and Everything Else on row 2
 
-    auto drawKnobPanel = [&] (int rowY, const juce::String& title, juce::Colour accent)
+    // Helper: draw a banner header bar with teal background, accent
+    // stripe, and title text.
+    auto drawBanner = [&] (juce::Rectangle<float> header, const juce::String& title, juce::Colour accent)
     {
-        const juce::Rectangle<float> body ((float) kKnobAreaX, (float) (rowY + kHeaderBarH),
-                                            (float) knobAreaW, (float) (rowH - kHeaderBarH));
-        g.setColour (kCol_well);
-        g.fillRect (body);
-        g.setColour (kCol_border);
-        g.drawRect (body, 1.0f);
-
-        const juce::Rectangle<float> header ((float) kKnobAreaX, (float) rowY,
-                                              (float) knobAreaW, (float) kHeaderBarH);
         juce::Path headerPath;
         headerPath.addRoundedRectangle (header.getX(), header.getY(),
                                         header.getWidth(), header.getHeight(),
@@ -1272,8 +1283,64 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
                     juce::Justification::centredLeft);
     };
 
-    drawKnobPanel (kKnobAreaY,                  "Leveler", kCol_brandCoral);
-    drawKnobPanel (kKnobAreaY + rowH + kRowGap, "Tweaks",  kCol_brandSage);
+    // ── Automatic Gain Control panel (L-shape) ──────────────────────────
+    {
+        const float row1BodyTop = (float) (kKnobAreaY + kHeaderBarH);
+        const float row1BodyBot = (float) (kKnobAreaY + rowH);
+        const float row2BodyTop = (float) (kKnobAreaY + rowH + kRowGap + kHeaderBarH);
+        const float row2BodyBot = (float) (kKnobAreaY + 2 * rowH + kRowGap);
+
+        const float left   = (float) kKnobAreaX;
+        const float right  = (float) (kKnobAreaX + knobAreaW);
+        const float splitX = (float) agcSplitX;
+
+        // L-shape body path. Going clockwise from top-left:
+        //   top-left → top-right → bottom-right of row 1 → left to splitX →
+        //   down through the row gap to bottom of row 2 left section →
+        //   left to bottom-left → up to start.
+        juce::Path lBody;
+        lBody.startNewSubPath (left,   row1BodyTop);
+        lBody.lineTo          (right,  row1BodyTop);
+        lBody.lineTo          (right,  row1BodyBot);
+        lBody.lineTo          (splitX, row1BodyBot);
+        lBody.lineTo          (splitX, row2BodyBot);
+        lBody.lineTo          (left,   row2BodyBot);
+        lBody.closeSubPath();
+
+        g.setColour (kCol_well);
+        g.fillPath (lBody);
+        g.setColour (kCol_border);
+        g.strokePath (lBody, juce::PathStrokeType (1.0f));
+
+        // Full-width AGC banner above row 1.
+        drawBanner (juce::Rectangle<float> (left, (float) kKnobAreaY,
+                                             (float) knobAreaW, (float) kHeaderBarH),
+                    "Automatic Gain Control", kCol_brandCoral);
+
+        // Bridge fill across the row gap on the left two cells so the
+        // L visually merges. The lBody path already covers the gap
+        // region between rows on the left, so this is just for
+        // continuity of the well colour without a horizontal line.
+        (void) row2BodyTop;
+    }
+
+    // ── Everything Else panel (bottom-right) ────────────────────────────
+    {
+        const float left  = (float) agcSplitX;
+        const float top   = (float) (kKnobAreaY + rowH + kRowGap);
+        const float w     = (float) (kKnobAreaX + knobAreaW - agcSplitX);
+        const float bodyT = top + (float) kHeaderBarH;
+        const float bodyH = (float) (rowH - kHeaderBarH);
+
+        const juce::Rectangle<float> body (left, bodyT, w, bodyH);
+        g.setColour (kCol_well);
+        g.fillRect (body);
+        g.setColour (kCol_border);
+        g.drawRect (body, 1.0f);
+
+        drawBanner (juce::Rectangle<float> (left, top, w, (float) kHeaderBarH),
+                    "Everything Else", kCol_brandSage);
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1341,10 +1408,15 @@ void StreamLevelerEditor::resized()
         }
     };
 
-    juce::Slider* row1Knobs[5]  = { &inTrimKnob,    &targetKnob, &rangeKnob, &speedKnob, &gateKnob };
-    juce::Label*  row1Labels[5] = { &inTrimLbl,     &targetLbl,  &rangeLbl,  &speedLbl,  &gateLbl  };
-    juce::Slider* row2Knobs[5]  = { &dialogBiasKnob, &depthKnob,  &glueKnob,  &popKnob,   &ceilingKnob };
-    juce::Label*  row2Labels[5] = { &dialogBiasLbl,  &depthLbl,   &glueLbl,   &popLbl,    &ceilingLbl  };
+    // L-shape AGC layout:
+    //   Row 1: Input Trim · Target LUFS · Range · Pull · Dialog Bias
+    //   Row 2: Speed · Gate || Tandem Comp · Lo Pop · True Peak
+    // Speed and Gate continue the AGC group on row 2's left side; the
+    // remaining three knobs sit under the "Everything Else" banner.
+    juce::Slider* row1Knobs[5]  = { &inTrimKnob,    &targetKnob,    &rangeKnob, &depthKnob, &dialogBiasKnob };
+    juce::Label*  row1Labels[5] = { &inTrimLbl,     &targetLbl,     &rangeLbl,  &depthLbl,  &dialogBiasLbl  };
+    juce::Slider* row2Knobs[5]  = { &speedKnob,     &gateKnob,      &glueKnob,  &popKnob,   &ceilingKnob    };
+    juce::Label*  row2Labels[5] = { &speedLbl,      &gateLbl,       &glueLbl,   &popLbl,    &ceilingLbl     };
 
     layoutRow (row1Knobs, row1Labels, kKnobAreaY);
     layoutRow (row2Knobs, row2Labels, kKnobAreaY + rowH + kRowGap);
