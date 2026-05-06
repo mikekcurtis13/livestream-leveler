@@ -1619,18 +1619,21 @@ void StreamLevelerEditor::timerCallback()
     // the same fill normalisation (against the AGC's absolute max
     // authority on each side: +15 dB boost / −24 dB cut at full Range
     // — values match the processor's lp.maxBoostDb = ar*1.5 and
-    // lp.maxCutDb = ar*2.4 mapping). What differs is the WHITE TICK
-    // position: Range's tick marks the user's Range cap; Pull's tick
-    // marks the user's Pull-of-Range cap. When AGC is pegged at its
-    // current allowed reach, the fill rises to meet the tick.
+    // lp.maxCutDb = ar*2.4 mapping). Both knobs' ticks sit at the same
+    // position — the current Range cap — but with different meaning:
+    //   Range tick: "this is where Range pegs the AGC's authority."
+    //   Pull  tick: "this is where the meter would peg if Pull were 10."
+    // Pull's fill rising toward the tick visually shows how much of
+    // the available AGC reach Pull is currently allowing through. At
+    // Pull=10 the AGC can actually reach the tick; at Pull<10 the
+    // fill saturates earlier, leaving visible headroom up to the tick.
     //
-    //   Range tick boost = ar/10                        (Range's cap on absolute)
+    //   Range tick boost = ar/10
     //   Range tick cut   = ar/10
-    //   Pull  tick boost = pullSetting/10 * ar/10        (Pull's cap inside Range)
-    //   Pull  tick cut   = pullSetting/10 * ar/10
+    //   Pull  tick boost = ar/10   (= GR if Pull were 10, current Range)
+    //   Pull  tick cut   = ar/10
     {
-        const float lvlGr      = proc.getLevelerGrDb();          // +cut, -boost
-        const float pullSetting = proc.apvts.getRawParameterValue ("depth")->load();   // 0..10
+        const float lvlGr = proc.getLevelerGrDb();          // +cut, -boost
         constexpr float kMaxBoostDb = 15.0f;   // ar*1.5 at ar=10
         constexpr float kMaxCutDb   = 24.0f;   // ar*2.4 at ar=10
 
@@ -1640,8 +1643,7 @@ void StreamLevelerEditor::timerCallback()
                                               std::max ( lvlGr, 0.0f) / kMaxCutDb);
 
         const float rangeFrac = juce::jlimit (0.0f, 1.0f, ar / 10.0f);
-        const float pullFrac  = juce::jlimit (0.0f, 1.0f, pullSetting / 10.0f);
-        const float pullTick  = pullFrac * rangeFrac;
+        const float pullTick  = rangeFrac;   // GR if Pull were maxed
 
         // Range knob — fill + tick at rangeFrac (scales with Range knob).
         if (std::abs (boostNorm - currentRangeBoostNorm) > 0.01f
