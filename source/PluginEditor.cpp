@@ -458,7 +458,7 @@ namespace
 
                 if (props.contains ("lufsDbias"))
                     drawLufsTick (lufsToA ((float) (double) props["lufsDbias"]),
-                                  kCol_peakMid.withAlpha (0.9f));
+                                  kCol_brandSage.withAlpha (0.9f));
             }
 
             // Optional saturation glow — radial coral gradient inside
