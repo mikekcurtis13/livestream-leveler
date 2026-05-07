@@ -15,7 +15,10 @@ namespace
     constexpr auto pCeiling    = "ceiling";
     constexpr auto pOutTrim    = "outTrim";   // legacy: kept in APVTS for state compat; no UI
     constexpr auto pGlue       = "glue";
-    constexpr auto pTandemMode = "tandemMode";   // 0 = Auto, 1 = Dialog, 2 = Music
+    // Param ID stays "tandemMode" so saved presets/automation from v0.7.x
+    // continue to work after the Tandem → Vari rename. Variable name and
+    // displayed label use the new "Vari Mode" branding.
+    constexpr auto pVariMode   = "tandemMode";   // 0 = Auto, 1 = Dialog, 2 = Music
     constexpr auto pPop        = "pop";
     constexpr auto pBypass     = "bypass";
 }
@@ -142,14 +145,14 @@ StreamLevelerProcessor::createLayout()
     // 3.0 ≈ 30% strength, conservative — ~0.5–1 dB avg GR on dense program,
     // transparent on sparse/voice. DSP normalizes to 0..1 internally.
     layout.add (std::make_unique<FParam>(
-        juce::ParameterID { pGlue, 1 }, "Tandem Comp",
+        juce::ParameterID { pGlue, 1 }, "Vari Comp",
         juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 5.0f,
         juce::AudioParameterFloatAttributes()
             .withStringFromValueFunction ([] (float v, int) {
                 return juce::String (v, 1);
             })));
 
-    // Lo Pop — asymmetric saturator after Glue, before the limiter. Adds
+    // Vari Sat — asymmetric saturator after Glue, before the limiter. Adds
     // 2nd harmonic so program with sub content translates on phones /
     // laptops / car dashboards that can't reproduce the fundamental.
     // 0..10 scale matches the rest of the "intensity" knobs; default 3.0
@@ -157,7 +160,7 @@ StreamLevelerProcessor::createLayout()
     // compat — display name carries the "Lo" prefix to make the bass-pop
     // intent explicit.
     layout.add (std::make_unique<FParam>(
-        juce::ParameterID { pPop, 1 }, "Lo Pop",
+        juce::ParameterID { pPop, 1 }, "Vari Sat",
         juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 3.0f,
         juce::AudioParameterFloatAttributes()
             .withStringFromValueFunction ([] (float v, int) {
@@ -167,12 +170,12 @@ StreamLevelerProcessor::createLayout()
     layout.add (std::make_unique<BParam>(
         juce::ParameterID { pBypass, 1 }, "Bypass", false));
 
-    // Tandem Comp mode override:
-    //   0 = Auto    — leveler's dialog-bias signal drives the crossfade
-    //   1 = Dialog  — force dialog-tuned comp regardless of detection
-    //   2 = Music   — force music-tuned comp regardless of detection
+    // Vari Comp mode override:
+    //   0 = Auto    — leveler's dialog-bias signal drives the dbiasNorm lerp
+    //   1 = Dialog  — force dialog endpoint regardless of detection
+    //   2 = Music   — force music endpoint regardless of detection
     layout.add (std::make_unique<juce::AudioParameterChoice>(
-        juce::ParameterID { pTandemMode, 1 }, "Tandem Mode",
+        juce::ParameterID { pVariMode, 1 }, "Vari Mode",
         juce::StringArray { "Auto", "Dialog", "Music" }, 0));
 
     return layout;
@@ -181,7 +184,7 @@ StreamLevelerProcessor::createLayout()
 void StreamLevelerProcessor::prepareToPlay (double sampleRate, int blockSize)
 {
     leveler.prepare (sampleRate, 2);
-    tandem .prepare (sampleRate, 2);
+    vari   .prepare (sampleRate, 2);
     pop    .prepare (sampleRate, 2);
     limiter.prepare (sampleRate, 2, blockSize);
 
@@ -262,7 +265,7 @@ void StreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, 
 
         levelerGrDb.store (0.0f, std::memory_order_relaxed);
         dialogBiasDb.store (0.0f, std::memory_order_relaxed);
-        tandemGrDb .store (0.0f, std::memory_order_relaxed);
+        variGrDb   .store (0.0f, std::memory_order_relaxed);
         popSatLevel.store (0.0f, std::memory_order_relaxed);
         limiterGrDb.store (0.0f, std::memory_order_relaxed);
         gateActive .store (false, std::memory_order_relaxed);
@@ -347,9 +350,9 @@ void StreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, 
     leveler.setParams (lp);
 
     // Knob is 0..10 to match the rest of the UI's "intensity" knobs; the
-    // comp itself takes 0..1. Single Tandem Comp instance — DBIAS modulates
+    // comp itself takes 0..1. Single Vari Comp instance — DBIAS modulates
     // detector parameters between music and dialog endpoints rather than
-    // crossfading two separate comps (v0.6 architecture). Tandem.setParams
+    // crossfading two separate comps (v0.6 tandem architecture). vari.setParams
     // is called below once dbiasNorm is computed.
     const float busCompAmt01 = juce::jlimit (0.0f, 1.0f, glueAmt * 0.1f);
 
@@ -376,11 +379,12 @@ void StreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, 
     dialogBiasDb.store (leveler.getLastBiasDb(), std::memory_order_relaxed);
     gateActive .store (leveler.isGated(),       std::memory_order_relaxed);
 
-    // Tandem Comp v0.7 — single-path dual-detector compressor with
-    // DBIAS-modulated detector parameters. The two-instance crossfade
-    // architecture (v0.6) is gone. dbiasNorm (0..1) lerps a set of
-    // detector params between a music endpoint and a dialog endpoint
-    // inside the comp; same value drives the editor's knob colour.
+    // Vari Comp (v0.7.2) — single-path dual-detector compressor with
+    // vari-mu-style RMS release evolution and DBIAS-modulated detector
+    // parameters. The two-instance crossfade architecture (v0.6 "tandem")
+    // is gone. dbiasNorm (0..1) lerps a set of detector params between a
+    // music endpoint and a dialog endpoint inside the comp; same value
+    // drives the editor's knob colour.
     //
     // dbiasNorm sources:
     //   Auto    : leveler bias / dbiasFullScale (5 dB), clamped 0..1
@@ -391,7 +395,7 @@ void StreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, 
     // LF surge override: forces dbiasNorm = 0.0 (music endpoint) with a
     // 10 ms snap ramp when a kick/sub-driven walk-on lands during a
     // dialog section — the corporate-gig "presenter, then hard walk-on"
-    // safety net. Active in all Tandem Mode pill settings.
+    // safety net. Active in all Vari Mode pill settings.
     //
     // Three-gate surge condition:
     //   1) LF peak ≥ 12 dB above its slow baseline (it's a transient)
@@ -446,45 +450,46 @@ void StreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, 
                              && lfRatio > 0.35f;
 
     // dbiasNorm — the single normalized value driving all DBIAS-modulated
-    // detector parameters inside TandemComp. Ramped per block at 10 ms
+    // detector parameters inside Vari Comp. Ramped per block at 10 ms
     // (surge), 300 ms (engaging dialog), or 150 ms (releasing to music).
     constexpr float dbiasFullScale = 5.0f;   // leveler bias of 5 dB → full dialog endpoint
-    const int tandemModeChoice = (int) apvts.getRawParameterValue (pTandemMode)->load();
+    const int variModeChoice = (int) apvts.getRawParameterValue (pVariMode)->load();
 
     float dbiasNormTarget;
-    if      (tandemModeChoice == 1) dbiasNormTarget = 1.0f;                              // forced Dialog
-    else if (tandemModeChoice == 2) dbiasNormTarget = 0.0f;                              // forced Music
-    else                            dbiasNormTarget = juce::jlimit (0.0f, 1.0f,          // Auto
-                                                       leveler.getLastBiasDb() / dbiasFullScale);
-    if (transientSurge) dbiasNormTarget = 0.0f;                                          // surge override
+    if      (variModeChoice == 1) dbiasNormTarget = 1.0f;                              // forced Dialog
+    else if (variModeChoice == 2) dbiasNormTarget = 0.0f;                              // forced Music
+    else                          dbiasNormTarget = juce::jlimit (0.0f, 1.0f,          // Auto
+                                                     leveler.getLastBiasDb() / dbiasFullScale);
+    if (transientSurge) dbiasNormTarget = 0.0f;                                        // surge override
 
-    const float rampSec = transientSurge                              ? 0.010f
-                        : (dbiasNormTarget > tandemDialogMixState)    ? 0.300f
+    const float rampSec = transientSurge                            ? 0.010f
+                        : (dbiasNormTarget > variDialogMixState)    ? 0.300f
                         : 0.150f;
     const float blockSec_ramp = (srForRamp > 0.0)
         ? (float) (numSamples / srForRamp)
         : 0.001f;
     const float rampStep = blockSec_ramp / std::max (rampSec, 1.0e-3f);
-    const float dmDelta = dbiasNormTarget - tandemDialogMixState;
-    if      (dmDelta >  rampStep) tandemDialogMixState += rampStep;
-    else if (dmDelta < -rampStep) tandemDialogMixState -= rampStep;
-    else                          tandemDialogMixState  = dbiasNormTarget;
+    const float dmDelta = dbiasNormTarget - variDialogMixState;
+    if      (dmDelta >  rampStep) variDialogMixState += rampStep;
+    else if (dmDelta < -rampStep) variDialogMixState -= rampStep;
+    else                          variDialogMixState  = dbiasNormTarget;
 
-    // Configure and run the single Tandem Comp.
-    mkc::dsp::TandemComp::Params tp;
+    // Configure and run the Vari Comp.
+    mkc::dsp::VariComp::Params tp;
     tp.amount     = busCompAmt01;
-    tp.dbiasNorm  = tandemDialogMixState;
+    tp.dbiasNorm  = variDialogMixState;
     tp.targetLufs = target;
-    tandem.setParams (tp);
+    vari.setParams (tp);
 
-    const float tandemGr = tandem.process (io, numSamples);
-    tandemGrDb.store (tandemGr, std::memory_order_relaxed);
-    tandemDialogMix.store (tandemDialogMixState, std::memory_order_relaxed);
+    const float variGr = vari.process (io, numSamples);
+    variGrDb.store (variGr, std::memory_order_relaxed);
+    variDialogMix.store (variDialogMixState, std::memory_order_relaxed);
 
-    // Asymmetric saturator after Glue: adds 2nd harmonic so the perceived
-    // bass survives translation to small speakers. The downstream limiter
-    // catches any sample-level overshoot, so this stage doesn't need its
-    // own peak ceiling.
+    // Vari Sat — the saturation side of the vari-mu story Vari Comp owns the
+    // dynamics side of. Asymmetric tube-style 2nd-harmonic generator after
+    // the comp; perceived bass survives translation to small speakers. The
+    // downstream limiter catches any sample-level overshoot, so this stage
+    // doesn't need its own peak ceiling.
     pop.process (io, numSamples);
     popSatLevel.store (pop.getSatLevel(), std::memory_order_relaxed);
 

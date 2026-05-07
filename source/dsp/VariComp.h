@@ -5,7 +5,10 @@
 
 namespace mkc::dsp
 {
-// One-knob broadcast-glue compressor — v0.7 architecture.
+// One-knob broadcast-glue compressor — v0.7 architecture, renamed Vari Comp
+// at v0.7.2. Double-meaning name: vari-mu-style release modulation in the
+// RMS detector, AND parameter set varies with content (DBIAS-modulated HPF
+// corner / peak attack / peak release / RMS release / blend curve).
 //
 //   HPF on detector  →  parallel peak + RMS detectors  →  crest-blended
 //   envelope  →  soft-knee gain computer  →  attack/release ballistics
@@ -43,7 +46,7 @@ namespace mkc::dsp
 //   0.30 : Glue=3 default — ~2.5 dB GR on dense program
 //   0.50 : Glue=5 — ~4 dB GR on dense program
 //   1.00 : aggressive broadcast squish, ~7+ dB GR on dense program
-class TandemComp
+class VariComp
 {
 public:
     struct Params
@@ -100,6 +103,11 @@ public:
         grAvgDb       = 0.0f;
         grDb          = 0.0f;
         knobJumpSamps = 0;
+
+        // Vari-mu state starts at the fast end (matches fixed-coef release).
+        // adjSpdBase is recomputed in recomputeModulatedCoefs() before the
+        // first sample runs.
+        muSpd = (adjSpdBase > 1.0f) ? adjSpdBase : 2.0f;
     }
 
     void setParams (const Params& p)
@@ -161,6 +169,16 @@ public:
         const float peakBiasModLocal  = peakBiasMod;
         const float attCoefLocal      = grAttCoef;
 
+        // Vari-mu RMS release evolution. adjSpdBase = 1/(1-rmsRelCoef) is
+        // the muSpd state floor where the effective release coef matches
+        // a fixed-coef release at the DBIAS-modulated time constant.
+        // Cap at 2*adjSpdBase: muSpd at the cap → coef ≈ 1 - 1/(2*adjSpd) →
+        // ~2x slower release ("hold through density"). Drive sensitivity is
+        // 1.0 of muSpd growth per sample per 6 dB above threshold.
+        const float adjSpdLocal = adjSpdBase;
+        const float adjSpdUpper = 2.0f * adjSpdBase;
+        constexpr float drivePerDbScale = 1.0f / 6.0f;
+
         float lastGrDb = 0.0f;
 
         for (int n = 0; n < numSamples; ++n)
@@ -194,10 +212,30 @@ public:
             envPeakLin = peakC * envPeakLin + (1.0f - peakC) * scInstAbs;
             const float envPeakDb = 20.0f * std::log10 (std::max (envPeakLin, 1.0e-12f));
 
-            // --- RMS detector (energy averager with attack + DBIAS-modulated release) ---
+            // --- RMS detector (energy averager with attack + vari-mu release) ---
+            // Release coefficient evolves with how far the previous-sample
+            // RMS reading sits above threshold. Above-threshold drives muSpd
+            // upward (slower release; holds GR through density); at-or-below
+            // -threshold drains it back to the floor (fast recovery matching
+            // the DBIAS-modulated fixed-coef time constant). Pressure6/
+            // PurestSquish single-stage form, no parallel µ-averaging.
+            const float envRmsDbPrev   = 10.0f * std::log10 (std::max (envRmsMs, 1.0e-12f));
+            const float rmsOverThrDb   = envRmsDbPrev - thrDb;
+            const float drive          = rmsOverThrDb > 0.0f ? rmsOverThrDb * drivePerDbScale : 0.0f;
+
+            // muSpd_new = muSpd - 1 + drive*adjSpd/muSpd  (from Pressure6:
+            //   ((muSpd*(muSpd-1)) + drive*adjSpd) / muSpd). Clamped to
+            //   [adjSpdLocal, adjSpdUpper].
+            float newMuSpd = muSpd - 1.0f + (drive * adjSpdLocal) / muSpd;
+            if (newMuSpd < adjSpdLocal)      newMuSpd = adjSpdLocal;
+            else if (newMuSpd > adjSpdUpper) newMuSpd = adjSpdUpper;
+            muSpd = newMuSpd;
+
+            const float rmsRelCoefEff = (muSpd - 1.0f) / muSpd;
+
             float rmsC;
             if (scInstSq > envRmsMs) rmsC = rmsAttCoef;
-            else                      rmsC = rmsRelCoefLocal;
+            else                      rmsC = rmsRelCoefEff;
             envRmsMs = rmsC * envRmsMs + (1.0f - rmsC) * scInstSq;
             const float envRmsDb = 10.0f * std::log10 (std::max (envRmsMs, 1.0e-12f));
 
@@ -306,6 +344,14 @@ private:
         const float rmsRelMs = lerp (400.0f, 180.0f, t);
         rmsRelCoef = (float) std::exp (-1.0 / (sr * rmsRelMs * 0.001));
 
+        // Vari-mu adjSpd floor — chosen so muSpd at the floor reproduces the
+        // fixed-coef rmsRelCoef exactly. Coef in the vari-mu form is
+        // (muSpd-1)/muSpd, so muSpd = 1/(1-coef). At the cap (2*adjSpd) the
+        // effective coef approaches 1-1/(2*adjSpd), which is roughly twice as
+        // slow as rmsRelCoef (i.e., ~800 ms music / ~360 ms dialog).
+        const float oneMinusCoef = std::max (1.0e-6f, 1.0f - rmsRelCoef);
+        adjSpdBase = 1.0f / oneMinusCoef;
+
         // GR envelope attack — tracks peak attack so the comp's perceived
         // attack matches the detector's. Same lerp range.
         grAttCoef = peakAttCoef;
@@ -327,6 +373,13 @@ private:
     float rmsRelCoef       {0};
     float grAttCoef        {0};
     float peakBiasMod      {0};
+
+    // Vari-mu RMS release state. adjSpdBase is the muSpd floor (= the
+    // fixed-coef release the DBIAS lerp would have produced); muSpd is
+    // bounded between adjSpdBase and 2*adjSpdBase, evolving with input
+    // overshoot above threshold.
+    float adjSpdBase {2.0f};
+    float muSpd      {2.0f};
 
     // Fixed coefs.
     float rmsAttCoef       {0};

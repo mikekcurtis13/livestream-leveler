@@ -5,8 +5,18 @@
 
 namespace mkc::dsp
 {
-// One-knob asymmetric saturator that helps low end translate on small
-// speakers. Sits after Glue, before the True-Peak limiter.
+// Vari Sat — the saturation side of the vari-mu story Vari Comp owns the
+// dynamics side of. One-knob asymmetric tube-style shaper that helps low
+// end translate on small speakers. Sits after Vari Comp, before the True-
+// Peak limiter.
+//
+// In the broader signal chain Vari Sat is openly tagged a *tonal*
+// enhancement (not transparent) — it's where harmonic content gets added
+// on purpose. Vari Comp does the dynamics-shaping side of vari-mu (release
+// modulation, soft knee, dual-detector blend) without coloring; Vari Sat
+// does the harmonic-generation side. Together they cover the two halves
+// of what a real vari-mu compressor would do, but split into separate
+// stages so the user can dial each independently.
 //
 // Hybrid of two Airwindows ideas:
 //   - Density2's structural skeleton: half-sample interpolation, ATA
@@ -53,7 +63,7 @@ public:
         constexpr float fcDc = 5.0f;
         dcCoef = 1.0f - (float) std::exp (-2.0 * M_PI * fcDc / sampleRate);
 
-        // Saturation-level envelope follower for the editor's Lo Pop
+        // Saturation-level envelope follower for the editor's Vari Sat
         // inner-disc glow. Tracks the magnitude of the harmonic residue
         // being added to the signal — fast enough to catch peaks (~20 ms
         // attack), slow enough to read smoothly (~200 ms release).
@@ -81,7 +91,7 @@ public:
     {
         if (numSamples == 0 || nch < 1) return;
 
-        // Below the threshold: fully bypass. Same pattern as TandemComp —
+        // Below the threshold: fully bypass. Same pattern as VariComp —
         // saves the per-sample cost and prevents stale state from leaking
         // into the next non-zero block.
         if (params.amount <= 1.0e-4f)
@@ -171,7 +181,7 @@ public:
                 lastDiff[ch] = diffSample * 0.5f;
 
                 // 1-pole DC blocker on the residue, in LP-then-subtract form
-                // (mirrors AgcLoop / TandemComp convention). Without
+                // (mirrors AgcLoop / VariComp convention). Without
                 // this, asymmetric shape DC + ATA gain piles up on the dry.
                 dcLp[ch] += dcCoef * (diffSum - dcLp[ch]);
                 const float diffSumDcBlocked = diffSum - dcLp[ch];
@@ -201,7 +211,7 @@ public:
     // Smoothed envelope of the harmonic residue magnitude — the
     // "saturation level" the saturator is currently producing. Linear
     // amplitude (0..~1, typically far below 1 in normal use). Used by
-    // the editor's Lo Pop inner-disc glow.
+    // the editor's Vari Sat inner-disc glow.
     float getSatLevel() const noexcept { return satLevelLin; }
 
 private:
@@ -259,7 +269,7 @@ private:
     float dcCoef {0.0f};
     float dcLp[2] {0.0f, 0.0f};
 
-    // Saturation-level envelope follower for the editor's Lo Pop glow.
+    // Saturation-level envelope follower for the editor's Vari Sat glow.
     // Tracks max-across-channels residue magnitude with asymmetric
     // ballistics (fast attack, slow release).
     float satLevelLin     {0.0f};

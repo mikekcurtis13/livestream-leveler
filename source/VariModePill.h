@@ -2,7 +2,7 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
-// Tri-state mode pill that lives in the centre of the Tandem Comp knob.
+// Tri-state mode pill that lives in the centre of the Vari Comp knob.
 //
 // The three render states map to the underlying AudioParameterChoice:
 //   0 — AUTO   : "AUTO" text, A and U coral, T and O sage.
@@ -12,14 +12,14 @@
 // Solid (not alpha-blended) background so the pill reads cleanly against
 // the knob's black inner disc. setAlwaysOnTop is used at the editor level
 // to make sure the pill paints over the slider regardless of repaint order.
-class TandemModePill : public juce::Button
+class VariModePill : public juce::Button
 {
 public:
-    TandemModePill (juce::Colour musicColour,
+    VariModePill (juce::Colour musicColour,
                     juce::Colour dialogColour,
                     juce::Colour textColour,
                     juce::Colour bgColour)
-        : juce::Button ("TandemMode"),
+        : juce::Button ("VariMode"),
           coral (musicColour),
           sage  (dialogColour),
           cream (textColour),
@@ -128,5 +128,5 @@ private:
                     bounds, juce::Justification::centred);
     }
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TandemModePill)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VariModePill)
 };

@@ -239,7 +239,7 @@ namespace
             // Optional GR meter ring around the center disc.
             //
             // Mode 1 — bottom-up magnitude fill ("grAmount" property).
-            // Used by Tandem Comp and Pull. Single direction, color from
+            // Used by Vari Comp and Pull. Single direction, color from
             // "grColour". A full sweep represents the meter's ceiling.
             //
             // Mode 2 — bidirectional signed fill ("grAmountBoost" +
@@ -377,7 +377,7 @@ namespace
             // Optional gate-active indicator — soft sage gradient in the
             // centre disc that turns on when the AGC is gated. Mirrors
             // the LUFS bar's gate-active tint with the same gradient
-            // softness as the Lo Pop saturation glow. Read as int to
+            // softness as the Vari Sat saturation glow. Read as int to
             // avoid juce::var's `operator bool()` quirk (which can
             // return whether the var is defined rather than the stored
             // bool value depending on JUCE version).
@@ -463,7 +463,7 @@ namespace
 
             // Optional saturation glow — radial coral gradient inside
             // the centre disc, intensity proportional to the knob's
-            // saturation amount. Used by Lo Pop to give a "lighting up"
+            // saturation amount. Used by Vari Sat to give a "lighting up"
             // visual as the user pushes the saturator harder.
             if (props.contains ("saturationGlow"))
             {
@@ -492,7 +492,12 @@ namespace
             g.fillEllipse (dx - dotR, dy - dotR, dotR * 2.0f, dotR * 2.0f);
         }
 
-        // Bypass pill — outlined coral when active (processing), filled when bypassed.
+        // Pill button — outlined when off, filled when on. Each button picks
+        // its own brand colour (defaults to coral for back-compat with the
+        // Bypass pill) and supplies its own label via getButtonText(). The
+        // Bypass pill uniquely swaps "BYPASS" → "BYPASSED" when active to
+        // signal that audio is *currently* bypassed; other pills just show
+        // their button text uppercased.
         void drawToggleButton (juce::Graphics& g, juce::ToggleButton& b,
                                bool shouldDrawButtonAsHighlighted,
                                bool shouldDrawButtonAsDown) override
@@ -501,10 +506,16 @@ namespace
             const float radius = bounds.getHeight() * 0.5f;
             const bool  on     = b.getToggleState();
 
-            const auto fill   = on ? kCol_brandCoral
-                                   : kCol_brandCoral.withAlpha (0.08f);
-            const auto stroke = kCol_brandCoral;
-            const auto text   = on ? kCol_brandCream : kCol_brandCoral;
+            // buttonOnColourId is the per-button brand-colour override. If the
+            // caller didn't specify it, fall back to coral (the original
+            // Bypass-pill colour). Stroke is always opaque so the outline
+            // reads cleanly even when the fill alpha is low (off state).
+            const bool hasCustom = b.isColourSpecified (juce::TextButton::buttonOnColourId);
+            const auto stroke    = hasCustom
+                ? b.findColour (juce::TextButton::buttonOnColourId).withAlpha (1.0f)
+                : kCol_brandCoral;
+            const auto fill = on ? stroke : stroke.withAlpha (0.08f);
+            const auto text = on ? kCol_brandCream : stroke;
 
             auto fillCol = fill;
             if      (shouldDrawButtonAsDown)        fillCol = fill.darker (0.15f);
@@ -520,7 +531,11 @@ namespace
             auto f = sansFont (12.5f, true);
             f.setExtraKerningFactor (0.10f);
             g.setFont (f);
-            const auto label = on ? juce::String ("BYPASSED") : juce::String ("BYPASS");
+
+            const auto raw = b.getButtonText();
+            const auto label = (raw == "Bypass" && on)
+                ? juce::String ("BYPASSED")
+                : raw.toUpperCase();
             g.drawText (label, bounds.toNearestInt(), juce::Justification::centred);
         }
 
@@ -570,10 +585,16 @@ StreamLevelerEditor::StreamLevelerEditor (StreamLevelerProcessor& p)
     setLookAndFeel (brandLnF.get());
 
     setResizable (false, false);
-    setSize (kWinW, kWinH);
 
+    // Load the logo BEFORE setSize() so the first resized() pass sees a
+    // valid image and can position header elements (the Vari-Mu pill, in
+    // particular) relative to the logo's actual width. Otherwise resized()
+    // computes logoW=0 and places things on top of where the logo will
+    // eventually paint.
     logoImage = juce::ImageFileFormat::loadFrom (BinaryData::mkc_logo_png,
                                                  BinaryData::mkc_logo_pngSize);
+
+    setSize (kWinW, kWinH);
 
     // ── Configure knobs with handoff color assignments ────────────────────
     // Color story:
@@ -601,14 +622,15 @@ StreamLevelerEditor::StreamLevelerEditor (StreamLevelerProcessor& p)
 
     addAndMakeVisible (bypassButton);
 
-    // Tandem Mode pill — three-state click-to-cycle in the center of the
-    // Tandem Comp knob. AUTO renders A/U coral and T/O sage; DIALOG is a
+    // Vari Mode pill — three-state click-to-cycle in the center of the
+    // Vari Comp knob. AUTO renders A/U coral and T/O sage; DIALOG is a
     // sage mic icon; MUSIC is a coral ♫. Pill is always brought to the
     // front of its parent's z-order to guarantee it paints over the
-    // slider beneath.
-    tandemModeButton = std::make_unique<TandemModePill> (
+    // slider beneath. Param ID stays "tandemMode" for state compat with
+    // saved presets/automation from v0.7.x.
+    variModeButton = std::make_unique<VariModePill> (
         kCol_brandCoral, kCol_brandSage, kCol_brandCream, kCol_well);
-    tandemModeButton->onClick = [this]
+    variModeButton->onClick = [this]
     {
         if (auto* tp = proc.apvts.getParameter ("tandemMode"))
         {
@@ -629,8 +651,8 @@ StreamLevelerEditor::StreamLevelerEditor (StreamLevelerProcessor& p)
     // child gets added after this point. Without it, the pill was
     // invisible in v0.6.x — likely because the slider's internal
     // children re-ordered after our addAndMakeVisible.
-    glueKnob.addAndMakeVisible (*tandemModeButton);
-    tandemModeButton->setAlwaysOnTop (true);
+    glueKnob.addAndMakeVisible (*variModeButton);
+    variModeButton->setAlwaysOnTop (true);
 
     // Audio I/O button — only meaningful when running as the standalone
     // .app. In hosted plugin builds the host owns the audio pipeline.
@@ -658,8 +680,8 @@ StreamLevelerEditor::StreamLevelerEditor (StreamLevelerProcessor& p)
 
     styleLabel (dialogBiasLbl, "Dialog Bias");
     styleLabel (depthLbl,     "Pull");
-    styleLabel (glueLbl,      "Tandem Comp");
-    styleLabel (popLbl,       "Lo Pop");
+    styleLabel (glueLbl,      "Vari Comp");
+    styleLabel (popLbl,       "Vari Sat");
     styleLabel (ceilingLbl,   "True Peak");
 
     for (auto* l : { &inTrimLbl, &targetLbl, &rangeLbl, &speedLbl, &gateLbl,
@@ -1243,9 +1265,9 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
     // Layout:
     //   Row 1 (5 cells, full-width AGC banner):
     //     Input Trim · Target LUFS · Range · Pull · Dialog Bias
-    //   Row 2 (left 2 cells continue AGC, right 3 cells are Vibe &
+    //   Row 2 (left 2 cells continue AGC, right 3 cells are Vari &
     //          Limiter with its own banner):
-    //     Speed · Gate || Tandem Comp · Lo Pop · True Peak
+    //     Speed · Gate || Vari Comp · Vari Sat · True Peak
     //
     // The L-shape is drawn as one continuous panel (full row 1 + the
     // left two cells of row 2 plus the row gap between them, so the
@@ -1327,7 +1349,7 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
         (void) row2BodyTop;
     }
 
-    // ── Vibe & Limiter panel (bottom-right) ─────────────────────────────
+    // ── Vari & Limiter panel (bottom-right) ─────────────────────────────
     {
         const float left  = (float) agcSplitX;
         const float top   = (float) (kKnobAreaY + rowH + kRowGap);
@@ -1343,7 +1365,7 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
         g.drawRect (body, 1.5f);
 
         drawBanner (juce::Rectangle<float> (left, top, w, (float) kHeaderBarH),
-                    "Vibe & Limiter", kCol_brandSage);
+                    "Vari & Limiter", kCol_brandSage);
     }
 }
 
@@ -1414,9 +1436,9 @@ void StreamLevelerEditor::resized()
 
     // L-shape AGC layout:
     //   Row 1: Input Trim · Target LUFS · Range · Pull · Dialog Bias
-    //   Row 2: Speed · Gate || Tandem Comp · Lo Pop · True Peak
+    //   Row 2: Speed · Gate || Vari Comp · Vari Sat · True Peak
     // Speed and Gate continue the AGC group on row 2's left side; the
-    // remaining three knobs sit under the "Vibe & Limiter" banner.
+    // remaining three knobs sit under the "Vari & Limiter" banner.
     juce::Slider* row1Knobs[5]  = { &inTrimKnob,    &targetKnob,    &rangeKnob, &depthKnob, &dialogBiasKnob };
     juce::Label*  row1Labels[5] = { &inTrimLbl,     &targetLbl,     &rangeLbl,  &depthLbl,  &dialogBiasLbl  };
     juce::Slider* row2Knobs[5]  = { &speedKnob,     &gateKnob,      &glueKnob,  &popKnob,   &ceilingKnob    };
@@ -1425,21 +1447,21 @@ void StreamLevelerEditor::resized()
     layoutRow (row1Knobs, row1Labels, kKnobAreaY);
     layoutRow (row2Knobs, row2Labels, kKnobAreaY + rowH + kRowGap);
 
-    // Tandem Mode pill — bounds are slider-LOCAL because the pill is a
+    // Vari Mode pill — bounds are slider-LOCAL because the pill is a
     // child of the glueKnob slider (set up in the constructor). The
     // slider's local space puts (0,0) at its top-left, with the rotary
     // area filling the slider's width and the upper (kSliderH-26) px in
     // height (the text-box takes the bottom 26 px).
-    if (tandemModeButton)
+    if (variModeButton)
     {
         constexpr int kBtnW     = 44;
         constexpr int kBtnH     = 20;
         constexpr int kTextBoxH = 26;
         const int knobCx_local = kSliderW / 2;
         const int knobCy_local = (kSliderH - kTextBoxH) / 2;
-        tandemModeButton->setBounds (knobCx_local - kBtnW / 2,
-                                     knobCy_local - kBtnH / 2,
-                                     kBtnW, kBtnH);
+        variModeButton->setBounds (knobCx_local - kBtnW / 2,
+                                   knobCy_local - kBtnH / 2,
+                                   kBtnW, kBtnH);
     }
 
     // Bypass pill — top-right of header
@@ -1577,27 +1599,27 @@ void StreamLevelerEditor::timerCallback()
     // follow of (peak - 3) so the peak meter shows a stable underbar.
     rmsSmoothDb += (pk - 3.0f - rmsSmoothDb) * 0.08f;
 
-    // Tandem Mode pill — re-sync from the param value so preset loads
+    // Vari Mode pill — re-sync from the param value so preset loads
     // and host automation update the pill's render state.
-    if (tandemModeButton)
+    if (variModeButton)
     {
         const int tm = (int) proc.apvts.getRawParameterValue ("tandemMode")->load();
-        if (tm != currentTandemMode)
+        if (tm != currentVariMode)
         {
-            currentTandemMode = tm;
-            tandemModeButton->setMode (juce::jlimit (0, 2, tm));
+            currentVariMode = tm;
+            variModeButton->setMode (juce::jlimit (0, 2, tm));
         }
     }
 
-    // Tandem Comp knob: outer arc stays brandTan; the inner center disc
+    // Vari Comp knob: outer arc stays brandTan; the inner center disc
     // doubles as a GR meter, filling bottom-up. Colour lerps coral → sage
     // tracking the comp's dialog modulation (0 = music endpoint coral,
     // 1 = dialog endpoint sage), read from the processor's
-    // tandemDialogMix atomic. Properties drive the LookAndFeel — see
+    // variDialogMix atomic. Properties drive the LookAndFeel — see
     // drawRotarySlider().
     {
-        const float bcMix = proc.getTandemDialogMix();
-        const float gr    = proc.getTandemGrDb();
+        const float bcMix = proc.getVariDialogMix();
+        const float gr    = proc.getVariGrDb();
         // Normalize to 6 dB visual ceiling — beyond that the meter pegs.
         // Matches the tone of the LIM bar (12 dB scale): the Glue rarely
         // applies more than ~3 dB GR even on dense program, so 6 dB gives
@@ -1763,7 +1785,7 @@ void StreamLevelerEditor::timerCallback()
         }
     }
 
-    // Lo Pop inner-disc — radial coral gradient that responds to the
+    // Vari Sat inner-disc — radial coral gradient that responds to the
     // LIVE saturation level. The saturator exposes an envelope follower
     // of its harmonic-residue magnitude (fast attack / slow release on
     // |residue|, post-scale so values track actual program level). At

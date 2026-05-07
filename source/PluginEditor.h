@@ -4,7 +4,7 @@
 
 #include "BetaOverlay.h"
 #include "PluginProcessor.h"
-#include "TandemModePill.h"
+#include "VariModePill.h"
 
 class StreamLevelerEditor final : public juce::AudioProcessorEditor,
                                    private juce::Timer
@@ -35,11 +35,11 @@ private:
     juce::Label  popLbl;
     juce::ToggleButton bypassButton { "Bypass" };
 
-    // Tandem Comp mode override — Auto / Dialog / Music. Click cycles
+    // Vari Comp mode override — Auto / Dialog / Music. Click cycles
     // through the three states. Custom pill component lives inside the
-    // Tandem Comp knob's center disc.
-    std::unique_ptr<TandemModePill> tandemModeButton;
-    int                             currentTandemMode { -1 };
+    // Vari Comp knob's center disc.
+    std::unique_ptr<VariModePill> variModeButton;
+    int                           currentVariMode { -1 };
 
     // Visible only when running as the standalone .app — opens JUCE's
     // Audio/MIDI settings dialog so testers can pick an interface and
@@ -66,7 +66,7 @@ private:
     float currentDialogBiasLu{7.0f};  // raw DBIAS knob value (LU offset target)
     bool  currentGateActive {false};
 
-    // Tandem Comp inner-disc GR meter state. The outer arc is static
+    // Vari Comp inner-disc GR meter state. The outer arc is static
     // brandTan; the inner disc fills bottom-up to show live gain
     // reduction, with colour lerping coral (music) → sage (dialog) on
     // currentBusCompMix. Both values cached to threshold-guard the
@@ -105,7 +105,7 @@ private:
     // knob lights when the AGC is gated.
     bool currentGateDotActive {false};
 
-    // Lo Pop knob inner-disc state. Coral radial gradient that scales
+    // Vari Sat knob inner-disc state. Coral radial gradient that scales
     // with the knob value (0..1 normalised). Disc dark at 0, glows
     // coral at 10.
     float currentPopGlowNorm {-1.0f};

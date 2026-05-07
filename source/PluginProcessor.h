@@ -5,7 +5,7 @@
 #include "BetaConfig.h"
 #include "LicenseGate.h"
 #include "dsp/AgcLoop.h"
-#include "dsp/TandemComp.h"
+#include "dsp/VariComp.h"
 #include "dsp/LoudnessMeter.h"
 #include "dsp/PopSaturator.h"
 #include "dsp/TruePeakLimiter.h"
@@ -46,16 +46,16 @@ public:
     float getShortTermLufs() const noexcept { return shortTermMeter.getMomentaryLufs(); }   // 3 s (S)
     float getLevelerGrDb()   const noexcept { return levelerGrDb.load (std::memory_order_relaxed); }
     float getDialogBiasDb()  const noexcept { return dialogBiasDb.load (std::memory_order_relaxed); }
-    float getTandemGrDb()    const noexcept { return tandemGrDb.load (std::memory_order_relaxed); }
+    float getVariGrDb()      const noexcept { return variGrDb.load (std::memory_order_relaxed); }
     float getLimiterGrDb()   const noexcept { return limiterGrDb.load (std::memory_order_relaxed); }
     float getPopSatLevel()   const noexcept { return popSatLevel.load (std::memory_order_relaxed); }
     float getOutputPeakDb()  const noexcept { return outputPeakDb.load(std::memory_order_relaxed); }
     bool  isGateActive()     const noexcept { return gateActive.load (std::memory_order_relaxed); }
-    // 0..1 dialog-modulation amount currently applied to the Tandem Comp
+    // 0..1 dialog-modulation amount currently applied to the Vari Comp
     // (smoothed dbiasNorm). Editor reads this each tick to lerp the
-    // Tandem Comp knob's fill colour between music (coral) and dialog
+    // Vari Comp knob's fill colour between music (coral) and dialog
     // (teal). 0 = full music endpoint, 1 = full dialog endpoint.
-    float getTandemDialogMix() const noexcept { return tandemDialogMix.load (std::memory_order_relaxed); }
+    float getVariDialogMix() const noexcept { return variDialogMix.load (std::memory_order_relaxed); }
 
     bool  isBetaExpired()    const noexcept { return betaExpired.load (std::memory_order_relaxed); }
     void  refreshBetaExpiration() noexcept  { betaExpired.store (mkc::beta::isExpired(), std::memory_order_relaxed); }
@@ -72,7 +72,7 @@ private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 
     mkc::dsp::AgcLoop         leveler;
-    mkc::dsp::TandemComp      tandem;        // single-path dual-detector compressor (v0.7)
+    mkc::dsp::VariComp        vari;          // single-path dual-detector + vari-mu RMS (v0.7.2)
     mkc::dsp::PopSaturator    pop;
     mkc::dsp::TruePeakLimiter limiter;
     mkc::dsp::LoudnessMeter   momentaryMeter;   // 400 ms — for the bouncing M readout
@@ -80,25 +80,25 @@ private:
 
     std::atomic<float> levelerGrDb  {0.0f};
     std::atomic<float> dialogBiasDb {0.0f};
-    std::atomic<float> tandemGrDb   {0.0f};
+    std::atomic<float> variGrDb     {0.0f};
     std::atomic<float> limiterGrDb  {0.0f};
-    std::atomic<float> popSatLevel  {0.0f};   // Lo Pop residue envelope (linear), drives editor glow
+    std::atomic<float> popSatLevel  {0.0f};   // Vari Sat residue envelope (linear), drives editor glow
     std::atomic<float> outputPeakDb {-100.0f};
     std::atomic<bool>  gateActive   {false};
     // Smoothed dialog-modulation amount (dbiasNorm), 0 = music endpoint,
     // 1 = dialog endpoint. Updated by processInternal each block from
-    // leveler bias / Tandem Mode pill / LF surge override, ramped per
+    // leveler bias / Vari Mode pill / LF surge override, ramped per
     // block at 10 ms (surge), 300 ms (engaging dialog), or 150 ms
     // (releasing back to music). Same value drives the comp's detector
     // parameters and the editor's knob colour.
-    std::atomic<float> tandemDialogMix {0.0f};
-    float              tandemDialogMixState {0.0f};   // audio-thread state for the ramp
+    std::atomic<float> variDialogMix {0.0f};
+    float              variDialogMixState {0.0f};   // audio-thread state for the ramp
     // Low-pass filtered detector state used to spot music walk-ons during
     // dialog sections. The audio path stays full-band; this is purely a
     // sidechain to override the bias-driven dialog modulation. Walk-ons
     // almost always have a big LF hit (kick/sub), and voice has minimal
     // energy below ~80 Hz, so an LF surge above a slow-tracked baseline
-    // forces the Tandem Comp's dbiasNorm to 0 (music endpoint) in 10 ms
+    // forces the Vari Comp's dbiasNorm to 0 (music endpoint) in 10 ms
     // regardless of bias state.
     // Two-pole LPF state (cascade of two 1-pole stages) for the surge
     // detector. 2-pole at 60 Hz gives 12 dB/oct rolloff, attenuating voice

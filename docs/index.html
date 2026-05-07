@@ -262,13 +262,13 @@
   <h1>Stream Leveler<span class="tag">BETA</span></h1>
   <p>Bumper-bowling for stream feeds. Holds the loudness target without mangling tone.</p>
   <p style="margin-top:10px;font-size:15px;">Built for live stream feeds across the spectrum — church services, corporate keynotes and conferences, sports broadcasts, and large-format productions like the Sphere. Anywhere a single bus has to balance presenters, music, and unpredictable transitions for a stream listener who isn't in the room.</p>
-  <p style="margin-top:10px;font-size:15px;">AGC catches long-term drift. Tandem Comp is a single dual-detector compressor whose detector parameters smoothly modulate between a music character and a dialog character based on what the leveler hears. Lo Pop adds the 2nd harmonic that lets bass survive small speakers. The true-peak limiter catches whatever slips past. <strong>Four stages, one signal chain.</strong></p>
+  <p style="margin-top:10px;font-size:15px;">AGC catches long-term drift. Vari Comp is a single dual-detector compressor whose detector parameters smoothly modulate between a music character and a dialog character based on what the leveler hears. Vari Sat adds the 2nd harmonic that lets bass survive small speakers. The true-peak limiter catches whatever slips past. <strong>Four stages, one signal chain.</strong></p>
 </header>
 
 <div class="callout teal">
   <p><strong>Signal flow.</strong></p>
-  <pre style="margin:8px 0 0;font-size:14px;line-height:1.6;color:var(--cream);"><code>Input Trim &rarr; AGC &rarr; Tandem Comp &rarr; Lo Pop &rarr; True Peak Limiter</code></pre>
-  <p style="margin-top:10px;">Read it left to right and that's the order each sample sees. Input Trim is a static landing gain; the AGC drives long-term loudness; Tandem Comp is a single-path dual-detector compressor whose character modulates smoothly between music and dialog tunings based on the leveler's voice detection; Lo Pop adds asymmetric saturation for small-speaker translation; the True Peak limiter is the brickwall.</p>
+  <pre style="margin:8px 0 0;font-size:14px;line-height:1.6;color:var(--cream);"><code>Input Trim &rarr; AGC &rarr; Vari Comp &rarr; Vari Sat &rarr; True Peak Limiter</code></pre>
+  <p style="margin-top:10px;">Read it left to right and that's the order each sample sees. Input Trim is a static landing gain; the AGC drives long-term loudness; Vari Comp is a single-path dual-detector compressor whose character modulates smoothly between music and dialog tunings based on the leveler's voice detection; Vari Sat adds asymmetric saturation for small-speaker translation; the True Peak limiter is the brickwall.</p>
 </div>
 
 <h2 class="start"><span class="accent"></span>Quick start</h2>
@@ -284,7 +284,7 @@
 </div>
 
 <div class="callout sage">
-  <p><strong>Color story.</strong> <span style="color:var(--coral)">Coral</span> = effort knobs (Target LUFS, Range, Speed, Lo Pop) and music-mode indicators. <span style="color:var(--sage)">Sage</span> = thresholds and dialog awareness (Gate, Dialog Bias, dialog-mode indicators). <span style="color:var(--tan)">Tan</span> = framing knobs whose outer arc is neutral and whose inner disc carries live data (Input Trim, Range, Pull, Tandem Comp, True Peak). Most inner discs double as live meters — bidirectional AGC GR on Range and Pull (with white ticks marking each knob's cap), Tandem Comp GR with coral→sage colour tracking dialog modulation, limiter GR on True Peak. Lo Pop's inner disc lights up coral as you push the saturator. Gate flashes a small sage circle when the AGC is gated. Dialog Bias's inner disc fills sage with the live bias amount.</p>
+  <p><strong>Color story.</strong> <span style="color:var(--coral)">Coral</span> = effort knobs (Target LUFS, Range, Speed, Vari Sat) and music-mode indicators. <span style="color:var(--sage)">Sage</span> = thresholds and dialog awareness (Gate, Dialog Bias, dialog-mode indicators). <span style="color:var(--tan)">Tan</span> = framing knobs whose outer arc is neutral and whose inner disc carries live data (Input Trim, Range, Pull, Vari Comp, True Peak). Most inner discs double as live meters — bidirectional AGC GR on Range and Pull (with white ticks marking each knob's cap), Vari Comp GR with coral→sage colour tracking dialog modulation, limiter GR on True Peak. Vari Sat's inner disc lights up coral as you push the saturator. Gate flashes a small sage circle when the AGC is gated. Dialog Bias's inner disc fills sage with the live bias amount.</p>
 </div>
 
 <h2><span class="accent"></span>Set the plugin up to succeed</h2>
@@ -390,7 +390,7 @@
 
 <div class="control tan">
   <div class="label">
-    <div class="name">Tandem Comp</div>
+    <div class="name">Vari Comp</div>
     <div class="range">0 to 10 · default 5.0</div>
   </div>
   <div class="body">
@@ -404,14 +404,14 @@
 
 <div class="control coral">
   <div class="label">
-    <div class="name">Lo Pop</div>
+    <div class="name">Vari Sat</div>
     <div class="range">0 to 10 · default 3.0</div>
   </div>
   <div class="body">
-    <p>Asymmetric saturator after Tandem Comp. Adds 2nd harmonic so the perceived bass survives translation to phones, laptops, and car dashboards that can't reproduce the fundamental — same psychoacoustic mechanism behind RBass / Maxx Bass / Renaissance Bass. The downstream limiter catches anything that overshoots, so this stage doesn't need its own peak ceiling.</p>
+    <p>Asymmetric saturator after Vari Comp. Adds 2nd harmonic so the perceived bass survives translation to phones, laptops, and car dashboards that can't reproduce the fundamental — same psychoacoustic mechanism behind RBass / Maxx Bass / Renaissance Bass. The downstream limiter catches anything that overshoots, so this stage doesn't need its own peak ceiling.</p>
     <p><strong>0</strong> is fully bypassed. <strong>3</strong> (default) is a gentle 2nd-harmonic add that's transparent on voice. <strong>10</strong> is the maximum asymmetric shape — audible bass thickening, still clean on transients thanks to the internal 2× oversampling and bounded waveshaper.</p>
-    <p style="font-size:14px;color:var(--dim);margin-top:8px;"><em>Lo Pop is by design a tonal enhancement, not a transparent stage like the rest of the chain.</em> The 2nd harmonic of a 60–80 Hz fundamental lands at 120–160 Hz, which can mask the natural low-mid character of dense instruments (piano body, organ, low guitar) on ear-fatiguing material. If you hear the low mids feel weaker than expected, drop Lo Pop to 1–2 or 0 — the rest of the chain is unchanged.</p>
-    <p style="font-size:14px;color:var(--dim);margin-top:6px;">Saturation drive scales inversely with Target LUFS, so the relative shaping stays consistent regardless of where you've set the loudness target. The same Lo Pop value feels the same at −14 LUFS as it does at −8 LUFS.</p>
+    <p style="font-size:14px;color:var(--dim);margin-top:8px;"><em>Vari Sat is by design a tonal enhancement, not a transparent stage like the rest of the chain.</em> The 2nd harmonic of a 60–80 Hz fundamental lands at 120–160 Hz, which can mask the natural low-mid character of dense instruments (piano body, organ, low guitar) on ear-fatiguing material. If you hear the low mids feel weaker than expected, drop Vari Sat to 1–2 or 0 — the rest of the chain is unchanged.</p>
+    <p style="font-size:14px;color:var(--dim);margin-top:6px;">Saturation drive scales inversely with Target LUFS, so the relative shaping stays consistent regardless of where you've set the loudness target. The same Vari Sat value feels the same at −14 LUFS as it does at −8 LUFS.</p>
   </div>
 </div>
 
@@ -468,7 +468,7 @@
     <div class="range">0 to 12 dB</div>
   </div>
   <div class="body">
-    <p>True-peak limiter gain reduction. If this is constantly active, lower Target LUFS, pull Tandem Comp down, or raise the True Peak ceiling — whichever fits the source.</p>
+    <p>True-peak limiter gain reduction. If this is constantly active, lower Target LUFS, pull Vari Comp down, or raise the True Peak ceiling — whichever fits the source.</p>
   </div>
 </div>
 
