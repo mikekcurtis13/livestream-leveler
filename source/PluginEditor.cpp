@@ -171,9 +171,9 @@ namespace
     }
 
     // ── Look-and-feel ─────────────────────────────────────────────────────
-    struct StreamLevelerLookAndFeel : juce::LookAndFeel_V4
+    struct LivestreamLevelerLookAndFeel : juce::LookAndFeel_V4
     {
-        StreamLevelerLookAndFeel()
+        LivestreamLevelerLookAndFeel()
         {
             ensureFontsLoaded();
             setDefaultSansSerifTypeface (g_sansReg);
@@ -621,9 +621,9 @@ namespace
 
 // ─────────────────────────────────────────────────────────────────────────────
 
-StreamLevelerEditor::StreamLevelerEditor (StreamLevelerProcessor& p)
+LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     : AudioProcessorEditor (&p), proc (p),
-      brandLnF (std::make_unique<StreamLevelerLookAndFeel>())
+      brandLnF (std::make_unique<LivestreamLevelerLookAndFeel>())
 {
     setLookAndFeel (brandLnF.get());
 
@@ -762,14 +762,14 @@ StreamLevelerEditor::StreamLevelerEditor (StreamLevelerProcessor& p)
     startTimerHz (30);
 }
 
-StreamLevelerEditor::~StreamLevelerEditor()
+LivestreamLevelerEditor::~LivestreamLevelerEditor()
 {
     setLookAndFeel (nullptr);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 
-void StreamLevelerEditor::paint (juce::Graphics& g)
+void LivestreamLevelerEditor::paint (juce::Graphics& g)
 {
     g.fillAll (kCol_nearBlack);
 
@@ -1502,14 +1502,14 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
 
 // ─────────────────────────────────────────────────────────────────────────────
 
-BetaOverlay::Mode StreamLevelerEditor::resolveOverlayMode() const
+BetaOverlay::Mode LivestreamLevelerEditor::resolveOverlayMode() const
 {
     if (proc.isBetaExpired()) return BetaOverlay::Mode::Expired;
     if (! proc.isLicensed())  return BetaOverlay::Mode::Activate;
     return BetaOverlay::Mode::Hidden;
 }
 
-void StreamLevelerEditor::syncOverlayState()
+void LivestreamLevelerEditor::syncOverlayState()
 {
     const auto mode = resolveOverlayMode();
     if (mode != lastOverlayMode)
@@ -1531,7 +1531,7 @@ void StreamLevelerEditor::syncOverlayState()
 
 // ─────────────────────────────────────────────────────────────────────────────
 
-void StreamLevelerEditor::resized()
+void LivestreamLevelerEditor::resized()
 {
     const int knobAreaW = kWinW - kKnobAreaX - kKnobAreaR;
     const int knobAreaH = kWinH - kKnobAreaY - kKnobAreaB;
@@ -1620,7 +1620,7 @@ void StreamLevelerEditor::resized()
 
 // ─────────────────────────────────────────────────────────────────────────────
 
-void StreamLevelerEditor::mouseMove (const juce::MouseEvent& e)
+void LivestreamLevelerEditor::mouseMove (const juce::MouseEvent& e)
 {
     const auto p = e.position;
     const auto tArea = markerHitArea ((float) kTargetMarkerCx, lufsToY (currentTargetLufs));
@@ -1632,7 +1632,7 @@ void StreamLevelerEditor::mouseMove (const juce::MouseEvent& e)
         setMouseCursor (juce::MouseCursor::NormalCursor);
 }
 
-void StreamLevelerEditor::mouseDown (const juce::MouseEvent& e)
+void LivestreamLevelerEditor::mouseDown (const juce::MouseEvent& e)
 {
     const auto p = e.position;
     const float ty = lufsToY (currentTargetLufs);
@@ -1665,7 +1665,7 @@ void StreamLevelerEditor::mouseDown (const juce::MouseEvent& e)
     }
 }
 
-void StreamLevelerEditor::mouseDrag (const juce::MouseEvent& e)
+void LivestreamLevelerEditor::mouseDrag (const juce::MouseEvent& e)
 {
     if (activeDrag == Drag::None) return;
 
@@ -1679,7 +1679,7 @@ void StreamLevelerEditor::mouseDrag (const juce::MouseEvent& e)
     param->setValueNotifyingHost (range.convertTo0to1 (clamped));
 }
 
-void StreamLevelerEditor::mouseUp (const juce::MouseEvent&)
+void LivestreamLevelerEditor::mouseUp (const juce::MouseEvent&)
 {
     if (activeDrag == Drag::Target)
         proc.apvts.getParameter ("target")->endChangeGesture();
@@ -1691,7 +1691,7 @@ void StreamLevelerEditor::mouseUp (const juce::MouseEvent&)
 
 // ─────────────────────────────────────────────────────────────────────────────
 
-void StreamLevelerEditor::timerCallback()
+void LivestreamLevelerEditor::timerCallback()
 {
     // Re-check beta expiration about once a minute (timer is 30 Hz). If
     // the state flipped, syncOverlayState() will swap the overlay mode.

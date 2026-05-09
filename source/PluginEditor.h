@@ -8,12 +8,12 @@
 #include "PluginProcessor.h"
 #include "VariModePill.h"
 
-class StreamLevelerEditor final : public juce::AudioProcessorEditor,
+class LivestreamLevelerEditor final : public juce::AudioProcessorEditor,
                                    private juce::Timer
 {
 public:
-    explicit StreamLevelerEditor (StreamLevelerProcessor&);
-    ~StreamLevelerEditor() override;
+    explicit LivestreamLevelerEditor (LivestreamLevelerProcessor&);
+    ~LivestreamLevelerEditor() override;
 
     void paint   (juce::Graphics&) override;
     void resized() override;
@@ -25,7 +25,7 @@ public:
 private:
     void timerCallback() override;
 
-    StreamLevelerProcessor& proc;
+    LivestreamLevelerProcessor& proc;
     std::unique_ptr<juce::LookAndFeel> brandLnF;
     juce::Image logoImage;
 
@@ -154,5 +154,5 @@ private:
     BetaOverlay::Mode resolveOverlayMode() const;
     void syncOverlayState();
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (StreamLevelerEditor)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LivestreamLevelerEditor)
 };
