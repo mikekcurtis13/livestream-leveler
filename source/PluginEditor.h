@@ -2,6 +2,8 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
+#include <array>
+
 #include "BetaOverlay.h"
 #include "PluginProcessor.h"
 #include "VariModePill.h"
@@ -75,22 +77,21 @@ private:
     float currentBusCompMix    {-1.0f};
     float currentBusCompGrNorm {-1.0f};
 
-    // Pull knob inner-disc state. Bidirectional fill (signed AGC GR);
-    // dynamic white ticks at fill/pullFrac per direction — they track
-    // the live fill but sit at "where Pull=10 would have landed."
-    float currentPullBoostNorm {-1.0f};
-    float currentPullCutNorm   {-1.0f};
-    float currentPullTickBoost {-1.0f};
-    float currentPullTickCut   {-1.0f};
-
     // Range knob inner-disc state. Bidirectional — anchors at 12 o'clock
     // and fills CW (sage, boost) or CCW (coral, cut) based on the AGC's
     // signed GR, normalized against the AGC's absolute max authority on
-    // each side (+15 dB boost / −24 dB cut at full Range). White tick
-    // scales with the Range knob to mark the user's current cap.
+    // each side (+15 dB boost / −24 dB cut at full Range). White ticks
+    // scale with the Range knob to mark the user's current cap. Faint
+    // "ghost" arcs underneath the solid fill show what the AGC *would
+    // have* pulled if Pull were 10 — boostNorm/pullFrac per direction.
+    // The visible gap between ghost and solid is the throttle Pull is
+    // currently applying. Pull's own inner disc stays empty so the two
+    // knobs don't duplicate information.
     float currentRangeBoostNorm {-1.0f};
     float currentRangeCutNorm   {-1.0f};
     float currentRangeTickPos   {-1.0f};
+    float currentRangeGhostBoost {-1.0f};
+    float currentRangeGhostCut   {-1.0f};
 
     // Dialog Bias knob inner-disc state. Magnitude meter, sage. Fill is
     // currentBias / userDialogBiasSetting (so full = your knob is fully
@@ -125,6 +126,16 @@ private:
     float peakHoldDb     {-24.0f};
     float peakHoldTimer  {0.0f};
     float rmsSmoothDb    {-24.0f};
+
+    // AGC gain-history sparkline buffer. 30 Hz timer × 240 samples = 8 s
+    // of recent leveler GR (signed: positive = cut, negative = boost).
+    // Lives above Speed/Gate in the L-shape's empty area; gives a quick
+    // read on what the AGC has been doing without staring at the LUFS
+    // meter. Ring buffer indexed by grHistoryIdx (oldest sample sits
+    // there).
+    static constexpr int kGrHistorySize = 240;
+    std::array<float, kGrHistorySize> grHistory {};
+    int grHistoryIdx {0};
 
     enum class Drag { None, Target, Gate };
     Drag  activeDrag {Drag::None};
