@@ -37,6 +37,24 @@ namespace
     constexpr int kHeaderH      = 64;
     constexpr int kPadX         = 22;
 
+    // Header right-stack pills (Bypass, Audio I/O, Lock). Bypass and
+    // Audio I/O share kHeaderBtnW (tightened from 128 → 90 in v0.7.5
+    // to free real estate for the preset combobox). Lock gets its own
+    // width — "LOCKED" is short enough to use a narrower pill, which
+    // keeps the show-mode affordance visually distinct from the wider
+    // Bypass / Audio-I/O pair.
+    constexpr int kHeaderBtnW    = 90;
+    constexpr int kHeaderBtnH    = 34;
+    constexpr int kHeaderBtnGap  = 10;
+    constexpr int kShowModeBtnW  = 70;
+
+    // Preset combobox — placeholder UI, centered horizontally in the
+    // header. Width chosen to leave a clear gap between the title /
+    // version string on the left and the Show Mode pill on the right
+    // even in standalone (with audio-I/O visible).
+    constexpr int kPresetW = 270;
+    constexpr int kPresetH = 28;
+
     constexpr int kMeterPanelX  = 14;
     constexpr int kMeterPanelY  = 74;
     constexpr int kMeterPanelW  = 270;
@@ -576,9 +594,9 @@ namespace
             g.setFont (f);
 
             const auto raw = b.getButtonText();
-            const auto label = (raw == "Bypass" && on)
-                ? juce::String ("BYPASSED")
-                : raw.toUpperCase();
+            const auto label = (raw == "Bypass" && on) ? juce::String ("BYPASSED")
+                             : (raw == "Lock"   && on) ? juce::String ("LOCKED")
+                             : raw.toUpperCase();
             g.drawText (label, bounds.toNearestInt(), juce::Justification::centred);
         }
 
@@ -712,6 +730,30 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     if (juce::StandalonePluginHolder::getInstance() != nullptr)
         addAndMakeVisible (audioIoButton);
 
+    // Show-mode lock — toggle pill that intercepts mouse on every
+    // interactive control while engaged. Teal so it reads as a different
+    // category from the coral Bypass pill. Same drawToggleButton path as
+    // Bypass (LookAndFeel handles the LOCK → LOCKED label swap).
+    showModeButton.setColour (juce::TextButton::buttonOnColourId, kCol_brandTeal);
+    showModeButton.onClick = [this]
+    {
+        showModeLocked = showModeButton.getToggleState();
+        applyShowModeLock();
+    };
+    addAndMakeVisible (showModeButton);
+
+    // Preset combobox — placeholder. Single "Default" item pre-selected
+    // so the dropdown reads as a real, populated control. Real presets
+    // arrive once the DSP is settled.
+    presetCombo.addItem ("Default", 1);
+    presetCombo.setSelectedId (1, juce::dontSendNotification);
+    presetCombo.setColour (juce::ComboBox::backgroundColourId, kCol_brandTeal.withAlpha (0.20f));
+    presetCombo.setColour (juce::ComboBox::outlineColourId,    kCol_border);
+    presetCombo.setColour (juce::ComboBox::textColourId,       kCol_brandCream);
+    presetCombo.setColour (juce::ComboBox::arrowColourId,      kCol_brandCream.withAlpha (0.65f));
+    presetCombo.setJustificationType (juce::Justification::centred);
+    addAndMakeVisible (presetCombo);
+
     // Labels — positioned manually in resized() so they sit below value text.
     styleLabel (inTrimLbl,    "Input Trim");
     styleLabel (targetLbl,    "Target LUFS");
@@ -825,12 +867,13 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
         {
             const float logoH = 36.0f;
             const float logoW = logoH * (float) logoImage.getWidth() / (float) logoImage.getHeight();
-            // Sits left of the header buttons. In standalone there are
-            // two buttons (AUDIO I/O + BYPASS); in hosted builds, only
-            // BYPASS — so shift the logo accordingly.
+            // Sits left of the header right-stack. Stack is always at
+            // least Lock + Bypass (hosted) and adds Audio I/O when
+            // running standalone — width grows accordingly so the logo
+            // doesn't end up under a pill.
             const int rightStackW = audioIoButton.isVisible()
-                                  ? (128 * 2 + 10)
-                                  : 128;
+                                  ? (kHeaderBtnW * 2 + kShowModeBtnW + kHeaderBtnGap * 2)
+                                  : (kHeaderBtnW + kShowModeBtnW + kHeaderBtnGap);
             const float logoX = (float) (kWinW - kPadX - rightStackW - 12) - logoW;
             const float logoY = (kHeaderH - logoH) * 0.5f;
             g.setOpacity (0.88f);
@@ -1604,18 +1647,56 @@ void LivestreamLevelerEditor::resized()
                                    kBtnW, kBtnH);
     }
 
-    // Bypass pill — top-right of header
-    constexpr int kHeaderBtnW = 128;
-    constexpr int kHeaderBtnH = 34;
-    constexpr int kHeaderBtnGap = 10;
-    const int btnY = (kHeaderH - kHeaderBtnH) / 2;
-    bypassButton.setBounds (kWinW - kPadX - kHeaderBtnW, btnY, kHeaderBtnW, kHeaderBtnH);
+    // Header right-stack pills, laid out right-to-left:
+    //   Bypass  (always)   — far right
+    //   Audio I/O (standalone only) — left of Bypass when visible
+    //   Lock    (always)   — leftmost of the stack
     // Always set bounds regardless of visibility — resized() runs once
     // during setSize() before addAndMakeVisible() flips the flag, and JUCE
     // doesn't re-fire resized() on visibility change. Hidden buttons with
     // bounds are harmless; bounded-but-mispositioned buttons aren't.
-    audioIoButton.setBounds (kWinW - kPadX - kHeaderBtnW * 2 - kHeaderBtnGap,
-                             btnY, kHeaderBtnW, kHeaderBtnH);
+    const int btnY      = (kHeaderH - kHeaderBtnH) / 2;
+    const int bypassX   = kWinW - kPadX - kHeaderBtnW;
+    const int audioIoX  = bypassX - kHeaderBtnGap - kHeaderBtnW;
+    const int lockX     = (audioIoButton.isVisible() ? audioIoX : bypassX)
+                         - kHeaderBtnGap - kShowModeBtnW;
+
+    bypassButton  .setBounds (bypassX,  btnY, kHeaderBtnW,   kHeaderBtnH);
+    audioIoButton .setBounds (audioIoX, btnY, kHeaderBtnW,   kHeaderBtnH);
+    showModeButton.setBounds (lockX,    btnY, kShowModeBtnW, kHeaderBtnH);
+
+    // Preset combobox — centered horizontally in the window, vertically
+    // centered in the header.
+    presetCombo.setBounds ((kWinW - kPresetW) / 2,
+                           (kHeaderH - kPresetH) / 2,
+                           kPresetW, kPresetH);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+
+void LivestreamLevelerEditor::applyShowModeLock()
+{
+    const bool  clickable = ! showModeLocked;
+    const float dimAlpha  = showModeLocked ? 0.55f : 1.0f;
+
+    auto guard = [clickable, dimAlpha] (juce::Component& c)
+    {
+        c.setInterceptsMouseClicks (clickable, clickable);
+        c.setAlpha (dimAlpha);
+    };
+
+    for (auto* s : { &inTrimKnob, &targetKnob, &rangeKnob, &speedKnob, &gateKnob,
+                     &dialogBiasKnob, &depthKnob, &glueKnob, &popKnob, &ceilingKnob })
+        guard (*s);
+
+    guard (bypassButton);
+    guard (presetCombo);
+    if (variModeButton)
+        guard (*variModeButton);
+
+    // showModeButton itself stays full-brightness and clickable so the
+    // lock can be released. Marker drags (Target/Gate on the LUFS bar)
+    // are gated separately in mouseDown().
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1634,6 +1715,8 @@ void LivestreamLevelerEditor::mouseMove (const juce::MouseEvent& e)
 
 void LivestreamLevelerEditor::mouseDown (const juce::MouseEvent& e)
 {
+    if (showModeLocked) return;
+
     const auto p = e.position;
     const float ty = lufsToY (currentTargetLufs);
     const float gy = lufsToY (currentGateLufs);

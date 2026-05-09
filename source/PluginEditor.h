@@ -37,6 +37,22 @@ private:
     juce::Label  popLbl;
     juce::ToggleButton bypassButton { "Bypass" };
 
+    // Show-mode lock — pill in the header that disables knob/button
+    // interaction while engaged so a tester or operator can't bump a
+    // setting mid-show. Editor-local state, not an APVTS parameter:
+    // it's a UI affordance (intercept mouse, dim controls) rather than
+    // a DSP parameter, and we don't want host-automation lanes for the
+    // lock itself. Resets on editor reopen — start each session
+    // unlocked, re-engage when the show goes live.
+    juce::ToggleButton showModeButton { "Lock" };
+    bool               showModeLocked { false };
+
+    // Preset selector — placeholder for v0.7.5. DSP isn't fully done
+    // yet so we don't ship real presets, but the combobox sits in the
+    // top-middle of the header so the affordance is in place. Single
+    // "Default" item until presets exist.
+    juce::ComboBox     presetCombo;
+
     // Vari Comp mode override — Auto / Dialog / Music. Click cycles
     // through the three states. Custom pill component lives inside the
     // Vari Comp knob's center disc.
@@ -47,6 +63,8 @@ private:
     // Audio/MIDI settings dialog so testers can pick an interface and
     // channels without hunting for the wrapper's chrome button.
     juce::TextButton   audioIoButton { "AUDIO I/O" };
+
+    void applyShowModeLock();
 
     using SAttach = juce::AudioProcessorValueTreeState::SliderAttachment;
     using BAttach = juce::AudioProcessorValueTreeState::ButtonAttachment;
