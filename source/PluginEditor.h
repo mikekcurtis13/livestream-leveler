@@ -7,6 +7,7 @@
 #include "BetaOverlay.h"
 #include "PluginProcessor.h"
 #include "VariModePill.h"
+#include "VocalRiderPill.h"
 
 class LivestreamLevelerEditor final : public juce::AudioProcessorEditor,
                                    private juce::Timer
@@ -37,16 +38,44 @@ private:
     juce::Label  popLbl;
     juce::ToggleButton bypassButton { "Bypass" };
 
+    // Show-mode lock — pill in the header that disables knob/button
+    // interaction while engaged so a tester or operator can't bump a
+    // setting mid-show. Editor-local state, not an APVTS parameter:
+    // it's a UI affordance (intercept mouse, dim controls) rather than
+    // a DSP parameter, and we don't want host-automation lanes for the
+    // lock itself. Resets on editor reopen — start each session
+    // unlocked, re-engage when the show goes live.
+    juce::ToggleButton showModeButton { "Lock" };
+    bool               showModeLocked { false };
+
+    // Preset selector — placeholder for v0.7.5. DSP isn't fully done
+    // yet so we don't ship real presets, but the combobox sits in the
+    // top-middle of the header so the affordance is in place. Single
+    // "Default" item until presets exist.
+    juce::ComboBox     presetCombo;
+
     // Vari Comp mode override — Auto / Dialog / Music. Click cycles
     // through the three states. Custom pill component lives inside the
     // Vari Comp knob's center disc.
     std::unique_ptr<VariModePill> variModeButton;
     int                           currentVariMode { -1 };
 
+    // Vocal Rider toggle — pill under the Speed knob, styled as a
+    // sibling of the Vari Mode (AUTO) pill: cream outline, well-
+    // brightened fill, sage "RIDER" text. Engaged state shows a sage
+    // wash + brighter text. While engaged the processor swaps Speed's
+    // attack/release for a fast vocal-rider pair and forces Vari Comp
+    // into Dialog. The user's Speed knob value and Vari Mode setting
+    // are untouched and snap back on toggle-off. APVTS-attached so
+    // state persists with the project.
+    std::unique_ptr<VocalRiderPill> vocalRiderButton;
+
     // Visible only when running as the standalone .app — opens JUCE's
     // Audio/MIDI settings dialog so testers can pick an interface and
     // channels without hunting for the wrapper's chrome button.
     juce::TextButton   audioIoButton { "AUDIO I/O" };
+
+    void applyShowModeLock();
 
     using SAttach = juce::AudioProcessorValueTreeState::SliderAttachment;
     using BAttach = juce::AudioProcessorValueTreeState::ButtonAttachment;
@@ -54,6 +83,7 @@ private:
     std::unique_ptr<SAttach> dialogBiasAtt, speedAtt, depthAtt, gateAtt, ceilingAtt;
     std::unique_ptr<SAttach> popAtt;
     std::unique_ptr<BAttach> bypassAtt;
+    std::unique_ptr<BAttach> vocalRiderAtt;
 
     float currentLufs       {-100.0f};   // short-term (3 s) — drives bar fill + AGC reference
     float currentLufsM      {-100.0f};   // momentary  (400 ms) — drives the M hero readout
@@ -71,11 +101,17 @@ private:
     // Vari Comp inner-disc GR meter state. The outer arc is static
     // brandTan; the inner disc fills bottom-up to show live gain
     // reduction, with colour lerping coral (music) → sage (dialog) on
-    // currentBusCompMix. Both values cached to threshold-guard the
-    // property writes that drive the knob's repaint. Sentinel initials
-    // force first-tick writes so the ring renders even at idle.
-    float currentBusCompMix    {-1.0f};
-    float currentBusCompGrNorm {-1.0f};
+    // currentBusCompMix. A Kotelnikov-style peak-hold trail rides above
+    // the live fill — instant attack, 1 s hold, 6 dB/s decay — so the
+    // user can see how hard the comp just hit even after the GR has
+    // started releasing. All values cached to threshold-guard property
+    // writes; sentinel initials force first-tick writes so the ring
+    // renders even at idle.
+    float currentBusCompMix      {-1.0f};
+    float currentBusCompGrNorm   {-1.0f};
+    float grPeakHoldNorm         {0.0f};
+    float grPeakHoldTimer        {0.0f};
+    float currentGrPeakHoldNorm  {-1.0f};
 
     // Range knob inner-disc state. Bidirectional — anchors at 12 o'clock
     // and fills CW (sage, boost) or CCW (coral, cut) based on the AGC's
@@ -106,10 +142,45 @@ private:
     // knob lights when the AGC is gated.
     bool currentGateDotActive {false};
 
-    // Vari Sat knob inner-disc state. Coral radial gradient that scales
-    // with the knob value (0..1 normalised). Disc dark at 0, glows
-    // coral at 10.
+    // Vari Sat knob inner-disc state. Radial gradient that scales with
+    // the knob value (0..1 normalised). Disc dark at 0, glows coral
+    // (music) → sage (dialog) at 10 — colour follows the same dbias
+    // lerp Vari Comp uses, so the saturation glow flips alongside the
+    // comp's GR colour when the system shifts between music and dialog.
     float currentPopGlowNorm {-1.0f};
+    float currentPopGlowMix  {-1.0f};
+
+    // Input Trim suggestion meter state. EMA of the leveler's GR
+    // (signed: + = cut, − = boost), shown as a bidirectional fill on
+    // the Input Trim knob's inner ring centered at 12 o'clock with a
+    // ±2 dB sage "in window" zone and a coral center tick at 0 dB.
+    // Update only while the gate is open — long passages of silence
+    // would otherwise drag the EMA toward 0 and tell the user nothing
+    // useful. Sentinel for the cached property write is far out of
+    // range so the first valid tick always paints the meter.
+    float trimGrEma          { 0.0f };
+    float currentTrimGrEmaDb { -999.0f };
+
+    // Speed knob inner-disc state. Live AGC motion: a fast EMA of
+    // |d(GR)/dt|, mapped 0..1 and rendered as a coral radial gradient
+    // (same pattern as the Vari Sat saturation glow). Brightens when
+    // the AGC is making rapid corrections, dim when the gain is steady.
+    // Sentinel out-of-range so the first valid update paints.
+    float prevLvlGr               { 0.0f };
+    float speedMotionEma          { 0.0f };
+    float currentSpeedMotionNorm  { -1.0f };
+    bool  currentSpeedMotionCutSide { true };  // true = cut/coral; false = boost/sage
+    bool  currentSpeedDimOuter    { false };   // tracks vocalRider state for the dim-arc property
+
+    // Pull knob inner-disc state. Live AGC depth: a medium-fast EMA of
+    // |GR|, mapped 0..1 and rendered as a coral radial gradient. Speed
+    // shows *rate* of motion; Pull shows *depth* of correction — both
+    // light up when the AGC is active but they emphasise different
+    // aspects (transient vs steady-state work). Sentinel out-of-range
+    // so the first valid update paints.
+    float pullActivityEma          { 0.0f };
+    float currentPullActivityNorm  { -1.0f };
+    bool  currentPullActivityCutSide { true };  // true = cut/coral; false = boost/sage
 
     // Target LUFS knob inner-ring state. Tan fill maps the LUFS scale
     // to the inner ring; coral tick at user's target; teal tick at

@@ -50,6 +50,14 @@ public:
         float targetLufs = -14.0f;   // post-AGC LUFS target — saturation drive
                                      // scales inversely so the relative
                                      // shaping stays consistent across targets
+        // Dialog-bias modulation, fed by the same variDialogMix the
+        // Vari Comp uses. 0 = music endpoint (full bass-pop character);
+        // 1 = dialog endpoint (effective drive halved, so the
+        // asymmetric shaper backs off on voice content and the low-end
+        // thickening doesn't muddy intelligibility). Lerps continuously
+        // along that axis so the saturator and comp shift together as
+        // program content moves between music and dialog.
+        float dbiasNorm  = 0.0f;     // 0..1
     };
 
     void prepare (double sampleRate, int numChannels)
@@ -62,6 +70,22 @@ public:
         // shaper produces by construction.
         constexpr float fcDc = 5.0f;
         dcCoef = 1.0f - (float) std::exp (-2.0 * M_PI * fcDc / sampleRate);
+
+        // Pre-emphasis low-shelf cut (complementary one-pole): low-pass
+        // at ~1.5 kHz feeds a band that we *subtract* from the shaper
+        // input, scaled by dbiasNorm. At dbias=0 the shaper sees the
+        // dry signal untouched; at dbias=1 it sees the signal with
+        // half its sub-1.5 kHz content removed (≈ −6 dB low-shelf).
+        // Same dialog-tilt outcome as a +HF boost — the shaper's
+        // input spectrum is weighted toward upper mids, so the
+        // generated harmonics fall in the vocal-presence band — but
+        // implemented as an LF cut so the total level into the shaper
+        // *drops* on dialog rather than rising. Less low-end harmonic
+        // generation, less risk of pushing the shaper harder on
+        // already-loud dialog material. Music endpoint leaves the
+        // input untouched.
+        constexpr float fcEmph = 1500.0f;
+        emphLpCoef = 1.0f - (float) std::exp (-2.0 * M_PI * fcEmph / sampleRate);
 
         // Saturation-level envelope follower for the editor's Vari Sat
         // inner-disc glow. Tracks the magnitude of the harmonic residue
@@ -82,6 +106,7 @@ public:
             ataA[ch]  = ataB[ch]  = 0.0f;
             lastDiff[ch] = 0.0f;
             dcLp[ch] = 0.0f;
+            emphLp[ch] = 0.0f;
         }
     }
 
@@ -100,11 +125,18 @@ public:
             return;
         }
 
+        // dbias still drives the pre-emphasis HF shelf (below) so the
+        // saturator's harmonic spectrum tilts toward upper mids on
+        // dialog content. Drive itself is *not* reduced in dialog —
+        // the user's amount stays at full strength either way; only
+        // the spectrum the shaper sees changes.
+        const float dbias = std::clamp (params.dbiasNorm, 0.0f, 1.0f);
+
         // amount → asymPad. amount=0 → asymPad=10 (very mild shaping),
-        // amount=1 → asymPad=1 (max shape). Same parameterisation Tube2
-        // uses for its asymmetric stage; gives a natural taper because the
-        // sqrt nonlinearity doesn't kick in hard until asymPad gets close
-        // to the input amplitude.
+        // amount=1 → asymPad=1 (max shape). Same parameterisation
+        // Tube2 uses for its asymmetric stage; gives a natural taper
+        // because the sqrt nonlinearity doesn't kick in hard until
+        // asymPad gets close to the input amplitude.
         const float asymPad    = 1.0f + 9.0f * (1.0f - params.amount);
         const float invAsymPad = 1.0f / asymPad;
 
@@ -132,18 +164,30 @@ public:
                 // input level via the post-scale below.
                 const float drySample = io[ch][n] * driveScale;
 
+                // Pre-emphasis low-shelf cut: subtract the LP'd signal,
+                // scaled by dbias. emphSample == drySample at dbias=0;
+                // at dbias=1, half the sub-1.5 kHz content is removed
+                // (≈ −6 dB low-shelf into the shaper). Tilts the input
+                // spectrum toward upper mids without raising overall
+                // level. Dry path used in the output sum stays
+                // untouched.
+                emphLp[ch] += emphLpCoef * (drySample - emphLp[ch]);
+                const float emphSample = drySample - 0.5f * dbias * emphLp[ch];
+
                 // 2x oversampling: synthesise a half-step sample via the
                 // same 4-tap interpolator Density2 uses. Coefficient
                 // 0.04142... = √2 - 1, gives a smooth half-band response.
+                // History stores the *emphasised* signal so the half-
+                // step matches the spectrum the shaper sees.
                 const float halfwaySample =
-                    (drySample + last1[ch]
+                    (emphSample + last1[ch]
                      + (-last2[ch] + last3[ch]) * 0.04142135623730951f)
                     * 0.5f;
                 const float halfDrySample = halfwaySample;
 
                 last3[ch] = last2[ch];
                 last2[ch] = last1[ch];
-                last1[ch] = drySample;
+                last1[ch] = emphSample;
 
                 // Asymmetric shaper on the half-step sample.
                 const float halfShaped = shapeAsym (halfwaySample, asymPad, invAsymPad);
@@ -159,12 +203,12 @@ public:
                 halfAtaC = ataB[ch];
                 const float halfDiffSample = halfAtaC * 0.915965594177219f;
 
-                // Asymmetric shaper on the full-step sample.
-                const float fullShaped = shapeAsym (drySample, asymPad, invAsymPad);
+                // Asymmetric shaper on the full-step sample (emphasised).
+                const float fullShaped = shapeAsym (emphSample, asymPad, invAsymPad);
 
                 // ATA filter on the full-path residue — opposite cross-
                 // coupling from the half path (A and B swap roles).
-                float ataC = fullShaped - drySample;
+                float ataC = fullShaped - emphSample;
                 ataA[ch] *= 0.915965594177219f;
                 ataB[ch] *= 0.915965594177219f;
                 ataA[ch] += ataC;
@@ -268,6 +312,12 @@ private:
     // DC blocker on the residue path.
     float dcCoef {0.0f};
     float dcLp[2] {0.0f, 0.0f};
+
+    // Pre-emphasis low-pass state (one-pole). Combined with input −
+    // low-pass = above-shelf, scaled by dbiasNorm, this builds a
+    // dialog-modulated high-shelf into the shaper-input path.
+    float emphLpCoef {0.0f};
+    float emphLp[2]  {0.0f, 0.0f};
 
     // Saturation-level envelope follower for the editor's Vari Sat glow.
     // Tracks max-across-channels residue magnitude with asymmetric
