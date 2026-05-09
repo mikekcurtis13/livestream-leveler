@@ -129,6 +129,37 @@ private:
     // coral at 10.
     float currentPopGlowNorm {-1.0f};
 
+    // Input Trim suggestion meter state. EMA of the leveler's GR
+    // (signed: + = cut, − = boost), shown as a bidirectional fill on
+    // the Input Trim knob's inner ring centered at 12 o'clock with a
+    // ±2 dB sage "in window" zone and a coral center tick at 0 dB.
+    // Update only while the gate is open — long passages of silence
+    // would otherwise drag the EMA toward 0 and tell the user nothing
+    // useful. Sentinel for the cached property write is far out of
+    // range so the first valid tick always paints the meter.
+    float trimGrEma          { 0.0f };
+    float currentTrimGrEmaDb { -999.0f };
+
+    // Speed knob inner-disc state. Live AGC motion: a fast EMA of
+    // |d(GR)/dt|, mapped 0..1 and rendered as a coral radial gradient
+    // (same pattern as the Vari Sat saturation glow). Brightens when
+    // the AGC is making rapid corrections, dim when the gain is steady.
+    // Sentinel out-of-range so the first valid update paints.
+    float prevLvlGr               { 0.0f };
+    float speedMotionEma          { 0.0f };
+    float currentSpeedMotionNorm  { -1.0f };
+    bool  currentSpeedMotionCutSide { true };  // true = cut/coral; false = boost/sage
+
+    // Pull knob inner-disc state. Live AGC depth: a medium-fast EMA of
+    // |GR|, mapped 0..1 and rendered as a coral radial gradient. Speed
+    // shows *rate* of motion; Pull shows *depth* of correction — both
+    // light up when the AGC is active but they emphasise different
+    // aspects (transient vs steady-state work). Sentinel out-of-range
+    // so the first valid update paints.
+    float pullActivityEma          { 0.0f };
+    float currentPullActivityNorm  { -1.0f };
+    bool  currentPullActivityCutSide { true };  // true = cut/coral; false = boost/sage
+
     // Target LUFS knob inner-ring state. Tan fill maps the LUFS scale
     // to the inner ring; coral tick at user's target; teal tick at
     // DBIAS line (target − Dialog Bias). Cached to threshold-guard

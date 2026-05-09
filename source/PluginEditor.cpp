@@ -421,18 +421,93 @@ namespace
                     const float cutTickA   = ringCentreA - tickPosCut   * halfSweep;
 
                     g.setColour (juce::Colours::white.withAlpha (0.55f));
-                    constexpr float tickLen = 4.0f;
+                    // Match the LUFS / Trim inner-ring tick geometry so
+                    // the marker weight reads consistently across knobs.
+                    constexpr float tickLen    = 7.0f;
+                    constexpr float tickStroke = 2.0f;
                     auto drawTick = [&] (float angle)
                     {
-                        const float ax = cx + ringR * std::cos (angle - juce::MathConstants<float>::halfPi);
-                        const float ay = cy + ringR * std::sin (angle - juce::MathConstants<float>::halfPi);
+                        const float ax = cx + (ringR - 1.0f) * std::cos (angle - juce::MathConstants<float>::halfPi);
+                        const float ay = cy + (ringR - 1.0f) * std::sin (angle - juce::MathConstants<float>::halfPi);
                         const float bx = cx + (ringR + tickLen) * std::cos (angle - juce::MathConstants<float>::halfPi);
                         const float by = cy + (ringR + tickLen) * std::sin (angle - juce::MathConstants<float>::halfPi);
-                        g.drawLine (ax, ay, bx, by, 1.2f);
+                        g.drawLine (ax, ay, bx, by, tickStroke);
                     };
                     if (tickPosBoost > 0.005f) drawTick (boostTickA);
                     if (tickPosCut   > 0.005f) drawTick (cutTickA);
                 }
+            }
+
+            // Optional Input-Trim suggestion meter — bidirectional AGC-GR
+            // EMA on the inner ring, anchored at 12 o'clock. Convention
+            // matches the Range knob: boost (-GR) walks CW, cut (+GR)
+            // walks CCW. Coral center tick marks 0 dB (the AGC is doing
+            // nothing → input is well-trimmed); sage ticks at ±2 dB
+            // mark the "in window" zone the user should aim to land in.
+            // Visible scale is ±6 dB so a few dB of GR fills a useful
+            // chunk of arc without making 1 dB look like nothing.
+            //
+            // Read raw signed dB from "trimGrEma" — the LnF clamps and
+            // normalises here so the editor can stay in dB-space.
+            if (props.contains ("trimGrEma"))
+            {
+                constexpr float kEmaScaleDb = 6.0f;     // ±6 dB visible
+                constexpr float kWindowDb   = 2.0f;     // ±2 dB sage window
+                const float windowFrac = kWindowDb / kEmaScaleDb;
+
+                const float emaDb   = (float) (double) props["trimGrEma"];
+                const float emaNorm = juce::jlimit (-1.0f, 1.0f, emaDb / kEmaScaleDb);
+
+                const float ringCentreA = 0.5f * (ringStartA + ringEndA);
+                const float halfSweep   = 0.5f * (ringEndA   - ringStartA);
+
+                // Track behind the meter so the empty arc reads.
+                {
+                    juce::Path track;
+                    track.addCentredArc (cx, cy, ringR, ringR, 0.0f,
+                                         ringStartA, ringEndA, true);
+                    g.setColour (juce::Colour::fromFloatRGBA (1.0f, 1.0f, 1.0f, 0.05f));
+                    g.strokePath (track, juce::PathStrokeType (4.0f,
+                                                                juce::PathStrokeType::curved,
+                                                                juce::PathStrokeType::rounded));
+                }
+
+                // Cream fill arc from 12 o'clock to the EMA position.
+                if (std::abs (emaNorm) > 0.005f)
+                {
+                    const float emaA = ringCentreA + emaNorm * halfSweep;
+                    juce::Path fill;
+                    if (emaNorm >= 0.0f)
+                        fill.addCentredArc (cx, cy, ringR, ringR, 0.0f,
+                                            ringCentreA, emaA, true);
+                    else
+                        fill.addCentredArc (cx, cy, ringR, ringR, 0.0f,
+                                            emaA, ringCentreA, true);
+                    g.setColour (kCol_brandCream.withAlpha (0.85f));
+                    g.strokePath (fill, juce::PathStrokeType (4.0f,
+                                                               juce::PathStrokeType::curved,
+                                                               juce::PathStrokeType::rounded));
+                }
+
+                // Same geometry as the LUFS inner-ring tick helper so
+                // the marker weight reads consistently across knobs.
+                constexpr float trimTickLen    = 7.0f;
+                constexpr float trimTickStroke = 2.0f;
+                auto drawTick = [&] (float angle, juce::Colour col)
+                {
+                    const float ax = cx + (ringR - 1.0f) * std::cos (angle - juce::MathConstants<float>::halfPi);
+                    const float ay = cy + (ringR - 1.0f) * std::sin (angle - juce::MathConstants<float>::halfPi);
+                    const float bx = cx + (ringR + trimTickLen) * std::cos (angle - juce::MathConstants<float>::halfPi);
+                    const float by = cy + (ringR + trimTickLen) * std::sin (angle - juce::MathConstants<float>::halfPi);
+                    g.setColour (col);
+                    g.drawLine (ax, ay, bx, by, trimTickStroke);
+                };
+
+                drawTick (ringCentreA + windowFrac * halfSweep,
+                          kCol_brandSage.withAlpha (0.9f));
+                drawTick (ringCentreA - windowFrac * halfSweep,
+                          kCol_brandSage.withAlpha (0.9f));
+                drawTick (ringCentreA, kCol_brandCoral.withAlpha (0.9f));
             }
 
             // Optional gate-active indicator — soft sage gradient in the
@@ -444,15 +519,22 @@ namespace
             // bool value depending on JUCE version).
             if (props.contains ("gateActive") && (int) props["gateActive"] != 0)
             {
-                const float dotR = innerR * 0.65f;
+                // Match the other centre-disc glow disks (Vari Sat,
+                // Speed, Pull) so all four read as the same family of
+                // visual feedback. Gate is a binary state (on / off)
+                // rather than a continuous intensity, so the centre
+                // alpha is parked at ~0.65 — toward the upper half of
+                // the other glows' 0.05..0.85 range so the gate-active
+                // signal reads as positive activity, not background.
+                const float glowR = innerR * 0.95f;
                 juce::ColourGradient grad (
-                    kCol_gateBright.withAlpha (0.80f),
+                    kCol_gateBright.withAlpha (0.65f),
                     cx, cy,
                     kCol_gateBright.withAlpha (0.0f),
-                    cx + dotR, cy,
+                    cx + glowR, cy,
                     true);
                 g.setGradientFill (grad);
-                g.fillEllipse (cx - dotR, cy - dotR, dotR * 2.0f, dotR * 2.0f);
+                g.fillEllipse (cx - glowR, cy - glowR, glowR * 2.0f, glowR * 2.0f);
             }
 
             // Optional LUFS-bar inner ring — a smaller version of the main
@@ -522,26 +604,47 @@ namespace
                                   kCol_brandSage);   // match DBIAS column meter exactly
             }
 
-            // Optional saturation glow — radial coral gradient inside
-            // the centre disc, intensity proportional to the knob's
-            // saturation amount. Used by Vari Sat to give a "lighting up"
-            // visual as the user pushes the saturator harder.
-            if (props.contains ("saturationGlow"))
+            // Optional centre-disc glow — radial gradient driven by a
+            // 0..1 intensity. Signals "this knob is doing work right
+            // now". Used by Vari Sat (saturation amount, coral) and by
+            // Speed / Pull, both of which are sign-aware: coral while
+            // the AGC is cutting, sage while boosting, so the user can
+            // see at a glance which direction the AGC is leaning.
+            auto drawCentreGlow = [&] (float glow, juce::Colour col)
             {
-                const float glow = juce::jlimit (0.0f, 1.0f,
-                    (float) (double) props["saturationGlow"]);
-                if (glow > 0.005f)
-                {
-                    const float glowR = innerR * 0.95f;
-                    juce::ColourGradient grad (
-                        kCol_brandCoral.withAlpha (juce::jmin (0.85f, glow * 0.85f + 0.05f)),
-                        cx, cy,
-                        kCol_brandCoral.withAlpha (0.0f),
-                        cx + glowR, cy,
-                        true);
-                    g.setGradientFill (grad);
-                    g.fillEllipse (cx - glowR, cy - glowR, glowR * 2.0f, glowR * 2.0f);
-                }
+                if (glow <= 0.005f) return;
+                const float glowR = innerR * 0.95f;
+                juce::ColourGradient grad (
+                    col.withAlpha (juce::jmin (0.85f, glow * 0.85f + 0.05f)),
+                    cx, cy,
+                    col.withAlpha (0.0f),
+                    cx + glowR, cy,
+                    true);
+                g.setGradientFill (grad);
+                g.fillEllipse (cx - glowR, cy - glowR, glowR * 2.0f, glowR * 2.0f);
+            };
+
+            if (props.contains ("saturationGlow"))
+                drawCentreGlow (juce::jlimit (0.0f, 1.0f,
+                    (float) (double) props["saturationGlow"]),
+                    kCol_brandCoral);
+
+            if (props.contains ("speedMotion"))
+            {
+                const auto col = props.contains ("speedMotionColour")
+                    ? juce::Colour::fromString (props["speedMotionColour"].toString())
+                    : kCol_brandCoral;
+                drawCentreGlow (juce::jlimit (0.0f, 1.0f,
+                    (float) (double) props["speedMotion"]), col);
+            }
+
+            if (props.contains ("pullActivity"))
+            {
+                const auto col = props.contains ("pullActivityColour")
+                    ? juce::Colour::fromString (props["pullActivityColour"].toString())
+                    : kCol_brandCoral;
+                drawCentreGlow (juce::jlimit (0.0f, 1.0f,
+                    (float) (double) props["pullActivity"]), col);
             }
 
             // Dot indicator
@@ -665,9 +768,9 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     //                                  only knob that knows voice vs music)
     // Row 1 — Leveler (everything that shapes how the AGC behaves)
     styleKnob (inTrimKnob,    kCol_brandTan);
-    styleKnob (targetKnob,    kCol_brandCoral);
-    styleKnob (rangeKnob,     kCol_brandCoral);
-    styleKnob (speedKnob,     kCol_brandCoral);
+    styleKnob (targetKnob,    kCol_brandTan);
+    styleKnob (rangeKnob,     kCol_brandTan);
+    styleKnob (speedKnob,     kCol_brandTan);
     styleKnob (gateKnob,      kCol_brandSage);
 
     // Row 2 — Tweaks (perception + post-AGC processing)
@@ -1609,14 +1712,14 @@ void LivestreamLevelerEditor::resized()
     };
 
     // L-shape AGC layout:
-    //   Row 1: Input Trim · Target LUFS · Range · Pull · Dialog Bias
-    //   Row 2: Speed · Gate || Vari Comp · Vari Sat · True Peak
-    // Speed and Gate continue the AGC group on row 2's left side; the
-    // remaining three knobs sit under the "Vari & Limiter" banner.
-    juce::Slider* row1Knobs[5]  = { &inTrimKnob,    &targetKnob,    &rangeKnob, &depthKnob, &dialogBiasKnob };
-    juce::Label*  row1Labels[5] = { &inTrimLbl,     &targetLbl,     &rangeLbl,  &depthLbl,  &dialogBiasLbl  };
-    juce::Slider* row2Knobs[5]  = { &speedKnob,     &gateKnob,      &glueKnob,  &popKnob,   &ceilingKnob    };
-    juce::Label*  row2Labels[5] = { &speedLbl,      &gateLbl,       &glueLbl,   &popLbl,    &ceilingLbl     };
+    //   Row 1: Input Trim · Target LUFS · Range · Pull · Speed
+    //   Row 2: Dialog Bias · Gate || Vari Comp · Vari Sat · True Peak
+    // Dialog Bias and Gate continue the AGC group on row 2's left side;
+    // the remaining three knobs sit under the "Vari & Limiter" banner.
+    juce::Slider* row1Knobs[5]  = { &inTrimKnob,    &targetKnob,    &rangeKnob, &depthKnob, &speedKnob      };
+    juce::Label*  row1Labels[5] = { &inTrimLbl,     &targetLbl,     &rangeLbl,  &depthLbl,  &speedLbl       };
+    juce::Slider* row2Knobs[5]  = { &dialogBiasKnob,&gateKnob,      &glueKnob,  &popKnob,   &ceilingKnob    };
+    juce::Label*  row2Labels[5] = { &dialogBiasLbl, &gateLbl,       &glueLbl,   &popLbl,    &ceilingLbl     };
 
     layoutRow (row1Knobs, row1Labels, kKnobAreaY);
     layoutRow (row2Knobs, row2Labels, kKnobAreaY + rowH + kRowGap);
@@ -1630,7 +1733,7 @@ void LivestreamLevelerEditor::resized()
         constexpr int kBtnW    = 50;
         constexpr int kBtnH    = 20;
         constexpr int kBtnGap  = -1;
-        constexpr int kVariCompCol = 2;     // Speed=0, Gate=1, Vari Comp=2 on row 2
+        constexpr int kVariCompCol = 2;     // Dialog Bias=0, Gate=1, Vari Comp=2 on row 2
 
         const int row2Y       = kKnobAreaY + rowH + kRowGap;
         const int row2BodyTop = row2Y + kHeaderBarH;
@@ -1828,6 +1931,100 @@ void LivestreamLevelerEditor::timerCallback()
     // from oldest to newest. Drives the sparkline in paint().
     grHistory[grHistoryIdx] = lvl;
     grHistoryIdx = (grHistoryIdx + 1) % kGrHistorySize;
+
+    // Input Trim suggestion meter — slow EMA of the leveler's GR while
+    // the gate is open. lvl carries the AGC's signed GR ("+ = cut,
+    // − = boost"; see Range knob block below) which is exactly what
+    // we render: AGC effort. The LnF draws this on the inner ring as
+    // a bidirectional fill anchored at 12 o'clock — boost CW, cut
+    // CCW — with a ±2 dB sage window and a coral center tick. The
+    // user drags Input Trim until the fill shrinks toward center.
+    // Frozen during gate-active so silence doesn't pull the meter
+    // toward 0 and lie about the program.
+    {
+        constexpr float kEmaAlpha = 1.0f / 90.0f;    // ~3s @ 30 Hz timer
+
+        if (! ga)
+            trimGrEma += kEmaAlpha * (lvl - trimGrEma);
+
+        if (std::abs (trimGrEma - currentTrimGrEmaDb) > 0.05f)
+        {
+            currentTrimGrEmaDb = trimGrEma;
+            inTrimKnob.getProperties().set ("trimGrEma", trimGrEma);
+            inTrimKnob.repaint();
+        }
+    }
+
+    // Speed knob motion glow — fast EMA of |d(GR)/dt|. AGC moving
+    // briskly → bright coral inner disc; AGC steady → dim. Gives the
+    // user a live read on whether the leveler is actually working
+    // hard right now (independent of where the Speed knob is set).
+    // ~300 ms time constant smooths frame-to-frame jitter without
+    // hiding the rapid corrections we want to highlight. Scale tuned
+    // so a 6 dB/s correction (≈ 0.2 dB / tick at 30 Hz) reads as
+    // ~near-full glow.
+    {
+        constexpr float kMotionEmaAlpha = 1.0f / 9.0f;   // ~300 ms @ 30 Hz
+        constexpr float kMotionScale    = 5.0f;          // |dGR| → 0..1 norm
+
+        const float instantRate = std::abs (lvl - prevLvlGr);
+        prevLvlGr = lvl;
+        speedMotionEma += kMotionEmaAlpha * (instantRate - speedMotionEma);
+
+        const float motionNorm = juce::jlimit (0.0f, 1.0f,
+                                               speedMotionEma * kMotionScale);
+        // Sign-aware colour: lvl follows "+ = cut, − = boost" so the
+        // glow turns coral while the AGC is cutting and sage while
+        // it's boosting. Tracks live signed GR rather than the EMA so
+        // the colour flips immediately when the AGC reverses direction.
+        const bool speedCutSide = (lvl >= 0.0f);
+        const auto speedCol = speedCutSide ? kCol_brandCoral : kCol_brandSage;
+
+        const bool magChanged  = std::abs (motionNorm - currentSpeedMotionNorm) > 0.01f;
+        const bool sideChanged = speedCutSide != currentSpeedMotionCutSide;
+        if (magChanged || sideChanged)
+        {
+            currentSpeedMotionNorm    = motionNorm;
+            currentSpeedMotionCutSide = speedCutSide;
+            speedKnob.getProperties().set ("speedMotion", motionNorm);
+            speedKnob.getProperties().set ("speedMotionColour", speedCol.toString());
+            speedKnob.repaint();
+        }
+    }
+
+    // Pull knob activity glow — medium-fast EMA of |GR|. Brightens
+    // while the AGC is applying a meaningful correction (steady boost
+    // or cut) and fades when the gain settles near 0. Slightly slower
+    // than Speed's motion EMA (~500 ms vs 300 ms) because Pull is the
+    // "depth" axis — we want the glow to track sustained work, not
+    // every transient. Scale tuned so 6 dB of GR reads as full glow.
+    {
+        constexpr float kPullEmaAlpha = 1.0f / 15.0f;   // ~500 ms @ 30 Hz
+        constexpr float kPullScaleDb  = 6.0f;
+
+        const float instantGrMag = std::abs (lvl);
+        pullActivityEma += kPullEmaAlpha * (instantGrMag - pullActivityEma);
+
+        const float pullNorm = juce::jlimit (0.0f, 1.0f,
+                                             pullActivityEma / kPullScaleDb);
+        // Sign-aware colour: lvl follows the AGC's "+ = cut, − = boost"
+        // convention, so positive GR → coral (cutting), negative → sage
+        // (boosting). Tracks the live signed GR rather than the EMA so
+        // the colour flips immediately when the AGC reverses direction.
+        const bool cutSide = (lvl >= 0.0f);
+        const auto pullCol = cutSide ? kCol_brandCoral : kCol_brandSage;
+
+        const bool magChanged  = std::abs (pullNorm - currentPullActivityNorm) > 0.01f;
+        const bool sideChanged = cutSide != currentPullActivityCutSide;
+        if (magChanged || sideChanged)
+        {
+            currentPullActivityNorm    = pullNorm;
+            currentPullActivityCutSide = cutSide;
+            depthKnob.getProperties().set ("pullActivity", pullNorm);
+            depthKnob.getProperties().set ("pullActivityColour", pullCol.toString());
+            depthKnob.repaint();
+        }
+    }
 
     // Vari Mode pill — re-sync from the param value so preset loads
     // and host automation update the pill's render state.
