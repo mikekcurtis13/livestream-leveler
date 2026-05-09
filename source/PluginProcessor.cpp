@@ -21,6 +21,11 @@ namespace
     constexpr auto pVariMode   = "tandemMode";   // 0 = Auto, 1 = Dialog, 2 = Music
     constexpr auto pPop        = "pop";
     constexpr auto pBypass     = "bypass";
+    // Vocal Rider override — when on, the Speed knob's attack/release
+    // mapping is replaced with a fixed fast pair and Vari Comp is
+    // forced into Dialog mode regardless of the tandemMode param. The
+    // user's Speed and Vari Mode settings are untouched while engaged.
+    constexpr auto pVocalRider = "vocalRider";
 }
 
 LivestreamLevelerProcessor::LivestreamLevelerProcessor()
@@ -170,6 +175,12 @@ LivestreamLevelerProcessor::createLayout()
     layout.add (std::make_unique<BParam>(
         juce::ParameterID { pBypass, 1 }, "Bypass", false));
 
+    // Vocal Rider mode — fast attack/release override + forced Dialog
+    // comp coupling. Engaged via the editor's Rider pill; persisted
+    // with the project so a saved session re-opens in the same state.
+    layout.add (std::make_unique<BParam>(
+        juce::ParameterID { pVocalRider, 1 }, "Vocal Rider", false));
+
     // Vari Comp mode override:
     //   0 = Auto    — leveler's dialog-bias signal drives the dbiasNorm lerp
     //   1 = Dialog  — force dialog endpoint regardless of detection
@@ -291,6 +302,7 @@ void LivestreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buff
     const float outTrim   = apvts.getRawParameterValue (pOutTrim  )->load();
     const float glueAmt   = apvts.getRawParameterValue (pGlue     )->load();
     const float popAmt    = apvts.getRawParameterValue (pPop      )->load();
+    const bool  vocalRider = apvts.getRawParameterValue (pVocalRider)->load() > 0.5f;
 
     constexpr float ln10over20 = 0.11512925465f;
 
@@ -328,10 +340,18 @@ void LivestreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buff
     const float attMs = std::pow (10.0f, juce::jmap (spd, std::log10 (5000.0f), std::log10 (200.0f)));
     const float relMs = std::pow (10.0f, juce::jmap (spd, std::log10 (8000.0f), std::log10 (700.0f)));
 
+    // Vocal Rider override: fixed fast attack/release, meaningfully
+    // quicker than Speed=10 (200 ms / 700 ms). Sized for tracking a
+    // live vocal phrase by phrase without pumping on consonants.
+    constexpr float kRiderAttMs = 80.0f;
+    constexpr float kRiderRelMs = 250.0f;
+    const float effAttMs = vocalRider ? kRiderAttMs : attMs;
+    const float effRelMs = vocalRider ? kRiderRelMs : relMs;
+
     mkc::dsp::AgcLoop::Params lp;
     lp.targetLufs = target;
-    lp.attackMs   = attMs;
-    lp.releaseMs  = relMs;
+    lp.attackMs   = effAttMs;
+    lp.releaseMs  = effRelMs;
     // Range 0..10 → boost (×1.5 dB/unit, capped at 15) and cut (×2.4 dB/unit,
     // capped at 24). v0.4.2 raised the boost scaling from ×1.2 → ×1.5: with
     // v0.4's HF-presence-modulated dialog floor sitting at 3 LU offset on
@@ -453,7 +473,12 @@ void LivestreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buff
     // detector parameters inside Vari Comp. Ramped per block at 10 ms
     // (surge), 300 ms (engaging dialog), or 150 ms (releasing to music).
     constexpr float dbiasFullScale = 5.0f;   // leveler bias of 5 dB → full dialog endpoint
-    const int variModeChoice = (int) apvts.getRawParameterValue (pVariMode)->load();
+    // Vocal Rider couples comp mode to Dialog regardless of the user's
+    // tandemMode parameter. The param itself is left alone so toggling
+    // Rider off snaps the comp back to whatever the user picked.
+    const int variModeChoice = vocalRider
+        ? 1
+        : (int) apvts.getRawParameterValue (pVariMode)->load();
 
     float dbiasNormTarget;
     if      (variModeChoice == 1) dbiasNormTarget = 1.0f;                              // forced Dialog

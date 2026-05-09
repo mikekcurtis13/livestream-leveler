@@ -59,6 +59,14 @@ private:
     std::unique_ptr<VariModePill> variModeButton;
     int                           currentVariMode { -1 };
 
+    // Vocal Rider toggle — sage pill under the Speed knob mirroring
+    // the Vari Mode pill's placement under Vari Comp. While engaged
+    // the processor swaps Speed's attack/release for a fast vocal-
+    // rider pair and forces Vari Comp into Dialog. The user's Speed
+    // knob value and Vari Mode setting are untouched and snap back on
+    // toggle-off. APVTS-attached so state persists with the project.
+    juce::ToggleButton vocalRiderButton { "Rider" };
+
     // Visible only when running as the standalone .app — opens JUCE's
     // Audio/MIDI settings dialog so testers can pick an interface and
     // channels without hunting for the wrapper's chrome button.
@@ -72,6 +80,7 @@ private:
     std::unique_ptr<SAttach> dialogBiasAtt, speedAtt, depthAtt, gateAtt, ceilingAtt;
     std::unique_ptr<SAttach> popAtt;
     std::unique_ptr<BAttach> bypassAtt;
+    std::unique_ptr<BAttach> vocalRiderAtt;
 
     float currentLufs       {-100.0f};   // short-term (3 s) — drives bar fill + AGC reference
     float currentLufsM      {-100.0f};   // momentary  (400 ms) — drives the M hero readout
@@ -89,11 +98,17 @@ private:
     // Vari Comp inner-disc GR meter state. The outer arc is static
     // brandTan; the inner disc fills bottom-up to show live gain
     // reduction, with colour lerping coral (music) → sage (dialog) on
-    // currentBusCompMix. Both values cached to threshold-guard the
-    // property writes that drive the knob's repaint. Sentinel initials
-    // force first-tick writes so the ring renders even at idle.
-    float currentBusCompMix    {-1.0f};
-    float currentBusCompGrNorm {-1.0f};
+    // currentBusCompMix. A Kotelnikov-style peak-hold trail rides above
+    // the live fill — instant attack, 1 s hold, 6 dB/s decay — so the
+    // user can see how hard the comp just hit even after the GR has
+    // started releasing. All values cached to threshold-guard property
+    // writes; sentinel initials force first-tick writes so the ring
+    // renders even at idle.
+    float currentBusCompMix      {-1.0f};
+    float currentBusCompGrNorm   {-1.0f};
+    float grPeakHoldNorm         {0.0f};
+    float grPeakHoldTimer        {0.0f};
+    float currentGrPeakHoldNorm  {-1.0f};
 
     // Range knob inner-disc state. Bidirectional — anchors at 12 o'clock
     // and fills CW (sage, boost) or CCW (coral, cut) based on the AGC's
@@ -149,6 +164,7 @@ private:
     float speedMotionEma          { 0.0f };
     float currentSpeedMotionNorm  { -1.0f };
     bool  currentSpeedMotionCutSide { true };  // true = cut/coral; false = boost/sage
+    bool  currentSpeedDimOuter    { false };   // tracks vocalRider state for the dim-arc property
 
     // Pull knob inner-disc state. Live AGC depth: a medium-fast EMA of
     // |GR|, mapped 0..1 and rendered as a coral radial gradient. Speed

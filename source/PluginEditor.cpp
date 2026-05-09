@@ -232,8 +232,15 @@ namespace
                                                               juce::PathStrokeType::rounded));
             }
 
-            // Filled arc
-            const auto fillCol = slider.findColour (juce::Slider::rotarySliderFillColourId, true);
+            // Filled arc. dimOuterArc lets a knob (Speed under Vocal
+            // Rider override, today) signal that its value isn't
+            // currently driving anything — drop the fill alpha so the
+            // arc reads as inactive without losing the position cue.
+            const bool dimOuter = slider.getProperties().contains ("dimOuterArc")
+                              && (int) slider.getProperties()["dimOuterArc"] != 0;
+            const float dimAlpha = dimOuter ? 0.30f : 1.0f;
+            const auto fillCol = slider.findColour (juce::Slider::rotarySliderFillColourId, true)
+                                       .withMultipliedAlpha (dimAlpha);
             {
                 juce::Path p;
                 p.addCentredArc (cx, cy, radius, radius,
@@ -304,6 +311,31 @@ namespace
                     g.strokePath (fill, juce::PathStrokeType (4.0f,
                                                                juce::PathStrokeType::curved,
                                                                juce::PathStrokeType::rounded));
+                }
+
+                // Peak-hold trail — lighter version of grColour from
+                // the live value up to the held peak (Kotelnikov-style
+                // high-water mark). Drawn after the solid fill so the
+                // trail sits "above" the current GR position.
+                if (props.contains ("grPeakHold"))
+                {
+                    const float peakNorm = juce::jlimit (0.0f, 1.0f,
+                        (float) (double) props["grPeakHold"]);
+                    if (peakNorm > grNorm + 0.005f)
+                    {
+                        const auto grCol = juce::Colour::fromString (
+                            props["grColour"].toString());
+                        const float peakValueA = ringStartA
+                                               + peakNorm * (ringEndA - ringStartA);
+
+                        juce::Path peak;
+                        peak.addCentredArc (cx, cy, ringR, ringR, 0.0f,
+                                             ringValueA, peakValueA, true);
+                        g.setColour (grCol.withMultipliedAlpha (0.35f));
+                        g.strokePath (peak, juce::PathStrokeType (4.0f,
+                                                                   juce::PathStrokeType::curved,
+                                                                   juce::PathStrokeType::rounded));
+                    }
                 }
             }
             else if (bidirectional)
@@ -810,6 +842,14 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     // slider. Bounds (editor-local) are set in resized() below.
     addAndMakeVisible (*variModeButton);
 
+    // Vocal Rider — sage pill under the Speed knob. Toggle: when on,
+    // the processor uses fast attack/release and forces Dialog comp
+    // mode regardless of the user's tandemMode. Same pill rendering
+    // path as Bypass / Show Mode (drawToggleButton); buttonOnColourId
+    // sage so the engaged state reads as a setpoint.
+    vocalRiderButton.setColour (juce::TextButton::buttonOnColourId, kCol_brandSage);
+    addAndMakeVisible (vocalRiderButton);
+
     // setSize() above triggered resized() before variModeButton existed,
     // so its `if (variModeButton)` block was skipped and the pill ended
     // up with default (0,0,0,0) bounds — invisible. Re-run resized() now
@@ -888,6 +928,7 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     popAtt       = std::make_unique<SAttach>(p.apvts, "pop",       popKnob);
 
     bypassAtt    = std::make_unique<BAttach>(p.apvts, "bypass",    bypassButton);
+    vocalRiderAtt = std::make_unique<BAttach>(p.apvts, "vocalRider", vocalRiderButton);
 
     overlay.setExpirationDateText (mkc::beta::expirationDisplayDate());
     overlay.onActivate = [this] (const juce::String& key) -> bool
@@ -1750,6 +1791,31 @@ void LivestreamLevelerEditor::resized()
                                    kBtnW, kBtnH);
     }
 
+    // Vocal Rider pill — mirrors the Vari Mode pill's placement, but on
+    // row 1 col 4 (Speed). Same compact size so the two pills read as
+    // siblings (knob-attached overrides) regardless of which row they
+    // sit on.
+    {
+        constexpr int kBtnW       = 56;     // a bit wider than Vari Mode pill — "RIDER" needs the room
+        constexpr int kBtnH       = 20;
+        constexpr int kBtnGap     = 1;      // 2 px lower than the Vari Mode pill's −1
+        constexpr int kSpeedCol   = 4;
+
+        const int row1Y       = kKnobAreaY;
+        const int row1BodyTop = row1Y + kHeaderBarH;
+        const int row1BodyH   = rowH - kHeaderBarH;
+        const int blockH      = kSliderH + kLabelGap + kLabelH;
+        const int row1BlockY  = row1BodyTop + (row1BodyH - blockH) / 2;
+        const int labelBottom = row1BlockY + blockH;
+
+        const int cellX  = kKnobAreaX + kSpeedCol * cellW;
+        const int cellCx = cellX + cellW / 2;
+
+        vocalRiderButton.setBounds (cellCx - kBtnW / 2,
+                                    labelBottom + kBtnGap,
+                                    kBtnW, kBtnH);
+    }
+
     // Header right-stack pills, laid out right-to-left:
     //   Bypass  (always)   — far right
     //   Audio I/O (standalone only) — left of Bypass when visible
@@ -1794,6 +1860,7 @@ void LivestreamLevelerEditor::applyShowModeLock()
 
     guard (bypassButton);
     guard (presetCombo);
+    guard (vocalRiderButton);
     if (variModeButton)
         guard (*variModeButton);
 
@@ -1990,6 +2057,18 @@ void LivestreamLevelerEditor::timerCallback()
             speedKnob.getProperties().set ("speedMotionColour", speedCol.toString());
             speedKnob.repaint();
         }
+
+        // Vocal Rider override → dim the Speed knob's outer arc so the
+        // user can see at a glance the knob isn't currently driving
+        // anything. Inner-disc motion glow stays bright (still shows
+        // real AGC motion regardless of what's setting attack/release).
+        const bool riderOn = proc.apvts.getRawParameterValue ("vocalRider")->load() > 0.5f;
+        if (riderOn != currentSpeedDimOuter)
+        {
+            currentSpeedDimOuter = riderOn;
+            speedKnob.getProperties().set ("dimOuterArc", riderOn);
+            speedKnob.repaint();
+        }
     }
 
     // Pull knob activity glow — medium-fast EMA of |GR|. Brightens
@@ -2054,16 +2133,35 @@ void LivestreamLevelerEditor::timerCallback()
         constexpr float kGrCeilingDb = 6.0f;
         const float grNorm = juce::jlimit (0.0f, 1.0f, gr / kGrCeilingDb);
 
+        // Peak-hold ballistics in normalised meter space: instant
+        // attack on a higher GR, 0.5 s hold, then 0.25 norm/s decay
+        // (= 1.5 dB/s on the 6-dB-scaled meter).
+        if (grNorm >= grPeakHoldNorm)
+        {
+            grPeakHoldNorm  = grNorm;
+            grPeakHoldTimer = 0.0f;
+        }
+        else
+        {
+            grPeakHoldTimer += 1.0f / 30.0f;
+            if (grPeakHoldTimer > 0.5f)
+                grPeakHoldNorm = juce::jmax (0.0f, grPeakHoldNorm - 0.25f / 30.0f);
+        }
+
         // Threshold-guard the property writes so we only repaint the knob
         // when something visibly changed.
+        const bool peakChanged = std::abs (grPeakHoldNorm - currentGrPeakHoldNorm) > 0.01f;
         if (std::abs (bcMix  - currentBusCompMix) > 0.01f
-         || std::abs (grNorm - currentBusCompGrNorm) > 0.01f)
+         || std::abs (grNorm - currentBusCompGrNorm) > 0.01f
+         || peakChanged)
         {
-            currentBusCompMix    = bcMix;
-            currentBusCompGrNorm = grNorm;
+            currentBusCompMix     = bcMix;
+            currentBusCompGrNorm  = grNorm;
+            currentGrPeakHoldNorm = grPeakHoldNorm;
             const auto col = kCol_brandCoral.interpolatedWith (kCol_brandSage, bcMix);
-            glueKnob.getProperties().set ("grAmount", grNorm);
-            glueKnob.getProperties().set ("grColour", col.toString());
+            glueKnob.getProperties().set ("grAmount",   grNorm);
+            glueKnob.getProperties().set ("grColour",   col.toString());
+            glueKnob.getProperties().set ("grPeakHold", grPeakHoldNorm);
             glueKnob.repaint();
         }
     }
