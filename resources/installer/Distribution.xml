@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <installer-gui-script minSpecVersion="2">
-    <title>Stream Leveler Beta</title>
+    <title>Livestream Leveler Beta</title>
     <organization>com.michaelcurtis</organization>
 
     <!-- Installer GUI screens. Files live alongside this Distribution.xml
@@ -32,7 +32,7 @@
         </line>
     </choices-outline>
 
-    <choice id="default" title="Stream Leveler Beta"/>
+    <choice id="default" title="Livestream Leveler Beta"/>
 
     <choice id="au"
             title="Audio Unit (AU)"

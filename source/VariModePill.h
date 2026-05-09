@@ -69,22 +69,26 @@ private:
     void paintAuto (juce::Graphics& g, juce::Rectangle<float> bounds)
     {
         // Four letter slots evenly distributed across the button width.
-        // A and U coral; T and O sage.
+        // A and U coral; T and O sage. A small horizontal inset pulls the
+        // outer letters off the pill's curved edges so AUTO doesn't feel
+        // cramped against the rounded ends.
         auto f = juce::Font (juce::Font::getDefaultSansSerifFontName(),
                              juce::jmin (12.0f, bounds.getHeight() * 0.70f),
                              juce::Font::bold);
-        f.setExtraKerningFactor (0.06f);
+        f.setExtraKerningFactor (0.04f);
         g.setFont (f);
 
         const char* letters[] = { "A", "U", "T", "O" };
         const juce::Colour cols[] = { coral, coral, sage, sage };
 
-        const float cellW = bounds.getWidth() / 4.0f;
+        const float inset  = bounds.getWidth() * 0.08f;
+        const float innerW = bounds.getWidth() - 2.0f * inset;
+        const float cellW  = innerW / 4.0f;
         for (int i = 0; i < 4; ++i)
         {
             g.setColour (cols[i]);
             const juce::Rectangle<float> cell (
-                bounds.getX() + (float) i * cellW, bounds.getY(),
+                bounds.getX() + inset + (float) i * cellW, bounds.getY(),
                 cellW, bounds.getHeight());
             g.drawText (letters[i], cell, juce::Justification::centred);
         }
@@ -92,27 +96,33 @@ private:
 
     void paintDialog (juce::Graphics& g, juce::Rectangle<float> bounds)
     {
-        // Microphone icon: rounded-rect capsule body + thin stem + small
-        // base, drawn in sage.
+        // Speech bubble — landscape-oriented rounded rect with a small
+        // tail at lower-left. Universally reads as "talking / dialog"
+        // even at 14 px, where a microphone icon's stem+base detail
+        // collapses into a smudge. Drawn in sage to match the dialog
+        // endpoint colour story.
         g.setColour (sage);
 
         const float cx = bounds.getCentreX();
         const float cy = bounds.getCentreY();
-        const float h  = bounds.getHeight() * 0.70f;
-        const float w  = h * 0.45f;
+        const float bh = bounds.getHeight() * 0.55f;
+        const float bw = bh * 1.65f;
 
-        const juce::Rectangle<float> body (cx - w * 0.5f,
-                                           cy - h * 0.50f,
-                                           w, h * 0.62f);
-        g.fillRoundedRectangle (body, w * 0.5f);
+        // Body sits slightly above centre so the tail has room below.
+        const float bodyT = cy - bh * 0.62f;
+        const juce::Rectangle<float> body (cx - bw * 0.5f, bodyT, bw, bh);
+        g.fillRoundedRectangle (body, bh * 0.34f);
 
-        g.fillRect (juce::Rectangle<float> (cx - 0.6f,
-                                            cy + h * 0.16f,
-                                            1.2f, h * 0.22f));
-
-        g.fillRect (juce::Rectangle<float> (cx - w * 0.45f,
-                                            cy + h * 0.38f,
-                                            w * 0.9f, 1.4f));
+        // Tail at lower-left of the bubble, pointing down-left. Short
+        // triangle — long tails read as a comic-strip caption rather
+        // than a clean glyph at this size.
+        juce::Path tail;
+        const float by = body.getBottom() - 0.5f;
+        tail.startNewSubPath (cx - bw * 0.32f, by);
+        tail.lineTo          (cx - bw * 0.42f, by + bh * 0.55f);
+        tail.lineTo          (cx - bw * 0.10f, by);
+        tail.closeSubPath();
+        g.fillPath (tail);
     }
 
     void paintMusic (juce::Graphics& g, juce::Rectangle<float> bounds)

@@ -171,9 +171,9 @@ namespace
     }
 
     // ── Look-and-feel ─────────────────────────────────────────────────────
-    struct StreamLevelerLookAndFeel : juce::LookAndFeel_V4
+    struct LivestreamLevelerLookAndFeel : juce::LookAndFeel_V4
     {
-        StreamLevelerLookAndFeel()
+        LivestreamLevelerLookAndFeel()
         {
             ensureFontsLoaded();
             setDefaultSansSerifTypeface (g_sansReg);
@@ -311,6 +311,49 @@ namespace
                     g.strokePath (track, juce::PathStrokeType (4.0f,
                                                                 juce::PathStrokeType::curved,
                                                                 juce::PathStrokeType::rounded));
+                }
+
+                // Optional ghost arcs — drawn under the solid fill in a
+                // dim version of the same colour. Used by Pull to show
+                // what the AGC *wants* to do (natural GR, before Pull
+                // throttling) vs what's *actually* applied (the solid
+                // arc on top). The visible gap between ghost and solid
+                // = the amount Pull is currently holding back. Range
+                // doesn't set these properties, so it draws as before.
+                const float ghostBoost = juce::jlimit (0.0f, 1.0f,
+                    props.contains ("ghostBoost")
+                        ? (float) (double) props["ghostBoost"] : 0.0f);
+                const float ghostCut = juce::jlimit (0.0f, 1.0f,
+                    props.contains ("ghostCut")
+                        ? (float) (double) props["ghostCut"] : 0.0f);
+
+                if (ghostBoost > 0.005f)
+                {
+                    const float endA = ringCentreA + ghostBoost * halfSweep;
+                    juce::Path fill;
+                    fill.addCentredArc (cx, cy, ringR, ringR, 0.0f,
+                                         ringCentreA, endA, true);
+                    g.setColour (juce::Colour::fromString (
+                        props.contains ("grColourBoost")
+                            ? props["grColourBoost"].toString()
+                            : juce::String ("ff83ada3")).withAlpha (0.28f));
+                    g.strokePath (fill, juce::PathStrokeType (4.0f,
+                                                               juce::PathStrokeType::curved,
+                                                               juce::PathStrokeType::rounded));
+                }
+                if (ghostCut > 0.005f)
+                {
+                    const float endA = ringCentreA - ghostCut * halfSweep;
+                    juce::Path fill;
+                    fill.addCentredArc (cx, cy, ringR, ringR, 0.0f,
+                                         endA, ringCentreA, true);
+                    g.setColour (juce::Colour::fromString (
+                        props.contains ("grColourCut")
+                            ? props["grColourCut"].toString()
+                            : juce::String ("ffe55a53")).withAlpha (0.28f));
+                    g.strokePath (fill, juce::PathStrokeType (4.0f,
+                                                               juce::PathStrokeType::curved,
+                                                               juce::PathStrokeType::rounded));
                 }
 
                 // Boost (CW from centre) — sage.
@@ -567,7 +610,7 @@ namespace
     // which would invert the design.
     void styleLabel (juce::Label& l, const juce::String& text)
     {
-        auto f = sansFontMedium (15.0f);
+        auto f = sansFontMedium (16.5f);
         f.setExtraKerningFactor (0.06f);
         l.setText (text.toUpperCase(), juce::dontSendNotification);
         l.setJustificationType (juce::Justification::centred);
@@ -578,9 +621,9 @@ namespace
 
 // ─────────────────────────────────────────────────────────────────────────────
 
-StreamLevelerEditor::StreamLevelerEditor (StreamLevelerProcessor& p)
+LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     : AudioProcessorEditor (&p), proc (p),
-      brandLnF (std::make_unique<StreamLevelerLookAndFeel>())
+      brandLnF (std::make_unique<LivestreamLevelerLookAndFeel>())
 {
     setLookAndFeel (brandLnF.get());
 
@@ -641,18 +684,16 @@ StreamLevelerEditor::StreamLevelerEditor (StreamLevelerProcessor& p)
             tp->endChangeGesture();
         }
     };
-    // Add as a CHILD of the slider — JUCE always paints children after
-    // the parent's paint() returns, so the pill is guaranteed to render
-    // over the rotary regardless of LookAndFeel implementation. Bounds
-    // become slider-local in resized() below.
-    //
-    // setAlwaysOnTop ensures the pill stays at the top of the slider's
-    // z-order even if the slider's internal text-box label or any future
-    // child gets added after this point. Without it, the pill was
-    // invisible in v0.6.x — likely because the slider's internal
-    // children re-ordered after our addAndMakeVisible.
-    glueKnob.addAndMakeVisible (*variModeButton);
-    variModeButton->setAlwaysOnTop (true);
+    // Pill sits below the "Vari Comp" label, outside the glueKnob's
+    // bounds — so it lives as a direct child of the editor, not the
+    // slider. Bounds (editor-local) are set in resized() below.
+    addAndMakeVisible (*variModeButton);
+
+    // setSize() above triggered resized() before variModeButton existed,
+    // so its `if (variModeButton)` block was skipped and the pill ended
+    // up with default (0,0,0,0) bounds — invisible. Re-run resized() now
+    // that the pill is in place so it gets its bounds set.
+    resized();
 
     // Audio I/O button — only meaningful when running as the standalone
     // .app. In hosted plugin builds the host owns the audio pipeline.
@@ -721,14 +762,14 @@ StreamLevelerEditor::StreamLevelerEditor (StreamLevelerProcessor& p)
     startTimerHz (30);
 }
 
-StreamLevelerEditor::~StreamLevelerEditor()
+LivestreamLevelerEditor::~LivestreamLevelerEditor()
 {
     setLookAndFeel (nullptr);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 
-void StreamLevelerEditor::paint (juce::Graphics& g)
+void LivestreamLevelerEditor::paint (juce::Graphics& g)
 {
     g.fillAll (kCol_nearBlack);
 
@@ -738,7 +779,7 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
         const auto titleFont = sansFontMedium (35.0f);
         g.setColour (kCol_brandCream);
         g.setFont (titleFont);
-        g.drawText ("Stream Leveler",
+        g.drawText ("Livestream Leveler",
                     juce::Rectangle<int> (kPadX, 0, 480, kHeaderH),
                     juce::Justification::centredLeft);
 
@@ -747,7 +788,7 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
         // VERSION in CMakeLists.txt. Lets a tester read off "v0.1.1" from
         // a screenshot without having to dig in the DAW's plugin manager.
         {
-            const int titleW = titleFont.getStringWidth ("Stream Leveler");
+            const int titleW = titleFont.getStringWidth ("Livestream Leveler");
             auto vf = sansFont (12.5f, true);
             vf.setExtraKerningFactor (0.06f);
             g.setColour (kCol_dimText);
@@ -968,7 +1009,7 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
             g.setColour (kCol_brandCoral);
             g.setFont (lf);
             g.drawText ("TRGT",
-                        juce::Rectangle<int> (kLufsBarX + kLufsBarW + 2, (int) ty - 8, kTrgtSpaceW - 2, 16),
+                        juce::Rectangle<int> (kLufsBarX + kLufsBarW + 3, (int) ty - 8, kTrgtSpaceW - 3, 16),
                         juce::Justification::centredLeft);
         }
 
@@ -992,7 +1033,7 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
             g.setColour (kCol_brandSage);
             g.setFont (lf);
             g.drawText ("DBIAS",
-                        juce::Rectangle<int> (kLufsBarX + kLufsBarW + 2, (int) vy - 8, kTrgtSpaceW - 2, 16),
+                        juce::Rectangle<int> (kLufsBarX + kLufsBarW + 3, (int) vy - 8, kTrgtSpaceW - 3, 16),
                         juce::Justification::centredLeft);
         }
     }
@@ -1316,15 +1357,22 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
         const float right  = (float) (kKnobAreaX + knobAreaW);
         const float splitX = (float) agcSplitX;
 
-        // L-shape body path. Going clockwise from top-left:
-        //   top-left → top-right → bottom-right of row 1 → left to splitX →
-        //   down through the row gap to bottom of row 2 left section →
-        //   left to bottom-left → up to start.
+        // L-shape body path. The right portion of row 1 (Range / Pull /
+        // Dialog Bias) extends DOWN through the row gap so the AGC well
+        // butts directly against the Vari & Limiter banner — no dark
+        // sliver between them on the right. The knob layout itself is
+        // unchanged; only the panel's bottom edge moves on the right
+        // side. Going clockwise from top-left:
+        //   top-left → top-right → down past row1BodyBot to where the
+        //   Vari banner starts → left to splitX → down through the row
+        //   gap to bottom of row 2 left section → left to bottom-left →
+        //   up to start.
+        const float row1BotR = row1BodyBot + (float) kRowGap;   // right portion's bottom (= Vari banner top)
         juce::Path lBody;
         lBody.startNewSubPath (left,   row1BodyTop);
         lBody.lineTo          (right,  row1BodyTop);
-        lBody.lineTo          (right,  row1BodyBot);
-        lBody.lineTo          (splitX, row1BodyBot);
+        lBody.lineTo          (right,  row1BotR);
+        lBody.lineTo          (splitX, row1BotR);
         lBody.lineTo          (splitX, row2BodyBot);
         lBody.lineTo          (left,   row2BodyBot);
         lBody.closeSubPath();
@@ -1334,8 +1382,21 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
         // Outline at 1.5 px and a touch more alpha than kCol_border so the
         // L-extension under Speed / Gate reads clearly as part of the AGC
         // panel rather than free-floating against the editor backdrop.
+        // The horizontal segment between (right, row1BotR) and
+        // (splitX, row1BotR) is intentionally omitted — the Vari &
+        // Limiter banner butts up against that edge, and a tan line
+        // through the seam reads as a divider rather than the panels
+        // touching cleanly. Stroke the perimeter as two open subpaths.
+        juce::Path lOutline;
+        lOutline.startNewSubPath (left,   row1BodyTop);
+        lOutline.lineTo          (right,  row1BodyTop);
+        lOutline.lineTo          (right,  row1BotR);
+        lOutline.startNewSubPath (splitX, row1BotR);
+        lOutline.lineTo          (splitX, row2BodyBot);
+        lOutline.lineTo          (left,   row2BodyBot);
+        lOutline.lineTo          (left,   row1BodyTop);
         g.setColour (kCol_brandCream.withAlpha (0.28f));
-        g.strokePath (lBody, juce::PathStrokeType (1.5f));
+        g.strokePath (lOutline, juce::PathStrokeType (1.5f));
 
         // Full-width AGC banner above row 1.
         drawBanner (juce::Rectangle<float> (left, (float) kKnobAreaY,
@@ -1347,6 +1408,72 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
         // region between rows on the left, so this is just for
         // continuity of the well colour without a horizontal line.
         (void) row2BodyTop;
+
+        // ── AGC gain-history sparkline ───────────────────────────────
+        // Lives in the L-shape's empty area above Speed and Gate. Each
+        // ring-buffer sample becomes one vertical 1 px column; positive
+        // GR (cut) draws downward from the centre line in coral, negative
+        // GR (boost) draws upward in sage. The chart is the visualisation
+        // of "what has the AGC been doing for the last 8 seconds" — same
+        // story as the AGC bar on the LUFS meter, but unrolled in time.
+        {
+            constexpr float kSparkInsetX = 12.0f;
+            constexpr float kSparkH      = 60.0f;
+            constexpr float kMaxBoostDb  = 15.0f;   // ar*1.5 at ar=10
+            constexpr float kMaxCutDb    = 24.0f;   // ar*2.4 at ar=10
+
+            // Centre line aligned with the top of the Vari & Limiter
+            // banner — gives the sparkline a clean horizontal anchor to
+            // the panel structure on the right.
+            const float sMid   = (float) (kKnobAreaY + rowH + kRowGap);
+            const float sHalf  = kSparkH * 0.5f;
+            const float sTop   = sMid - sHalf;
+            const float sLeft  = (float) kKnobAreaX + kSparkInsetX;
+            const float sWidth = 2.0f * (float) cellW - 2.0f * kSparkInsetX;
+
+            // Faint zero-line.
+            g.setColour (kCol_brandCream.withAlpha (0.10f));
+            g.fillRect (juce::Rectangle<float> (sLeft, sMid - 0.5f, sWidth, 1.0f));
+
+            // Per-sample columns. grHistoryIdx points at the slot the
+            // *next* sample will overwrite (i.e. the oldest currently in
+            // the buffer), so reading [idx, idx+1, ..., idx+N-1] mod N
+            // walks chronologically left → right. Each column draws as
+            // a translucent body in the direction's brand colour with a
+            // 1 px saturated tip at the GR value — adjacent tips line up
+            // to trace a continuous outline along the chart's outer
+            // edge, like an area-chart-with-stroked-line.
+            const float colW       = sWidth / (float) kGrHistorySize;
+            const float w          = std::max (1.0f, colW);
+            const auto  sageBody   = kCol_brandSage .withAlpha (0.32f);
+            const auto  coralBody  = kCol_brandCoral.withAlpha (0.32f);
+            const auto& sageEdge   = kCol_brandSage;
+            const auto& coralEdge  = kCol_brandCoral;
+            for (int i = 0; i < kGrHistorySize; ++i)
+            {
+                const int srcIdx = (grHistoryIdx + i) % kGrHistorySize;
+                const float gr   = grHistory[(size_t) srcIdx];
+                if (std::abs (gr) < 0.05f) continue;
+
+                const float x = sLeft + (float) i * colW;
+                if (gr > 0.0f)   // cut → coral, downward
+                {
+                    const float h = std::min (gr / kMaxCutDb, 1.0f) * sHalf;
+                    g.setColour (coralBody);
+                    g.fillRect (juce::Rectangle<float> (x, sMid, w, h));
+                    g.setColour (coralEdge);
+                    g.fillRect (juce::Rectangle<float> (x, sMid + h - 1.0f, w, 1.0f));
+                }
+                else             // boost → sage, upward
+                {
+                    const float h = std::min (-gr / kMaxBoostDb, 1.0f) * sHalf;
+                    g.setColour (sageBody);
+                    g.fillRect (juce::Rectangle<float> (x, sMid - h, w, h));
+                    g.setColour (sageEdge);
+                    g.fillRect (juce::Rectangle<float> (x, sMid - h, w, 1.0f));
+                }
+            }
+        }
     }
 
     // ── Vari & Limiter panel (bottom-right) ─────────────────────────────
@@ -1364,6 +1491,10 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
         g.setColour (kCol_brandCream.withAlpha (0.28f));
         g.drawRect (body, 1.5f);
 
+        // Banner stays 28 px tall (matches the AGC banner). The AGC
+        // L-panel's right portion extends down to row1BodyBot + kRowGap
+        // (see lBody above), so the Vari banner top butts cleanly
+        // against the AGC well — no upward extension needed here.
         drawBanner (juce::Rectangle<float> (left, top, w, (float) kHeaderBarH),
                     "Vari & Limiter", kCol_brandSage);
     }
@@ -1371,14 +1502,14 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
 
 // ─────────────────────────────────────────────────────────────────────────────
 
-BetaOverlay::Mode StreamLevelerEditor::resolveOverlayMode() const
+BetaOverlay::Mode LivestreamLevelerEditor::resolveOverlayMode() const
 {
     if (proc.isBetaExpired()) return BetaOverlay::Mode::Expired;
     if (! proc.isLicensed())  return BetaOverlay::Mode::Activate;
     return BetaOverlay::Mode::Hidden;
 }
 
-void StreamLevelerEditor::syncOverlayState()
+void LivestreamLevelerEditor::syncOverlayState()
 {
     const auto mode = resolveOverlayMode();
     if (mode != lastOverlayMode)
@@ -1400,7 +1531,7 @@ void StreamLevelerEditor::syncOverlayState()
 
 // ─────────────────────────────────────────────────────────────────────────────
 
-void StreamLevelerEditor::resized()
+void LivestreamLevelerEditor::resized()
 {
     const int knobAreaW = kWinW - kKnobAreaX - kKnobAreaR;
     const int knobAreaH = kWinH - kKnobAreaY - kKnobAreaB;
@@ -1430,7 +1561,7 @@ void StreamLevelerEditor::resized()
             const int cellX = kKnobAreaX + i * cellW;
             const int sx    = cellX + (cellW - kSliderW) / 2;
             knobs[i]->setBounds  (sx, blockY, kSliderW, kSliderH);
-            labels[i]->setBounds (cellX, blockY + kSliderH + kLabelGap, cellW, kLabelH);
+            labels[i]->setBounds (cellX, blockY + kSliderH + kLabelGap - 3, cellW, kLabelH);
         }
     };
 
@@ -1447,20 +1578,29 @@ void StreamLevelerEditor::resized()
     layoutRow (row1Knobs, row1Labels, kKnobAreaY);
     layoutRow (row2Knobs, row2Labels, kKnobAreaY + rowH + kRowGap);
 
-    // Vari Mode pill — bounds are slider-LOCAL because the pill is a
-    // child of the glueKnob slider (set up in the constructor). The
-    // slider's local space puts (0,0) at its top-left, with the rotary
-    // area filling the slider's width and the upper (kSliderH-26) px in
-    // height (the text-box takes the bottom 26 px).
+    // Vari Mode pill — sits below the "Vari Comp" label. Editor-local
+    // bounds (the pill is a direct child of the editor, not the slider)
+    // computed by mirroring the same row 2 / col 2 layout layoutRow uses
+    // for the Vari Comp knob itself.
     if (variModeButton)
     {
-        constexpr int kBtnW     = 44;
-        constexpr int kBtnH     = 20;
-        constexpr int kTextBoxH = 26;
-        const int knobCx_local = kSliderW / 2;
-        const int knobCy_local = (kSliderH - kTextBoxH) / 2;
-        variModeButton->setBounds (knobCx_local - kBtnW / 2,
-                                   knobCy_local - kBtnH / 2,
+        constexpr int kBtnW    = 50;
+        constexpr int kBtnH    = 20;
+        constexpr int kBtnGap  = -1;
+        constexpr int kVariCompCol = 2;     // Speed=0, Gate=1, Vari Comp=2 on row 2
+
+        const int row2Y       = kKnobAreaY + rowH + kRowGap;
+        const int row2BodyTop = row2Y + kHeaderBarH;
+        const int row2BodyH   = rowH - kHeaderBarH;
+        const int blockH      = kSliderH + kLabelGap + kLabelH;
+        const int row2BlockY  = row2BodyTop + (row2BodyH - blockH) / 2;
+        const int labelBottom = row2BlockY + blockH;
+
+        const int cellX  = kKnobAreaX + kVariCompCol * cellW;
+        const int cellCx = cellX + cellW / 2;
+
+        variModeButton->setBounds (cellCx - kBtnW / 2,
+                                   labelBottom + kBtnGap,
                                    kBtnW, kBtnH);
     }
 
@@ -1480,7 +1620,7 @@ void StreamLevelerEditor::resized()
 
 // ─────────────────────────────────────────────────────────────────────────────
 
-void StreamLevelerEditor::mouseMove (const juce::MouseEvent& e)
+void LivestreamLevelerEditor::mouseMove (const juce::MouseEvent& e)
 {
     const auto p = e.position;
     const auto tArea = markerHitArea ((float) kTargetMarkerCx, lufsToY (currentTargetLufs));
@@ -1492,7 +1632,7 @@ void StreamLevelerEditor::mouseMove (const juce::MouseEvent& e)
         setMouseCursor (juce::MouseCursor::NormalCursor);
 }
 
-void StreamLevelerEditor::mouseDown (const juce::MouseEvent& e)
+void LivestreamLevelerEditor::mouseDown (const juce::MouseEvent& e)
 {
     const auto p = e.position;
     const float ty = lufsToY (currentTargetLufs);
@@ -1525,7 +1665,7 @@ void StreamLevelerEditor::mouseDown (const juce::MouseEvent& e)
     }
 }
 
-void StreamLevelerEditor::mouseDrag (const juce::MouseEvent& e)
+void LivestreamLevelerEditor::mouseDrag (const juce::MouseEvent& e)
 {
     if (activeDrag == Drag::None) return;
 
@@ -1539,7 +1679,7 @@ void StreamLevelerEditor::mouseDrag (const juce::MouseEvent& e)
     param->setValueNotifyingHost (range.convertTo0to1 (clamped));
 }
 
-void StreamLevelerEditor::mouseUp (const juce::MouseEvent&)
+void LivestreamLevelerEditor::mouseUp (const juce::MouseEvent&)
 {
     if (activeDrag == Drag::Target)
         proc.apvts.getParameter ("target")->endChangeGesture();
@@ -1551,7 +1691,7 @@ void StreamLevelerEditor::mouseUp (const juce::MouseEvent&)
 
 // ─────────────────────────────────────────────────────────────────────────────
 
-void StreamLevelerEditor::timerCallback()
+void LivestreamLevelerEditor::timerCallback()
 {
     // Re-check beta expiration about once a minute (timer is 30 Hz). If
     // the state flipped, syncOverlayState() will swap the overlay mode.
@@ -1599,6 +1739,13 @@ void StreamLevelerEditor::timerCallback()
     // follow of (peak - 3) so the peak meter shows a stable underbar.
     rmsSmoothDb += (pk - 3.0f - rmsSmoothDb) * 0.08f;
 
+    // AGC gain history — push the latest leveler GR into the ring buffer.
+    // grHistoryIdx points at the oldest sample (next slot to overwrite),
+    // so reading [idx, idx+1, ..., idx+N-1] mod N walks chronologically
+    // from oldest to newest. Drives the sparkline in paint().
+    grHistory[grHistoryIdx] = lvl;
+    grHistoryIdx = (grHistoryIdx + 1) % kGrHistorySize;
+
     // Vari Mode pill — re-sync from the param value so preset loads
     // and host automation update the pill's render state.
     if (variModeButton)
@@ -1641,22 +1788,18 @@ void StreamLevelerEditor::timerCallback()
         }
     }
 
-    // Bidirectional AGC-GR meters on Pull and Range. Both knobs share
-    // the same fill normalisation (against the AGC's absolute max
-    // authority on each side: +15 dB boost / −24 dB cut at full Range
-    // — values match the processor's lp.maxBoostDb = ar*1.5 and
-    // lp.maxCutDb = ar*2.4 mapping).
-    //
-    // Tick positions:
-    //   Range tick      = ar/10                (scales with Range knob)
-    //   Pull  tick boost = boostFill / pullFrac (live "if Pull were 10")
-    //   Pull  tick cut   = cutFill   / pullFrac
-    //
-    // Pull's tick is dynamic — it tracks the live fill but sits at
-    // 1/pullFrac of the fill position. At Pull=7 the tick is 1/0.7×
-    // ≈ 1.43× as far out as the fill, marking "where the AGC would
-    // have landed if Pull were 10." The visible gap between fill and
-    // tick is the amount of authority Pull is currently throttling.
+    // Range knob inner-disc — bidirectional AGC-GR meter. Solid fill
+    // (sage boost / coral cut) is the live AGC GR, normalised against
+    // the AGC's absolute max authority on each side (+15 dB boost /
+    // −24 dB cut at full Range — values match the processor's
+    // lp.maxBoostDb = ar*1.5 and lp.maxCutDb = ar*2.4 mapping). White
+    // ticks at rangeFrac mark the user's current Range cap. Faint
+    // ghost arcs underneath the solid fill show what the AGC *would
+    // have* pulled if Pull were 10 (boostNorm/pullFrac, cutNorm/pullFrac);
+    // the gap between ghost and solid is the throttle Pull is currently
+    // applying. Pull's own inner disc stays empty — both knobs share
+    // the same live GR signal, so the throttle story reads on Range
+    // alone instead of duplicating across two knobs.
     {
         const float lvlGr       = proc.getLevelerGrDb();   // +cut, -boost
         const float pullSetting = proc.apvts.getRawParameterValue ("depth")->load();
@@ -1669,59 +1812,49 @@ void StreamLevelerEditor::timerCallback()
                                               std::max ( lvlGr, 0.0f) / kMaxCutDb);
 
         const float rangeFrac = juce::jlimit (0.0f, 1.0f, ar / 10.0f);
-        // Pull tick = fill / pullFrac (independent per direction). 0.05
-        // floor on pullFrac avoids division-by-zero glitches when the
-        // user pulls the knob to 0; with Pull at 0 the AGC isn't
-        // actually applying GR anyway so the tick is irrelevant.
-        const float pullFrac      = juce::jlimit (0.05f, 1.0f, pullSetting / 10.0f);
-        const float pullTickBoost = juce::jlimit (0.0f, 1.0f, boostNorm / pullFrac);
-        const float pullTickCut   = juce::jlimit (0.0f, 1.0f, cutNorm   / pullFrac);
 
-        // Range knob — fill + tick at rangeFrac (scales with Range knob).
-        if (std::abs (boostNorm - currentRangeBoostNorm) > 0.01f
-         || std::abs (cutNorm   - currentRangeCutNorm)   > 0.01f
-         || std::abs (rangeFrac - currentRangeTickPos)   > 0.01f)
+        // 0.05 floor on pullFrac avoids division-by-zero glitches when
+        // the user pulls the knob to 0; with Pull at 0 the AGC isn't
+        // actually applying GR anyway so the ghost is irrelevant.
+        const float pullFrac   = juce::jlimit (0.05f, 1.0f, pullSetting / 10.0f);
+        const float ghostBoost = juce::jlimit (0.0f, 1.0f, boostNorm / pullFrac);
+        const float ghostCut   = juce::jlimit (0.0f, 1.0f, cutNorm   / pullFrac);
+
+        if (std::abs (boostNorm  - currentRangeBoostNorm)  > 0.01f
+         || std::abs (cutNorm    - currentRangeCutNorm)    > 0.01f
+         || std::abs (rangeFrac  - currentRangeTickPos)    > 0.01f
+         || std::abs (ghostBoost - currentRangeGhostBoost) > 0.01f
+         || std::abs (ghostCut   - currentRangeGhostCut)   > 0.01f)
         {
-            currentRangeBoostNorm = boostNorm;
-            currentRangeCutNorm   = cutNorm;
-            currentRangeTickPos   = rangeFrac;
+            currentRangeBoostNorm  = boostNorm;
+            currentRangeCutNorm    = cutNorm;
+            currentRangeTickPos    = rangeFrac;
+            currentRangeGhostBoost = ghostBoost;
+            currentRangeGhostCut   = ghostCut;
             rangeKnob.getProperties().set ("grAmountBoost", boostNorm);
             rangeKnob.getProperties().set ("grAmountCut",   cutNorm);
             rangeKnob.getProperties().set ("tickPosBoost",  rangeFrac);
             rangeKnob.getProperties().set ("tickPosCut",    rangeFrac);
+            rangeKnob.getProperties().set ("ghostBoost",    ghostBoost);
+            rangeKnob.getProperties().set ("ghostCut",      ghostCut);
             rangeKnob.repaint();
         }
 
-        // Pull knob — fill + dynamic ticks at boost/pullFrac and
-        // cut/pullFrac respectively. Each tick tracks its own direction's
-        // fill, so when only the cut side is active the boost tick stays
-        // at 0 (no spurious mark on the unused side).
-        if (std::abs (boostNorm     - currentPullBoostNorm) > 0.01f
-         || std::abs (cutNorm       - currentPullCutNorm)   > 0.01f
-         || std::abs (pullTickBoost - currentPullTickBoost) > 0.01f
-         || std::abs (pullTickCut   - currentPullTickCut)   > 0.01f)
-        {
-            currentPullBoostNorm = boostNorm;
-            currentPullCutNorm   = cutNorm;
-            currentPullTickBoost = pullTickBoost;
-            currentPullTickCut   = pullTickCut;
-            depthKnob.getProperties().set ("grAmountBoost", boostNorm);
-            depthKnob.getProperties().set ("grAmountCut",   cutNorm);
-            depthKnob.getProperties().set ("tickPosBoost",  pullTickBoost);
-            depthKnob.getProperties().set ("tickPosCut",    pullTickCut);
-            depthKnob.repaint();
-        }
+        // Pull knob — inner disc deliberately empty. Throttle story
+        // lives on Range's ghost arcs (above), not duplicated here.
     }
 
     // Dialog Bias inner-disc — magnitude meter showing the live bias
-    // amount being applied. Sage colour (matches the knob's theme).
-    // Normalised against the user's Dialog Bias setting (so a "full"
-    // disc means "your knob value is fully engaged right now"). When
-    // Dialog Bias is set to 0, the disc is dark.
+    // amount being applied, in absolute LU on the knob's 0..10 scale.
+    // Sage colour (matches the knob's theme). Inner ring's max length
+    // tracks the outer arc: at full engagement (live bias hits the
+    // knob's setting) the inner ring meets the outer arc's endpoint.
+    // The visible gap between inner and outer = headroom the bias has
+    // before it pegs at the knob's authority. Same visual story as
+    // Range's outer-vs-inner relationship — apples to apples.
     {
-        const float biasMag    = std::max (vb, 0.0f);
-        const float biasCeil   = std::max (dbk, 0.1f);   // avoid /0
-        const float biasNorm   = juce::jlimit (0.0f, 1.0f, biasMag / biasCeil);
+        const float biasMag  = std::max (vb, 0.0f);
+        const float biasNorm = juce::jlimit (0.0f, 1.0f, biasMag / 10.0f);
 
         if (std::abs (biasNorm - currentDbiasNorm) > 0.01f)
         {

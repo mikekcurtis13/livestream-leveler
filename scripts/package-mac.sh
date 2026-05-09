@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Builds Stream Leveler, code-signs the AU/VST3/Standalone, builds component
+# Builds Livestream Leveler, code-signs the AU/VST3/Standalone, builds component
 # .pkg files, combines them into a distribution .pkg, optionally notarizes
 # and staples, and (optionally) wraps the result in a .dmg.
 #
@@ -55,8 +55,8 @@ if [[ -f "$REPO_DIR/.env" ]]; then
 fi
 
 # ── Config ────────────────────────────────────────────────────────────────
-PRODUCT_NAME="Stream Leveler"
-BUNDLE_ID="com.michaelcurtis.streamleveler"
+PRODUCT_NAME="Livestream Leveler"
+BUNDLE_ID="com.michaelcurtis.streamleveler"   # kept for state/session compat with prior "Stream Leveler" installs
 
 BUILD_DIR="${BUILD_DIR:-build}"
 DIST_DIR="${DIST_DIR:-dist}"
@@ -78,8 +78,8 @@ fi
 
 ARTEFACTS_DIR="$BUILD_DIR/StreamLeveler_artefacts/$CONFIG"
 COMPONENTS_DIR="$DIST_DIR/components"
-FINAL_PKG="$DIST_DIR/StreamLeveler-$VERSION.pkg"
-FINAL_DMG="$DIST_DIR/StreamLeveler-$VERSION.dmg"
+FINAL_PKG="$DIST_DIR/LivestreamLeveler-$VERSION.pkg"
+FINAL_DMG="$DIST_DIR/LivestreamLeveler-$VERSION.dmg"
 
 AU_BUNDLE="$ARTEFACTS_DIR/AU/$PRODUCT_NAME.component"
 VST3_BUNDLE="$ARTEFACTS_DIR/VST3/$PRODUCT_NAME.vst3"
@@ -102,7 +102,7 @@ require_cmd pkgbuild
 require_cmd productbuild
 require_cmd hdiutil
 
-say "Stream Leveler $VERSION — packaging for macOS"
+say "Livestream Leveler $VERSION — packaging for macOS"
 
 if [[ -z "$DEVELOPER_ID_APP" ]]; then
     warn "DEVELOPER_ID_APP not set — using ad-hoc signing (Gatekeeper will warn users)."
@@ -221,7 +221,7 @@ pkgbuild --component       "$APP_BUNDLE" \
 
 # ── Distribution .pkg (productbuild combines components + adds GUI) ───────
 say "Building distribution .pkg..."
-UNSIGNED_PKG="$DIST_DIR/StreamLeveler-$VERSION-unsigned.pkg"
+UNSIGNED_PKG="$DIST_DIR/LivestreamLeveler-$VERSION-unsigned.pkg"
 productbuild --distribution "$INSTALLER_RES/Distribution.xml" \
              --resources    "$INSTALLER_RES" \
              --package-path "$COMPONENTS_DIR" \
@@ -260,7 +260,7 @@ if [[ "$MAKE_DMG" == "1" ]]; then
     mkdir -p "$DMG_STAGING"
     cp "$FINAL_PKG" "$DMG_STAGING/"
     rm -f "$FINAL_DMG"
-    hdiutil create -volname "Stream Leveler $VERSION" \
+    hdiutil create -volname "Livestream Leveler $VERSION" \
                    -srcfolder "$DMG_STAGING" \
                    -ov -format UDZO \
                    "$FINAL_DMG"

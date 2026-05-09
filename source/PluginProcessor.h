@@ -10,11 +10,11 @@
 #include "dsp/PopSaturator.h"
 #include "dsp/TruePeakLimiter.h"
 
-class StreamLevelerProcessor final : public juce::AudioProcessor
+class LivestreamLevelerProcessor final : public juce::AudioProcessor
 {
 public:
-    StreamLevelerProcessor();
-    ~StreamLevelerProcessor() override = default;
+    LivestreamLevelerProcessor();
+    ~LivestreamLevelerProcessor() override = default;
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
@@ -129,5 +129,5 @@ private:
     juce::AudioBuffer<float> dryScratch;
     float bypassRamp {0.0f};
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (StreamLevelerProcessor)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LivestreamLevelerProcessor)
 };

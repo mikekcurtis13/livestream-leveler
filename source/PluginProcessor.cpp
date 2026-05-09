@@ -23,7 +23,7 @@ namespace
     constexpr auto pBypass     = "bypass";
 }
 
-StreamLevelerProcessor::StreamLevelerProcessor()
+LivestreamLevelerProcessor::LivestreamLevelerProcessor()
     : AudioProcessor (BusesProperties()
         .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
         .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
@@ -45,7 +45,7 @@ StreamLevelerProcessor::StreamLevelerProcessor()
     }
 }
 
-juce::File StreamLevelerProcessor::getLicenseFile()
+juce::File LivestreamLevelerProcessor::getLicenseFile()
 {
     // userApplicationDataDirectory is ~/Library on macOS; the conventional
     // per-app folder lives under "Application Support".
@@ -56,13 +56,13 @@ juce::File StreamLevelerProcessor::getLicenseFile()
     return base.getChildFile ("StreamLeveler").getChildFile ("license.key");
 }
 
-juce::String StreamLevelerProcessor::getTesterName() const
+juce::String LivestreamLevelerProcessor::getTesterName() const
 {
     // Snapshot a stable copy. Caller is on the message thread (editor).
     return testerName;
 }
 
-bool StreamLevelerProcessor::tryActivate (const juce::String& enteredKey)
+bool LivestreamLevelerProcessor::tryActivate (const juce::String& enteredKey)
 {
     auto slug = mkc::license::validate (enteredKey);
     if (! slug)
@@ -79,7 +79,7 @@ bool StreamLevelerProcessor::tryActivate (const juce::String& enteredKey)
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout
-StreamLevelerProcessor::createLayout()
+LivestreamLevelerProcessor::createLayout()
 {
     using FParam = juce::AudioParameterFloat;
     using BParam = juce::AudioParameterBool;
@@ -181,7 +181,7 @@ StreamLevelerProcessor::createLayout()
     return layout;
 }
 
-void StreamLevelerProcessor::prepareToPlay (double sampleRate, int blockSize)
+void LivestreamLevelerProcessor::prepareToPlay (double sampleRate, int blockSize)
 {
     leveler.prepare (sampleRate, 2);
     vari   .prepare (sampleRate, 2);
@@ -210,26 +210,26 @@ void StreamLevelerProcessor::prepareToPlay (double sampleRate, int blockSize)
     refreshBetaExpiration();
 }
 
-bool StreamLevelerProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
+bool LivestreamLevelerProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
     return layouts.getMainInputChannelSet()  == juce::AudioChannelSet::stereo()
         && layouts.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
 }
 
-void StreamLevelerProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+void LivestreamLevelerProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     // Host-level bypass: keep the chain running internally so detectors stay
     // warm, then output the latency-matched dry passthrough.
     processInternal (buffer, true);
 }
 
-void StreamLevelerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+void LivestreamLevelerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     const bool isBypassed = apvts.getRawParameterValue (pBypass)->load() > 0.5f;
     processInternal (buffer, isBypassed);
 }
 
-void StreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, bool isBypassed)
+void LivestreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, bool isBypassed)
 {
     juce::ScopedNoDenormals noDenormals;
 
@@ -555,26 +555,26 @@ void StreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, 
     shortTermMeter.process (metIn, numSamples);
 }
 
-void StreamLevelerProcessor::getStateInformation (juce::MemoryBlock& destData)
+void LivestreamLevelerProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
     if (auto xml = std::unique_ptr<juce::XmlElement> (state.createXml()))
         copyXmlToBinary (*xml, destData);
 }
 
-void StreamLevelerProcessor::setStateInformation (const void* data, int sizeInBytes)
+void LivestreamLevelerProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
     if (auto xml = std::unique_ptr<juce::XmlElement> (getXmlFromBinary (data, sizeInBytes)))
         if (xml->hasTagName (apvts.state.getType()))
             apvts.replaceState (juce::ValueTree::fromXml (*xml));
 }
 
-juce::AudioProcessorEditor* StreamLevelerProcessor::createEditor()
+juce::AudioProcessorEditor* LivestreamLevelerProcessor::createEditor()
 {
-    return new StreamLevelerEditor (*this);
+    return new LivestreamLevelerEditor (*this);
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
-    return new StreamLevelerProcessor();
+    return new LivestreamLevelerProcessor();
 }
