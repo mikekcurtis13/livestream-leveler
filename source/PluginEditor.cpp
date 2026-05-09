@@ -657,9 +657,13 @@ namespace
             };
 
             if (props.contains ("saturationGlow"))
+            {
+                const auto col = props.contains ("saturationGlowColour")
+                    ? juce::Colour::fromString (props["saturationGlowColour"].toString())
+                    : kCol_brandCoral;
                 drawCentreGlow (juce::jlimit (0.0f, 1.0f,
-                    (float) (double) props["saturationGlow"]),
-                    kCol_brandCoral);
+                    (float) (double) props["saturationGlow"]), col);
+            }
 
             if (props.contains ("speedMotion"))
             {
@@ -724,7 +728,7 @@ namespace
             g.drawRoundedRectangle (bounds, radius, 1.5f);
 
             g.setColour (text);
-            auto f = sansFont (12.5f, true);
+            auto f = sansFont (12.75f, true);
             f.setExtraKerningFactor (0.10f);
             g.setFont (f);
 
@@ -809,7 +813,7 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     styleKnob (dialogBiasKnob, kCol_brandSage);
     styleKnob (depthKnob,     kCol_brandTan);
     styleKnob (glueKnob,      kCol_brandTan);
-    styleKnob (popKnob,       kCol_brandCoral);
+    styleKnob (popKnob,       kCol_brandTan);
     styleKnob (ceilingKnob,   kCol_brandTan);
 
     for (auto* s : { &inTrimKnob, &targetKnob, &rangeKnob, &speedKnob, &gateKnob,
@@ -818,12 +822,14 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
 
     addAndMakeVisible (bypassButton);
 
-    // Vari Mode pill — three-state click-to-cycle in the center of the
-    // Vari Comp knob. AUTO renders A/U coral and T/O sage; DIALOG is a
-    // sage mic icon; MUSIC is a coral ♫. Pill is always brought to the
-    // front of its parent's z-order to guarantee it paints over the
-    // slider beneath. Param ID stays "tandemMode" for state compat with
-    // saved presets/automation from v0.7.x.
+    // Vari Mode pill — click-to-cycle AUTO → MUSIC → DIALOG → AUTO,
+    // centred between Vari Comp and Vari Sat since the same mode drives
+    // both knobs as of v0.7.5. Text-only (icons retired); colour
+    // coding does the heavy lifting — coral MUSIC, sage DIALOG, and
+    // AUTO renders A/U coral and T/O sage so the bicolour spelling
+    // signals "either music or dialog automatically." Param ID stays
+    // "tandemMode" with indices 0=Auto / 1=Dialog / 2=Music for state
+    // compat with saved presets/automation from v0.7.x.
     variModeButton = std::make_unique<VariModePill> (
         kCol_brandCoral, kCol_brandSage, kCol_brandCream, kCol_well);
     variModeButton->onClick = [this]
@@ -842,13 +848,14 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     // slider. Bounds (editor-local) are set in resized() below.
     addAndMakeVisible (*variModeButton);
 
-    // Vocal Rider — sage pill under the Speed knob. Toggle: when on,
-    // the processor uses fast attack/release and forces Dialog comp
-    // mode regardless of the user's tandemMode. Same pill rendering
-    // path as Bypass / Show Mode (drawToggleButton); buttonOnColourId
-    // sage so the engaged state reads as a setpoint.
-    vocalRiderButton.setColour (juce::TextButton::buttonOnColourId, kCol_brandSage);
-    addAndMakeVisible (vocalRiderButton);
+    // Vocal Rider — pill under the Speed knob, styled as a sibling of
+    // the Vari Mode (AUTO) pill: cream outline, well-brightened fill,
+    // sage "RIDER" text. While engaged the processor uses fast
+    // attack/release and forces Dialog comp mode regardless of the
+    // user's tandemMode.
+    vocalRiderButton = std::make_unique<VocalRiderPill> (
+        kCol_brandSage, kCol_brandCream, kCol_well);
+    addAndMakeVisible (*vocalRiderButton);
 
     // setSize() above triggered resized() before variModeButton existed,
     // so its `if (variModeButton)` block was skipped and the pill ended
@@ -928,7 +935,7 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     popAtt       = std::make_unique<SAttach>(p.apvts, "pop",       popKnob);
 
     bypassAtt    = std::make_unique<BAttach>(p.apvts, "bypass",    bypassButton);
-    vocalRiderAtt = std::make_unique<BAttach>(p.apvts, "vocalRider", vocalRiderButton);
+    vocalRiderAtt = std::make_unique<BAttach>(p.apvts, "vocalRider", *vocalRiderButton);
 
     overlay.setExpirationDateText (mkc::beta::expirationDisplayDate());
     overlay.onActivate = [this] (const juce::String& key) -> bool
@@ -962,7 +969,7 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
     // ── Header ────────────────────────────────────────────────────────────
     {
         // Title — vertically centered within the header
-        const auto titleFont = sansFontMedium (35.0f);
+        const auto titleFont = sansFontMedium (38.5f);
         g.setColour (kCol_brandCream);
         g.setFont (titleFont);
         g.drawText ("Livestream Leveler",
@@ -1009,7 +1016,7 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
         // Logo (right of header, 36px tall, just left of bypass button)
         if (logoImage.isValid())
         {
-            const float logoH = 36.0f;
+            const float logoH = 39.33f;
             const float logoW = logoH * (float) logoImage.getWidth() / (float) logoImage.getHeight();
             // Sits left of the header right-stack. Stack is always at
             // least Lock + Bypass (hosted) and adds Audio I/O when
@@ -1059,7 +1066,7 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
                                             3.0f,
                                             (float) (kHeaderBarH - 14)));
 
-        auto f = sansFont (16.0f, true);
+        auto f = sansFont (19.36f, true);
         f.setExtraKerningFactor (0.16f);
         g.setColour (kCol_brandCream);
         g.setFont (f);
@@ -1098,7 +1105,7 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
         // brighter than the GR column labels so the LUFS column reads as
         // the headline meter.
         {
-            auto f = sansFont (14.0f, true);
+            auto f = sansFont (16.8f, true);
             f.setExtraKerningFactor (0.10f);
             g.setColour (kCol_brandCream);
             g.setFont (f);
@@ -1192,11 +1199,11 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
             g.fillRect (juce::Rectangle<float> (lufsBar.getX() - 2.0f, ty - 0.75f,
                                                 kLufsBarW + 4.0f, 1.5f));
 
-            auto lf = sansFont (12.0f, true);
+            auto lf = sansFont (12.6f, true);
             g.setColour (kCol_brandCoral);
             g.setFont (lf);
             g.drawText ("TRGT",
-                        juce::Rectangle<int> (kLufsBarX + kLufsBarW + 3, (int) ty - 8, kTrgtSpaceW - 3, 16),
+                        juce::Rectangle<int> (kLufsBarX + kLufsBarW + 4, (int) ty - 8, kTrgtSpaceW - 4, 16),
                         juce::Justification::centredLeft);
         }
 
@@ -1216,11 +1223,11 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
                                                   lufsBar.getRight() + 2.0f, vy),
                               dashes, 2, 1.5f);
 
-            auto lf = sansFont (12.0f, true);
+            auto lf = sansFont (12.6f, true);
             g.setColour (kCol_brandSage);
             g.setFont (lf);
             g.drawText ("DBIAS",
-                        juce::Rectangle<int> (kLufsBarX + kLufsBarW + 3, (int) vy - 8, kTrgtSpaceW - 3, 16),
+                        juce::Rectangle<int> (kLufsBarX + kLufsBarW + 4, (int) vy - 8, kTrgtSpaceW - 4, 16),
                         juce::Justification::centredLeft);
         }
     }
@@ -1455,13 +1462,13 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
                                                 half.getHeight() - 24.0f));
 
             // Caption
-            auto headF = sansFont (11.0f, true);
+            auto headF = sansFont (13.0f, true);
             headF.setExtraKerningFactor (0.18f);
             g.setColour (kCol_brandCream.withAlpha (0.95f));
             g.setFont (headF);
             g.drawText (caption,
                         juce::Rectangle<int> ((int) half.getX() + 20, (int) half.getY() + 10,
-                                              (int) half.getWidth() - 24, 14),
+                                              (int) half.getWidth() - 24, 16),
                         juce::Justification::centredLeft);
 
             // Big number
@@ -1469,7 +1476,7 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
                               ? juce::String (valueDb, 1)
                               : juce::String ("-inf");
             g.setColour (kCol_brandCream);
-            g.setFont (monoFont (27.0f));
+            g.setFont (monoFont (32.0f));
             g.drawText (str,
                         juce::Rectangle<int> ((int) half.getX() + 4, (int) half.getY() + 28,
                                               (int) half.getWidth() - 8, (int) half.getHeight() - 34),
@@ -1523,7 +1530,7 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
         g.fillRect (juce::Rectangle<float> (header.getX() + 16.0f, header.getY() + 7.0f,
                                             3.0f, header.getHeight() - 14.0f));
 
-        auto f = sansFont (16.0f, true);
+        auto f = sansFont (19.36f, true);
         f.setExtraKerningFactor (0.16f);
         g.setColour (kCol_brandCream);
         g.setFont (f);
@@ -1622,27 +1629,42 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
             g.setColour (kCol_brandCream.withAlpha (0.10f));
             g.fillRect (juce::Rectangle<float> (sLeft, sMid - 0.5f, sWidth, 1.0f));
 
-            // Per-sample columns. grHistoryIdx points at the slot the
-            // *next* sample will overwrite (i.e. the oldest currently in
-            // the buffer), so reading [idx, idx+1, ..., idx+N-1] mod N
-            // walks chronologically left → right. Each column draws as
-            // a translucent body in the direction's brand colour with a
-            // 1 px saturated tip at the GR value — adjacent tips line up
-            // to trace a continuous outline along the chart's outer
-            // edge, like an area-chart-with-stroked-line.
-            const float colW       = sWidth / (float) kGrHistorySize;
-            const float w          = std::max (1.0f, colW);
+            // End caps — thin cream verticals at the left and right
+            // edges, spanning the full GR range of the chart. Frames
+            // the sparkline so the empty zero-line section reads as
+            // "the meter, currently flat" rather than blank space.
+            g.setColour (kCol_brandCream.withAlpha (0.22f));
+            g.fillRect (juce::Rectangle<float> (sLeft,             sTop, 1.0f, kSparkH));
+            g.fillRect (juce::Rectangle<float> (sLeft + sWidth - 1.0f, sTop, 1.0f, kSparkH));
+
+            // 2-sample buckets so each visible column is ~2 px wide.
+            // Samples in a bucket are reduced to the larger-magnitude
+            // value so peaks aren't lost to averaging. grHistoryIdx
+            // points at the slot the *next* sample will overwrite
+            // (the oldest currently in the buffer), so reading
+            // [idx, idx+1, ..., idx+N-1] mod N walks chronologically
+            // left → right. Each column draws as a translucent body
+            // in the direction's brand colour with a saturated tip at
+            // the GR value — adjacent tips line up to trace a
+            // continuous outline along the chart's outer edge.
+            constexpr int kStride  = 2;
+            constexpr int kNumCols = kGrHistorySize / kStride;
+            const float colW       = sWidth / (float) kNumCols;
+            const float w          = std::max (2.0f, colW);
             const auto  sageBody   = kCol_brandSage .withAlpha (0.32f);
             const auto  coralBody  = kCol_brandCoral.withAlpha (0.32f);
             const auto& sageEdge   = kCol_brandSage;
             const auto& coralEdge  = kCol_brandCoral;
-            for (int i = 0; i < kGrHistorySize; ++i)
+            for (int i = 0; i < kGrHistorySize; i += kStride)
             {
-                const int srcIdx = (grHistoryIdx + i) % kGrHistorySize;
-                const float gr   = grHistory[(size_t) srcIdx];
+                const int   srcIdx0 = (grHistoryIdx + i)     % kGrHistorySize;
+                const int   srcIdx1 = (grHistoryIdx + i + 1) % kGrHistorySize;
+                const float a = grHistory[(size_t) srcIdx0];
+                const float b = grHistory[(size_t) srcIdx1];
+                const float gr = (std::abs (a) >= std::abs (b)) ? a : b;
                 if (std::abs (gr) < 0.05f) continue;
 
-                const float x = sLeft + (float) i * colW;
+                const float x = sLeft + (float) (i / kStride) * colW;
                 if (gr > 0.0f)   // cut → coral, downward
                 {
                     const float h = std::min (gr / kMaxCutDb, 1.0f) * sHalf;
@@ -1683,7 +1705,19 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
         // (see lBody above), so the Vari banner top butts cleanly
         // against the AGC well — no upward extension needed here.
         drawBanner (juce::Rectangle<float> (left, top, w, (float) kHeaderBarH),
-                    "Vari & Limiter", kCol_brandSage);
+                    "Vari Vibe & Limiter", kCol_brandSage);
+
+        // Internal divider between the Vari Vibe pair (Vari Comp /
+        // Vari Sat — cols 2-3) and the limiter (True Peak — col 4).
+        // The shared banner labels both sub-sections, but the line
+        // signals the grouping under it: "vari vibe" on the left of
+        // the line, "limiter" on the right.
+        const float dividerX = (float) (kKnobAreaX + 4 * cellW);
+        g.setColour (kCol_brandCream.withAlpha (0.10f));
+        g.fillRect (juce::Rectangle<float> (dividerX - 0.5f,
+                                            bodyT + 10.0f,
+                                            1.0f,
+                                            bodyH - 20.0f));
     }
 }
 
@@ -1765,16 +1799,16 @@ void LivestreamLevelerEditor::resized()
     layoutRow (row1Knobs, row1Labels, kKnobAreaY);
     layoutRow (row2Knobs, row2Labels, kKnobAreaY + rowH + kRowGap);
 
-    // Vari Mode pill — sits below the "Vari Comp" label. Editor-local
-    // bounds (the pill is a direct child of the editor, not the slider)
-    // computed by mirroring the same row 2 / col 2 layout layoutRow uses
-    // for the Vari Comp knob itself.
+    // Vari Mode pill — single-label click-to-cycle, sized to fit the
+    // longest label ("DIALOG") with comfortable padding. Centred on
+    // the boundary between Vari Comp (col 2) and Vari Sat (col 3)
+    // since the same mode drives both knobs.
     if (variModeButton)
     {
-        constexpr int kBtnW    = 50;
-        constexpr int kBtnH    = 20;
-        constexpr int kBtnGap  = -1;
-        constexpr int kVariCompCol = 2;     // Dialog Bias=0, Gate=1, Vari Comp=2 on row 2
+        constexpr int kBtnW   = 63;     // sized to fit "DIALOG" with a small margin
+        constexpr int kBtnH   = 22;
+        constexpr int kBtnGap = -2;
+        constexpr int kVariCompCol = 2;     // Vari Comp's column on row 2
 
         const int row2Y       = kKnobAreaY + rowH + kRowGap;
         const int row2BodyTop = row2Y + kHeaderBarH;
@@ -1783,10 +1817,10 @@ void LivestreamLevelerEditor::resized()
         const int row2BlockY  = row2BodyTop + (row2BodyH - blockH) / 2;
         const int labelBottom = row2BlockY + blockH;
 
-        const int cellX  = kKnobAreaX + kVariCompCol * cellW;
-        const int cellCx = cellX + cellW / 2;
+        // Centre on the col 2 / col 3 boundary = kKnobAreaX + 3·cellW.
+        const int boundaryX = kKnobAreaX + (kVariCompCol + 1) * cellW;
 
-        variModeButton->setBounds (cellCx - kBtnW / 2,
+        variModeButton->setBounds (boundaryX - kBtnW / 2,
                                    labelBottom + kBtnGap,
                                    kBtnW, kBtnH);
     }
@@ -1795,10 +1829,12 @@ void LivestreamLevelerEditor::resized()
     // row 1 col 4 (Speed). Same compact size so the two pills read as
     // siblings (knob-attached overrides) regardless of which row they
     // sit on.
+    if (vocalRiderButton)
     {
-        constexpr int kBtnW       = 56;     // a bit wider than Vari Mode pill — "RIDER" needs the room
-        constexpr int kBtnH       = 20;
-        constexpr int kBtnGap     = 1;      // 2 px lower than the Vari Mode pill's −1
+        // Match the AUTO pill exactly so the two read as siblings.
+        constexpr int kBtnW       = 65;
+        constexpr int kBtnH       = 22;
+        constexpr int kBtnGap     = 1;      // 2 px lower than the AUTO pill's −1
         constexpr int kSpeedCol   = 4;
 
         const int row1Y       = kKnobAreaY;
@@ -1811,9 +1847,9 @@ void LivestreamLevelerEditor::resized()
         const int cellX  = kKnobAreaX + kSpeedCol * cellW;
         const int cellCx = cellX + cellW / 2;
 
-        vocalRiderButton.setBounds (cellCx - kBtnW / 2,
-                                    labelBottom + kBtnGap,
-                                    kBtnW, kBtnH);
+        vocalRiderButton->setBounds (cellCx - kBtnW / 2,
+                                     labelBottom + kBtnGap,
+                                     kBtnW, kBtnH);
     }
 
     // Header right-stack pills, laid out right-to-left:
@@ -1860,7 +1896,8 @@ void LivestreamLevelerEditor::applyShowModeLock()
 
     guard (bypassButton);
     guard (presetCombo);
-    guard (vocalRiderButton);
+    if (vocalRiderButton)
+        guard (*vocalRiderButton);
     if (variModeButton)
         guard (*variModeButton);
 
@@ -2311,11 +2348,17 @@ void LivestreamLevelerEditor::timerCallback()
         const float popLevel = proc.getPopSatLevel();
         constexpr float kPopGlowCeiling = 0.20f;
         const float popNorm = juce::jlimit (0.0f, 1.0f, popLevel / kPopGlowCeiling);
+        const float bcMix   = proc.getVariDialogMix();   // 0 = music, 1 = dialog
 
-        if (std::abs (popNorm - currentPopGlowNorm) > 0.01f)
+        const bool normChanged = std::abs (popNorm - currentPopGlowNorm) > 0.01f;
+        const bool mixChanged  = std::abs (bcMix   - currentPopGlowMix)  > 0.01f;
+        if (normChanged || mixChanged)
         {
             currentPopGlowNorm = popNorm;
-            popKnob.getProperties().set ("saturationGlow", popNorm);
+            currentPopGlowMix  = bcMix;
+            const auto col = kCol_brandCoral.interpolatedWith (kCol_brandSage, bcMix);
+            popKnob.getProperties().set ("saturationGlow",       popNorm);
+            popKnob.getProperties().set ("saturationGlowColour", col.toString());
             popKnob.repaint();
         }
     }

@@ -376,12 +376,15 @@ void LivestreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buff
     // is called below once dbiasNorm is computed.
     const float busCompAmt01 = juce::jlimit (0.0f, 1.0f, glueAmt * 0.1f);
 
+    // Vari Sat params built here, but setParams is called below once
+    // variDialogMixState is computed — the saturator now lerps drive
+    // along the same dbiasNorm axis the Vari Comp uses, so its
+    // configuration depends on a value we don't have yet at this point.
     mkc::dsp::PopSaturator::Params pp;
     pp.amount     = juce::jlimit (0.0f, 1.0f, popAmt * 0.1f);
     pp.targetLufs = target;   // saturation drive scales inversely with target
                               // so relative shaping stays consistent across
                               // LUFS targets (no extra distortion at hot targets)
-    pop.setParams (pp);
 
     mkc::dsp::TruePeakLimiter::Params tpl;
     tpl.ceilingDb   = ceiling;
@@ -514,7 +517,11 @@ void LivestreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buff
     // dynamics side of. Asymmetric tube-style 2nd-harmonic generator after
     // the comp; perceived bass survives translation to small speakers. The
     // downstream limiter catches any sample-level overshoot, so this stage
-    // doesn't need its own peak ceiling.
+    // doesn't need its own peak ceiling. dbiasNorm rides the same lerp
+    // the comp uses (variDialogMixState), so the saturator gradually
+    // backs off as program content shifts toward dialog.
+    pp.dbiasNorm = variDialogMixState;
+    pop.setParams (pp);
     pop.process (io, numSamples);
     popSatLevel.store (pop.getSatLevel(), std::memory_order_relaxed);
 

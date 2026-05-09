@@ -7,6 +7,7 @@
 #include "BetaOverlay.h"
 #include "PluginProcessor.h"
 #include "VariModePill.h"
+#include "VocalRiderPill.h"
 
 class LivestreamLevelerEditor final : public juce::AudioProcessorEditor,
                                    private juce::Timer
@@ -59,13 +60,15 @@ private:
     std::unique_ptr<VariModePill> variModeButton;
     int                           currentVariMode { -1 };
 
-    // Vocal Rider toggle — sage pill under the Speed knob mirroring
-    // the Vari Mode pill's placement under Vari Comp. While engaged
-    // the processor swaps Speed's attack/release for a fast vocal-
-    // rider pair and forces Vari Comp into Dialog. The user's Speed
-    // knob value and Vari Mode setting are untouched and snap back on
-    // toggle-off. APVTS-attached so state persists with the project.
-    juce::ToggleButton vocalRiderButton { "Rider" };
+    // Vocal Rider toggle — pill under the Speed knob, styled as a
+    // sibling of the Vari Mode (AUTO) pill: cream outline, well-
+    // brightened fill, sage "RIDER" text. Engaged state shows a sage
+    // wash + brighter text. While engaged the processor swaps Speed's
+    // attack/release for a fast vocal-rider pair and forces Vari Comp
+    // into Dialog. The user's Speed knob value and Vari Mode setting
+    // are untouched and snap back on toggle-off. APVTS-attached so
+    // state persists with the project.
+    std::unique_ptr<VocalRiderPill> vocalRiderButton;
 
     // Visible only when running as the standalone .app — opens JUCE's
     // Audio/MIDI settings dialog so testers can pick an interface and
@@ -139,10 +142,13 @@ private:
     // knob lights when the AGC is gated.
     bool currentGateDotActive {false};
 
-    // Vari Sat knob inner-disc state. Coral radial gradient that scales
-    // with the knob value (0..1 normalised). Disc dark at 0, glows
-    // coral at 10.
+    // Vari Sat knob inner-disc state. Radial gradient that scales with
+    // the knob value (0..1 normalised). Disc dark at 0, glows coral
+    // (music) → sage (dialog) at 10 — colour follows the same dbias
+    // lerp Vari Comp uses, so the saturation glow flips alongside the
+    // comp's GR colour when the system shifts between music and dialog.
     float currentPopGlowNorm {-1.0f};
+    float currentPopGlowMix  {-1.0f};
 
     // Input Trim suggestion meter state. EMA of the leveler's GR
     // (signed: + = cut, − = boost), shown as a bidirectional fill on

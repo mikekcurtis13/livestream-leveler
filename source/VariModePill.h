@@ -2,16 +2,20 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
-// Tri-state mode pill that lives in the centre of the Vari Comp knob.
+// Tri-state mode pill for Vari Comp + Vari Sat (the same mode now drives
+// both as of v0.7.5). Click cycles AUTO → MUSIC → DIALOG → AUTO. Text-
+// only as of v0.7.5 — the icon era ended once we had room to spell out
+// the modes alongside the colour treatment.
 //
-// The three render states map to the underlying AudioParameterChoice:
-//   0 — AUTO   : "AUTO" text, A and U coral, T and O sage.
-//   1 — DIALOG : a small microphone icon, sage.
-//   2 — MUSIC  : a beamed-eighth-note glyph, coral.
+// Param indices: 0 = Auto, 1 = Dialog, 2 = Music. Indices kept stable
+// for compatibility with v0.7.x presets and automation.
 //
-// Solid (not alpha-blended) background so the pill reads cleanly against
-// the knob's black inner disc. setAlwaysOnTop is used at the editor level
-// to make sure the pill paints over the slider regardless of repaint order.
+// Render states:
+//   0 — AUTO   : "AUTO" with A and U in coral, T and O in sage. The
+//                bicolour spelling signals "this mode can land on
+//                either music or dialog depending on bias."
+//   1 — DIALOG : "DIALOG" in sage.
+//   2 — MUSIC  : "MUSIC" in coral.
 class VariModePill : public juce::Button
 {
 public:
@@ -68,74 +72,58 @@ private:
 
     void paintAuto (juce::Graphics& g, juce::Rectangle<float> bounds)
     {
-        // Four letter slots evenly distributed across the button width.
-        // A and U coral; T and O sage. A small horizontal inset pulls the
-        // outer letters off the pill's curved edges so AUTO doesn't feel
-        // cramped against the rounded ends.
-        auto f = juce::Font (juce::Font::getDefaultSansSerifFontName(),
-                             juce::jmin (12.0f, bounds.getHeight() * 0.70f),
-                             juce::Font::bold);
-        f.setExtraKerningFactor (0.04f);
-        g.setFont (f);
+        // Render "AUTO" as a single GlyphArrangement so the inter-
+        // letter spacing matches DIALOG / MUSIC exactly (same font,
+        // same kerning factor). Then iterate the glyphs and draw each
+        // with its own colour — A / U coral, T / O sage — to keep the
+        // bicolour "either music or dialog" affordance from the
+        // earlier icon-era design.
+        auto f = juce::Font (juce::FontOptions (juce::Font::getDefaultSansSerifFontName(),
+                                                juce::jmin (12.75f, bounds.getHeight() * 0.65f),
+                                                juce::Font::bold));
+        f.setExtraKerningFactor (0.06f);
 
-        const char* letters[] = { "A", "U", "T", "O" };
+        juce::GlyphArrangement ga;
+        ga.addLineOfText (f, "AUTO", 0.0f, 0.0f);
+        const auto bbox = ga.getBoundingBox (0, -1, true);
+        const float xShift = bounds.getCentreX() - bbox.getCentreX();
+        const float yShift = bounds.getCentreY() - bbox.getCentreY();
+        const auto xform = juce::AffineTransform::translation (xShift, yShift);
+
         const juce::Colour cols[] = { coral, coral, sage, sage };
-
-        const float inset  = bounds.getWidth() * 0.08f;
-        const float innerW = bounds.getWidth() - 2.0f * inset;
-        const float cellW  = innerW / 4.0f;
-        for (int i = 0; i < 4; ++i)
+        const int n = juce::jmin (ga.getNumGlyphs(), 4);
+        for (int i = 0; i < n; ++i)
         {
             g.setColour (cols[i]);
-            const juce::Rectangle<float> cell (
-                bounds.getX() + inset + (float) i * cellW, bounds.getY(),
-                cellW, bounds.getHeight());
-            g.drawText (letters[i], cell, juce::Justification::centred);
+            ga.getGlyph (i).draw (g, xform);
         }
     }
 
     void paintDialog (juce::Graphics& g, juce::Rectangle<float> bounds)
     {
-        // Speech bubble — landscape-oriented rounded rect with a small
-        // tail at lower-left. Universally reads as "talking / dialog"
-        // even at 14 px, where a microphone icon's stem+base detail
-        // collapses into a smudge. Drawn in sage to match the dialog
-        // endpoint colour story.
+        // "DIALOG" in sage, centred. Slightly narrower kerning than
+        // AUTO since the word reads as a single block, not four
+        // landmarks.
         g.setColour (sage);
-
-        const float cx = bounds.getCentreX();
-        const float cy = bounds.getCentreY();
-        const float bh = bounds.getHeight() * 0.55f;
-        const float bw = bh * 1.65f;
-
-        // Body sits slightly above centre so the tail has room below.
-        const float bodyT = cy - bh * 0.62f;
-        const juce::Rectangle<float> body (cx - bw * 0.5f, bodyT, bw, bh);
-        g.fillRoundedRectangle (body, bh * 0.34f);
-
-        // Tail at lower-left of the bubble, pointing down-left. Short
-        // triangle — long tails read as a comic-strip caption rather
-        // than a clean glyph at this size.
-        juce::Path tail;
-        const float by = body.getBottom() - 0.5f;
-        tail.startNewSubPath (cx - bw * 0.32f, by);
-        tail.lineTo          (cx - bw * 0.42f, by + bh * 0.55f);
-        tail.lineTo          (cx - bw * 0.10f, by);
-        tail.closeSubPath();
-        g.fillPath (tail);
+        auto f = juce::Font (juce::FontOptions (juce::Font::getDefaultSansSerifFontName(),
+                                                juce::jmin (12.75f, bounds.getHeight() * 0.65f),
+                                                juce::Font::bold));
+        f.setExtraKerningFactor (0.06f);
+        g.setFont (f);
+        g.drawText ("DIALOG", bounds.toNearestInt(), juce::Justification::centred);
     }
 
     void paintMusic (juce::Graphics& g, juce::Rectangle<float> bounds)
     {
-        // Beamed eighth notes (U+266B) — universally available in system
-        // fonts on macOS and Windows. Sized large to fill the pill.
+        // "MUSIC" in coral, centred. Same font treatment as DIALOG so
+        // the two cycling states read as siblings.
         g.setColour (coral);
-        auto f = juce::Font (juce::Font::getDefaultSansSerifFontName(),
-                             bounds.getHeight() * 0.95f,
-                             juce::Font::plain);
+        auto f = juce::Font (juce::FontOptions (juce::Font::getDefaultSansSerifFontName(),
+                                                juce::jmin (12.75f, bounds.getHeight() * 0.65f),
+                                                juce::Font::bold));
+        f.setExtraKerningFactor (0.06f);
         g.setFont (f);
-        g.drawText (juce::String::charToString (0x266B),
-                    bounds, juce::Justification::centred);
+        g.drawText ("MUSIC", bounds.toNearestInt(), juce::Justification::centred);
     }
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VariModePill)
