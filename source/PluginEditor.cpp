@@ -779,7 +779,7 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
         const auto titleFont = sansFontMedium (35.0f);
         g.setColour (kCol_brandCream);
         g.setFont (titleFont);
-        g.drawText ("Stream Leveler",
+        g.drawText ("Livestream Leveler",
                     juce::Rectangle<int> (kPadX, 0, 480, kHeaderH),
                     juce::Justification::centredLeft);
 
@@ -788,7 +788,7 @@ void StreamLevelerEditor::paint (juce::Graphics& g)
         // VERSION in CMakeLists.txt. Lets a tester read off "v0.1.1" from
         // a screenshot without having to dig in the DAW's plugin manager.
         {
-            const int titleW = titleFont.getStringWidth ("Stream Leveler");
+            const int titleW = titleFont.getStringWidth ("Livestream Leveler");
             auto vf = sansFont (12.5f, true);
             vf.setExtraKerningFactor (0.06f);
             g.setColour (kCol_dimText);

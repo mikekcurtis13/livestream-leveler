@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(StreamLeveler VERSION 0.7.3 LANGUAGES C CXX)
+project(StreamLeveler VERSION 0.7.4 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -40,14 +40,14 @@ juce_add_plugin(StreamLeveler
     PLUGIN_MANUFACTURER_CODE MiCu
     PLUGIN_CODE             Slvl
     FORMATS                 ${STREAM_LEVELER_FORMATS}
-    PRODUCT_NAME            "Stream Leveler"
+    PRODUCT_NAME            "Livestream Leveler"
     IS_SYNTH                FALSE
     NEEDS_MIDI_INPUT        FALSE
     NEEDS_MIDI_OUTPUT       FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS TRUE
     COPY_PLUGIN_AFTER_BUILD ${STREAM_LEVELER_COPY_AFTER_BUILD}
     MICROPHONE_PERMISSION_ENABLED TRUE
-    MICROPHONE_PERMISSION_TEXT "Stream Leveler needs microphone access to process live audio input."
+    MICROPHONE_PERMISSION_TEXT "Livestream Leveler needs microphone access to process live audio input."
 )
 
 target_sources(StreamLeveler PRIVATE
