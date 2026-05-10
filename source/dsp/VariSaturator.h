@@ -41,7 +41,7 @@ namespace mkc::dsp
 //   0.00 : short-circuit bypass — DSP fully off
 //   0.30 : default — gentle 2nd-harmonic add, transparent on voice
 //   1.00 : maximum asymmetric shape, audible bass thickening
-class PopSaturator
+class VariSaturator
 {
 public:
     struct Params

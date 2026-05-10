@@ -813,11 +813,11 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     styleKnob (dialogBiasKnob, kCol_brandSage);
     styleKnob (depthKnob,     kCol_brandTan);
     styleKnob (glueKnob,      kCol_brandTan);
-    styleKnob (popKnob,       kCol_brandTan);
+    styleKnob (variSatKnob,       kCol_brandTan);
     styleKnob (ceilingKnob,   kCol_brandTan);
 
     for (auto* s : { &inTrimKnob, &targetKnob, &rangeKnob, &speedKnob, &gateKnob,
-                     &dialogBiasKnob, &depthKnob, &glueKnob, &popKnob, &ceilingKnob })
+                     &dialogBiasKnob, &depthKnob, &glueKnob, &variSatKnob, &ceilingKnob })
         addAndMakeVisible (*s);
 
     addAndMakeVisible (bypassButton);
@@ -914,11 +914,11 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     styleLabel (dialogBiasLbl, "Dialog Bias");
     styleLabel (depthLbl,     "Pull");
     styleLabel (glueLbl,      "Vari Comp");
-    styleLabel (popLbl,       "Vari Sat");
+    styleLabel (variSatLbl,       "Vari Sat");
     styleLabel (ceilingLbl,   "True Peak");
 
     for (auto* l : { &inTrimLbl, &targetLbl, &rangeLbl, &speedLbl, &gateLbl,
-                     &dialogBiasLbl, &depthLbl, &glueLbl, &popLbl, &ceilingLbl })
+                     &dialogBiasLbl, &depthLbl, &glueLbl, &variSatLbl, &ceilingLbl })
         addAndMakeVisible (*l);
 
     // APVTS attachments — preserve existing parameter IDs for state compat.
@@ -932,7 +932,7 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     depthAtt     = std::make_unique<SAttach>(p.apvts, "depth",     depthKnob);
     gateAtt      = std::make_unique<SAttach>(p.apvts, "gate",      gateKnob);
     ceilingAtt   = std::make_unique<SAttach>(p.apvts, "ceiling",   ceilingKnob);
-    popAtt       = std::make_unique<SAttach>(p.apvts, "pop",       popKnob);
+    variSatAtt   = std::make_unique<SAttach>(p.apvts, "pop",       variSatKnob);
 
     bypassAtt    = std::make_unique<BAttach>(p.apvts, "bypass",    bypassButton);
     vocalRiderAtt = std::make_unique<BAttach>(p.apvts, "vocalRider", *vocalRiderButton);
@@ -1793,8 +1793,8 @@ void LivestreamLevelerEditor::resized()
     // the remaining three knobs sit under the "Vari & Limiter" banner.
     juce::Slider* row1Knobs[5]  = { &inTrimKnob,    &targetKnob,    &rangeKnob, &depthKnob, &speedKnob      };
     juce::Label*  row1Labels[5] = { &inTrimLbl,     &targetLbl,     &rangeLbl,  &depthLbl,  &speedLbl       };
-    juce::Slider* row2Knobs[5]  = { &dialogBiasKnob,&gateKnob,      &glueKnob,  &popKnob,   &ceilingKnob    };
-    juce::Label*  row2Labels[5] = { &dialogBiasLbl, &gateLbl,       &glueLbl,   &popLbl,    &ceilingLbl     };
+    juce::Slider* row2Knobs[5]  = { &dialogBiasKnob,&gateKnob,      &glueKnob,  &variSatKnob,   &ceilingKnob    };
+    juce::Label*  row2Labels[5] = { &dialogBiasLbl, &gateLbl,       &glueLbl,   &variSatLbl,    &ceilingLbl     };
 
     layoutRow (row1Knobs, row1Labels, kKnobAreaY);
     layoutRow (row2Knobs, row2Labels, kKnobAreaY + rowH + kRowGap);
@@ -1891,7 +1891,7 @@ void LivestreamLevelerEditor::applyShowModeLock()
     };
 
     for (auto* s : { &inTrimKnob, &targetKnob, &rangeKnob, &speedKnob, &gateKnob,
-                     &dialogBiasKnob, &depthKnob, &glueKnob, &popKnob, &ceilingKnob })
+                     &dialogBiasKnob, &depthKnob, &glueKnob, &variSatKnob, &ceilingKnob })
         guard (*s);
 
     guard (bypassButton);
@@ -2345,21 +2345,21 @@ void LivestreamLevelerEditor::timerCallback()
     // program. Use 0.20 as the visual ceiling so the meter pegs only on
     // genuinely heavy saturation.
     {
-        const float popLevel = proc.getPopSatLevel();
-        constexpr float kPopGlowCeiling = 0.20f;
-        const float popNorm = juce::jlimit (0.0f, 1.0f, popLevel / kPopGlowCeiling);
-        const float bcMix   = proc.getVariDialogMix();   // 0 = music, 1 = dialog
+        const float variSatLevel = proc.getVariSatLevel();
+        constexpr float kVariSatGlowCeiling = 0.20f;
+        const float variSatNorm = juce::jlimit (0.0f, 1.0f, variSatLevel / kVariSatGlowCeiling);
+        const float bcMix       = proc.getVariDialogMix();   // 0 = music, 1 = dialog
 
-        const bool normChanged = std::abs (popNorm - currentPopGlowNorm) > 0.01f;
-        const bool mixChanged  = std::abs (bcMix   - currentPopGlowMix)  > 0.01f;
+        const bool normChanged = std::abs (variSatNorm - currentVariSatGlowNorm) > 0.01f;
+        const bool mixChanged  = std::abs (bcMix       - currentVariSatGlowMix)  > 0.01f;
         if (normChanged || mixChanged)
         {
-            currentPopGlowNorm = popNorm;
-            currentPopGlowMix  = bcMix;
+            currentVariSatGlowNorm = variSatNorm;
+            currentVariSatGlowMix  = bcMix;
             const auto col = kCol_brandCoral.interpolatedWith (kCol_brandSage, bcMix);
-            popKnob.getProperties().set ("saturationGlow",       popNorm);
-            popKnob.getProperties().set ("saturationGlowColour", col.toString());
-            popKnob.repaint();
+            variSatKnob.getProperties().set ("saturationGlow",       variSatNorm);
+            variSatKnob.getProperties().set ("saturationGlowColour", col.toString());
+            variSatKnob.repaint();
         }
     }
 

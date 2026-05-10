@@ -196,7 +196,7 @@ void LivestreamLevelerProcessor::prepareToPlay (double sampleRate, int blockSize
 {
     leveler.prepare (sampleRate, 2);
     vari   .prepare (sampleRate, 2);
-    pop    .prepare (sampleRate, 2);
+    variSat.prepare (sampleRate, 2);
     limiter.prepare (sampleRate, 2, blockSize);
 
     // Reset detector so a fresh playback session doesn't open with a
@@ -277,7 +277,7 @@ void LivestreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buff
         levelerGrDb.store (0.0f, std::memory_order_relaxed);
         dialogBiasDb.store (0.0f, std::memory_order_relaxed);
         variGrDb   .store (0.0f, std::memory_order_relaxed);
-        popSatLevel.store (0.0f, std::memory_order_relaxed);
+        variSatLevel.store (0.0f, std::memory_order_relaxed);
         limiterGrDb.store (0.0f, std::memory_order_relaxed);
         gateActive .store (false, std::memory_order_relaxed);
         outputPeakDb.store (-100.0f, std::memory_order_relaxed);
@@ -301,7 +301,7 @@ void LivestreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buff
     const float ceiling   = apvts.getRawParameterValue (pCeiling  )->load();
     const float outTrim   = apvts.getRawParameterValue (pOutTrim  )->load();
     const float glueAmt   = apvts.getRawParameterValue (pGlue     )->load();
-    const float popAmt    = apvts.getRawParameterValue (pPop      )->load();
+    const float variSatAmt = apvts.getRawParameterValue (pPop      )->load();
     const bool  vocalRider = apvts.getRawParameterValue (pVocalRider)->load() > 0.5f;
 
     constexpr float ln10over20 = 0.11512925465f;
@@ -380,8 +380,8 @@ void LivestreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buff
     // variDialogMixState is computed — the saturator now lerps drive
     // along the same dbiasNorm axis the Vari Comp uses, so its
     // configuration depends on a value we don't have yet at this point.
-    mkc::dsp::PopSaturator::Params pp;
-    pp.amount     = juce::jlimit (0.0f, 1.0f, popAmt * 0.1f);
+    mkc::dsp::VariSaturator::Params pp;
+    pp.amount     = juce::jlimit (0.0f, 1.0f, variSatAmt * 0.1f);
     pp.targetLufs = target;   // saturation drive scales inversely with target
                               // so relative shaping stays consistent across
                               // LUFS targets (no extra distortion at hot targets)
@@ -521,9 +521,9 @@ void LivestreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buff
     // the comp uses (variDialogMixState), so the saturator gradually
     // backs off as program content shifts toward dialog.
     pp.dbiasNorm = variDialogMixState;
-    pop.setParams (pp);
-    pop.process (io, numSamples);
-    popSatLevel.store (pop.getSatLevel(), std::memory_order_relaxed);
+    variSat.setParams (pp);
+    variSat.process (io, numSamples);
+    variSatLevel.store (variSat.getSatLevel(), std::memory_order_relaxed);
 
     // Output trim before the brickwall so the user can pull headroom.
     if (std::abs (outTrim) > 1.0e-6f)

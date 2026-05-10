@@ -7,7 +7,7 @@
 #include "dsp/AgcLoop.h"
 #include "dsp/VariComp.h"
 #include "dsp/LoudnessMeter.h"
-#include "dsp/PopSaturator.h"
+#include "dsp/VariSaturator.h"
 #include "dsp/TruePeakLimiter.h"
 
 class LivestreamLevelerProcessor final : public juce::AudioProcessor
@@ -48,7 +48,7 @@ public:
     float getDialogBiasDb()  const noexcept { return dialogBiasDb.load (std::memory_order_relaxed); }
     float getVariGrDb()      const noexcept { return variGrDb.load (std::memory_order_relaxed); }
     float getLimiterGrDb()   const noexcept { return limiterGrDb.load (std::memory_order_relaxed); }
-    float getPopSatLevel()   const noexcept { return popSatLevel.load (std::memory_order_relaxed); }
+    float getVariSatLevel()  const noexcept { return variSatLevel.load (std::memory_order_relaxed); }
     float getOutputPeakDb()  const noexcept { return outputPeakDb.load(std::memory_order_relaxed); }
     bool  isGateActive()     const noexcept { return gateActive.load (std::memory_order_relaxed); }
     // 0..1 dialog-modulation amount currently applied to the Vari Comp
@@ -73,7 +73,7 @@ private:
 
     mkc::dsp::AgcLoop         leveler;
     mkc::dsp::VariComp        vari;          // single-path dual-detector + vari-mu RMS (v0.7.2)
-    mkc::dsp::PopSaturator    pop;
+    mkc::dsp::VariSaturator   variSat;
     mkc::dsp::TruePeakLimiter limiter;
     mkc::dsp::LoudnessMeter   momentaryMeter;   // 400 ms — for the bouncing M readout
     mkc::dsp::LoudnessMeter   shortTermMeter;   // 3 s   — for the smoother S readout (and the LUFS bar fill)
@@ -82,7 +82,7 @@ private:
     std::atomic<float> dialogBiasDb {0.0f};
     std::atomic<float> variGrDb     {0.0f};
     std::atomic<float> limiterGrDb  {0.0f};
-    std::atomic<float> popSatLevel  {0.0f};   // Vari Sat residue envelope (linear), drives editor glow
+    std::atomic<float> variSatLevel {0.0f};   // Vari Sat residue envelope (linear), drives editor glow
     std::atomic<float> outputPeakDb {-100.0f};
     std::atomic<bool>  gateActive   {false};
     // Smoothed dialog-modulation amount (dbiasNorm), 0 = music endpoint,

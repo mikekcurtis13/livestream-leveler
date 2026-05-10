@@ -32,10 +32,10 @@ private:
 
     juce::Slider inTrimKnob, targetKnob, rangeKnob, glueKnob;
     juce::Slider dialogBiasKnob, speedKnob, depthKnob, gateKnob, ceilingKnob;
-    juce::Slider popKnob;
+    juce::Slider variSatKnob;
     juce::Label  inTrimLbl,  targetLbl,  rangeLbl, glueLbl;
     juce::Label  dialogBiasLbl, speedLbl, depthLbl, gateLbl, ceilingLbl;
-    juce::Label  popLbl;
+    juce::Label  variSatLbl;
     juce::ToggleButton bypassButton { "Bypass" };
 
     // Show-mode lock — pill in the header that disables knob/button
@@ -81,7 +81,7 @@ private:
     using BAttach = juce::AudioProcessorValueTreeState::ButtonAttachment;
     std::unique_ptr<SAttach> inTrimAtt, targetAtt, rangeAtt, glueAtt;
     std::unique_ptr<SAttach> dialogBiasAtt, speedAtt, depthAtt, gateAtt, ceilingAtt;
-    std::unique_ptr<SAttach> popAtt;
+    std::unique_ptr<SAttach> variSatAtt;
     std::unique_ptr<BAttach> bypassAtt;
     std::unique_ptr<BAttach> vocalRiderAtt;
 
@@ -147,8 +147,8 @@ private:
     // (music) → sage (dialog) at 10 — colour follows the same dbias
     // lerp Vari Comp uses, so the saturation glow flips alongside the
     // comp's GR colour when the system shifts between music and dialog.
-    float currentPopGlowNorm {-1.0f};
-    float currentPopGlowMix  {-1.0f};
+    float currentVariSatGlowNorm {-1.0f};
+    float currentVariSatGlowMix  {-1.0f};
 
     // Input Trim suggestion meter state. EMA of the leveler's GR
     // (signed: + = cut, − = boost), shown as a bidirectional fill on

@@ -27,6 +27,26 @@ plugin collection by Chris Johnson, used under the MIT License:
 
   Copyright (c) Airwindows
   https://github.com/airwindows/airwindows
+  https://www.patreon.com/airwindows
 
 Specifically:
-  - dsp/ButterCompLoop.h adapts the algorithm from ButterComp2
+
+  - dsp/VariComp.h
+      * A/B-flip envelope smoothing pair (alternating-update GR envelopes
+        whose average is the applied gain reduction) — adapted from
+        ButterComp2.
+      * Vari-mu RMS-release coefficient evolution
+          newMuSpd = muSpd - 1 + (drive * adjSpd) / muSpd
+        with bounds [adjSpd, 2*adjSpd] — adapted from Pressure6 /
+        PurestSquish.
+
+  - dsp/VariSaturator.h
+      * 4-tap half-sample interpolator with the (√2 − 1) coefficient,
+        cross-coupled ATA filter pair using the 0.915965594177219
+        attenuation constant, and the residue reconstruction
+        (current + half-step + previous-half) / 1.187 — adapted from
+        Density2's structural skeleton.
+      * Asymmetric sqrt-bend waveshaper of the form
+          x -= x * |x| * (1 ± √|x|) * 0.25
+        with sign-of-x selecting the bend direction — adapted from
+        Tube2's asymmetric stage.
