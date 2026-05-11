@@ -103,19 +103,39 @@ namespace mkc::license
     }
 
     // ── MKCL- (paid v1.0+, asymmetric RSA-2048) ──────────────────────
+    //
+    // Format: MKCL-<SLUG>-<NONCE>-<BASE64_SIGNATURE>
+    //
+    // The nonce makes each issued key a distinct string even when the
+    // same customer buys multiple licenses. Server assigns sequential
+    // nonces per (email, offer) — "01", "02", ... — so an audit query
+    // can reconstruct which purchase produced which key.
+    //
+    // The plugin displays only the slug ("LICENSED / MIKECURTIS"), not
+    // the nonce. Keys are interchangeable across the same customer's
+    // machines (no install lock), so the nonce is bookkeeping rather
+    // than enforcement.
     namespace asymmetric
     {
         constexpr int kModulusBytes = 256;   // RSA-2048
 
-        // PKCS#1 v1.5-style padding wrapped around SHA-256(slug). Layout:
-        //   0x00 0x01 [PS = 0xFF×k] 0x00 [32-byte SHA-256(slug)]
+        // PKCS#1 v1.5-style padding wrapped around SHA-256(slug|nonce).
+        // The `|` separator prevents (slug="AB", nonce="C") from
+        // colliding with (slug="A", nonce="BC"). Layout:
+        //   0x00 0x01 [PS = 0xFF×k] 0x00 [32-byte SHA-256(slug|nonce)]
         // where k = kModulusBytes - 32 - 3. Leading 0x00 ensures the
         // resulting bigint is strictly less than the modulus regardless
         // of the high bit of the hash.
-        inline juce::MemoryBlock padHash (const juce::String& slugStr)
+        inline juce::MemoryBlock padHash (const juce::String& slugStr,
+                                          const juce::String& nonce)
         {
-            const auto utf8 = slugStr.toRawUTF8();
-            const auto hash = juce::SHA256 (utf8, std::strlen (utf8)).getRawData();
+            juce::MemoryBlock msg;
+            const auto slugUtf8  = slugStr.toRawUTF8();
+            const auto nonceUtf8 = nonce.toRawUTF8();
+            msg.append (slugUtf8,  std::strlen (slugUtf8));
+            msg.append ("|", 1);
+            msg.append (nonceUtf8, std::strlen (nonceUtf8));
+            const auto hash = juce::SHA256 (msg.getData(), msg.getSize()).getRawData();
             jassert (hash.getSize() == 32);
 
             juce::MemoryBlock m;
@@ -158,10 +178,11 @@ namespace mkc::license
             return be;
         }
 
-        // Verify a base64-encoded signature against the slug using the
-        // baked-in public key (mkc::rsa::kPublicKeyModulus +
-        // kPublicKeyExponent in RsaPublicKey.h).
-        inline bool verify (const juce::String& slugStr, const juce::String& sigBase64)
+        // Verify a base64-encoded signature against (slug, nonce) using
+        // the baked-in public key.
+        inline bool verify (const juce::String& slugStr,
+                            const juce::String& nonce,
+                            const juce::String& sigBase64)
         {
             if (! mkc::rsa::isPublicKeyConfigured())
                 return false;
@@ -181,17 +202,19 @@ namespace mkc::license
             if (! pub.applyToValue (sigBi))
                 return false;
 
-            // Expected = padHash(slug). Compare big-endian bytes.
-            const auto expected = padHash (slugStr);
+            // Expected = padHash(slug, nonce). Compare big-endian bytes.
+            const auto expected = padHash (slugStr, nonce);
             const auto recovered = toBigEndian (sigBi, (size_t) kModulusBytes);
             return expected.matches (recovered.getData(), recovered.getSize());
         }
 
         // Used only by the keygen CLI + keyserver. Caller holds the
         // private key (the (d, N) pair from JUCE's createKeyPair).
-        inline juce::String sign (const juce::String& slugStr, const juce::RSAKey& privateKey)
+        inline juce::String sign (const juce::String& slugStr,
+                                  const juce::String& nonce,
+                                  const juce::RSAKey& privateKey)
         {
-            auto padded = padHash (slugStr);
+            auto padded = padHash (slugStr, nonce);
             auto bi = fromBigEndian (padded);
             if (! privateKey.applyToValue (bi))
                 return {};
@@ -199,16 +222,27 @@ namespace mkc::license
             return juce::Base64::toBase64 (be.getData(), be.getSize());
         }
 
-        inline juce::String makeKey (const juce::String& name, const juce::RSAKey& privateKey)
+        inline juce::String makeKey (const juce::String& name,
+                                     const juce::String& nonce,
+                                     const juce::RSAKey& privateKey)
         {
             const auto s = slug (name);
-            if (s.isEmpty()) return {};
-            const auto sig = sign (s, privateKey);
+            if (s.isEmpty() || nonce.isEmpty()) return {};
+            const auto sig = sign (s, nonce, privateKey);
             if (sig.isEmpty()) return {};
-            return "MKCL-" + s + "-" + sig;
+            return "MKCL-" + s + "-" + nonce + "-" + sig;
         }
 
-        inline std::optional<juce::String> validate (const juce::String& keyText)
+        // Result holds slug + nonce so the caller can both display the
+        // license-holder's name and audit which purchase the key came
+        // from. The plugin only shows the slug.
+        struct ValidatedKey
+        {
+            juce::String slug;
+            juce::String nonce;
+        };
+
+        inline std::optional<ValidatedKey> validate (const juce::String& keyText)
         {
             // Tolerate whitespace inside the pasted key — the email may
             // wrap the base64 signature across lines. Strip all spaces
@@ -220,33 +254,42 @@ namespace mkc::license
 
             const auto trimmed = compact.trim();
 
-            // The prefix is case-sensitive (the slug needs to round-trip
-            // correctly), but base64 is case-sensitive too, so don't
-            // upper-case the whole thing — only the prefix probe.
+            // Probe prefix case-insensitively; the rest of the key is
+            // case-sensitive (slug uppercase A-Z0-9, base64 mixed-case).
             if (! trimmed.toUpperCase().startsWith ("MKCL-"))
                 return {};
 
+            // Layout: MKCL-<SLUG>-<NONCE>-<BASE64SIG>
+            // Slug and nonce are A-Z0-9 only (no dashes); base64 has no
+            // dashes either, so find the first two dashes after the
+            // prefix to split.
             const auto rest = trimmed.substring (5);
-            const auto dash = rest.indexOfChar ('-');   // first '-' since base64 has no '-'
-            if (dash < 1)
+            const auto d1   = rest.indexOfChar ('-');
+            if (d1 < 1) return {};
+
+            const auto slugPart  = rest.substring (0, d1).toUpperCase();
+            const auto afterSlug = rest.substring (d1 + 1);
+            const auto d2        = afterSlug.indexOfChar ('-');
+            if (d2 < 1) return {};
+
+            const auto noncePart = afterSlug.substring (0, d2).toUpperCase();
+            const auto sigPart   = afterSlug.substring (d2 + 1);
+
+            if (! verify (slugPart, noncePart, sigPart))
                 return {};
 
-            const auto slugPart = rest.substring (0, dash).toUpperCase();
-            const auto sigPart  = rest.substring (dash + 1);
-
-            if (! verify (slugPart, sigPart))
-                return {};
-
-            return slugPart;
+            return ValidatedKey { slugPart, noncePart };
         }
     }
 
     // ── Unified entry points ─────────────────────────────────────────
 
     // Validate against either scheme. Returns the slug on success.
+    // Callers that need the nonce (e.g. for auditing which purchase a
+    // key came from) can use asymmetric::validate directly.
     inline std::optional<juce::String> validate (const juce::String& keyText)
     {
-        if (auto s = asymmetric::validate (keyText))  return s;
+        if (auto r = asymmetric::validate (keyText))  return r->slug;
         if (auto s = symmetric ::validate (keyText))  return s;
         return {};
     }

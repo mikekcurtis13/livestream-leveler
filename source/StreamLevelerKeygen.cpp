@@ -18,6 +18,7 @@ int main (int argc, char** argv)
     bool paid = false;
     bool verifyAfter = false;
     juce::String name;
+    juce::String nonce = "01";   // default first-purchase nonce
     juce::File   privateFile;
 
     auto defaultPrivate = juce::File::getSpecialLocation (juce::File::userHomeDirectory)
@@ -38,6 +39,10 @@ int main (int argc, char** argv)
         else if (arg.startsWith ("--private-key="))
         {
             privateFile = juce::File (arg.fromFirstOccurrenceOf ("=", false, false));
+        }
+        else if (arg.startsWith ("--nonce="))
+        {
+            nonce = arg.fromFirstOccurrenceOf ("=", false, false).toUpperCase();
         }
         else if (name.isEmpty())
         {
@@ -89,7 +94,7 @@ int main (int argc, char** argv)
         return 3;
     }
 
-    const auto key = mkc::license::asymmetric::makeKey (name, privateKey);
+    const auto key = mkc::license::asymmetric::makeKey (name, nonce, privateKey);
     if (key.isEmpty())
     {
         std::cerr << "error: signing failed.\n";
