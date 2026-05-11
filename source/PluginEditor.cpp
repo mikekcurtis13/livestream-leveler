@@ -48,11 +48,12 @@ namespace
     constexpr int kHeaderBtnGap  = 10;
     constexpr int kShowModeBtnW  = 70;
 
-    // Preset combobox — placeholder UI, centered horizontally in the
-    // header. Width chosen to leave a clear gap between the title /
-    // version string on the left and the Show Mode pill on the right
-    // even in standalone (with audio-I/O visible).
-    constexpr int kPresetW = 270;
+    // Preset bar — sits in the header, anchored to the right side just
+    // left of the logo + right-stack. Width tuned to fit the longest
+    // factory name ("Broadcast -24 Dialnorm") plus the dropdown arrow.
+    // Smaller than v0.7.5's 270 px to leave room for the One Knob pill
+    // in the right stack without clashing with the mkc logo.
+    constexpr int kPresetW = 200;
     constexpr int kPresetH = 28;
 
     constexpr int kMeterPanelX  = 14;
@@ -484,7 +485,7 @@ namespace
             if (props.contains ("trimGrEma"))
             {
                 constexpr float kEmaScaleDb = 6.0f;     // ±6 dB visible
-                constexpr float kWindowDb   = 2.0f;     // ±2 dB sage window
+                constexpr float kWindowDb   = 3.0f;     // 0..+3 dB sage sweet spot
                 const float windowFrac = kWindowDb / kEmaScaleDb;
 
                 const float emaDb   = (float) (double) props["trimGrEma"];
@@ -500,6 +501,29 @@ namespace
                                          ringStartA, ringEndA, true);
                     g.setColour (juce::Colour::fromFloatRGBA (1.0f, 1.0f, 1.0f, 0.05f));
                     g.strokePath (track, juce::PathStrokeType (4.0f,
+                                                                juce::PathStrokeType::curved,
+                                                                juce::PathStrokeType::rounded));
+                }
+
+                // Sweet-spot wash — sage arc segment from 0 dB to +2 dB
+                // (positive GR = AGC cutting, i.e. input is hot enough
+                // that the leveler is bringing it down a touch). Drawn
+                // BEHIND the live cream fill so when the user lands in
+                // the sweet spot the cream sits on top of sage and the
+                // overlap reads as "you're in the green zone."
+                //
+                // Asymmetric on purpose — we want users to err loud
+                // rather than quiet. Quiet inputs leave the AGC
+                // reaching for boost it doesn't have; loud inputs land
+                // the leveler in its happy comfortable cut range.
+                {
+                    const float sweetStartA = ringCentreA;
+                    const float sweetEndA   = ringCentreA + windowFrac * halfSweep;
+                    juce::Path sweet;
+                    sweet.addCentredArc (cx, cy, ringR, ringR, 0.0f,
+                                         sweetStartA, sweetEndA, true);
+                    g.setColour (kCol_brandSage.withAlpha (0.45f));
+                    g.strokePath (sweet, juce::PathStrokeType (6.0f,
                                                                 juce::PathStrokeType::curved,
                                                                 juce::PathStrokeType::rounded));
                 }
@@ -535,9 +559,11 @@ namespace
                     g.drawLine (ax, ay, bx, by, trimTickStroke);
                 };
 
+                // Sweet-spot end caps: coral 0 dB tick (the floor of
+                // the sweet spot) and a sage +2 dB tick (its ceiling).
+                // Symmetric ±2 marks were retired with the asymmetric
+                // wash — the −2 side isn't a target anymore.
                 drawTick (ringCentreA + windowFrac * halfSweep,
-                          kCol_brandSage.withAlpha (0.9f));
-                drawTick (ringCentreA - windowFrac * halfSweep,
                           kCol_brandSage.withAlpha (0.9f));
                 drawTick (ringCentreA, kCol_brandCoral.withAlpha (0.9f));
             }
@@ -892,30 +918,28 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     };
     addAndMakeVisible (showModeButton);
 
-    // Detail toggle — pill in the header. OFF (default) = one-knob
-    // mode; ON = all knobs + preset bar visible. Sage to read as a
-    // third category alongside coral Bypass and teal Lock. Wired
-    // straight to the APVTS oneKnobMode param via a ButtonAttachment
-    // (inverted), so the host can automate / save the state.
+    // One-knob toggle — pill in the header. ENGAGED (default) =
+    // one-knob mode; UNLIT = all knobs + preset bar visible. Sage to
+    // read as a third category alongside coral Bypass and teal Lock.
     detailButton.setColour (juce::TextButton::buttonOnColourId, kCol_brandSage);
     detailButton.onClick = [this]
     {
-        // The toggle's "on" state means DETAIL is engaged = one-knob OFF.
-        const bool detailOn = detailButton.getToggleState();
-        if (detailOn)
+        // JUCE has already flipped the toggle state on click. Read
+        // the post-click state: TRUE means the user just engaged
+        // one-knob mode (and we need to confirm the param reset);
+        // FALSE means they just left it (no confirm needed — knobs
+        // appear at their current values, which were defaults).
+        const bool wantsOneKnob = detailButton.getToggleState();
+        if (wantsOneKnob)
         {
-            // OFF→ON for detail (= leaving one-knob mode): no prompt
-            // needed, the user just sees the knobs at their current
-            // (default) values.
-            proc.apvts.getParameter ("oneKnobMode")->setValueNotifyingHost (0.0f);
+            // Snap visual back to "off" until the user confirms;
+            // promptEnterOneKnobMode restores it on confirm.
+            detailButton.setToggleState (false, juce::dontSendNotification);
+            promptEnterOneKnobMode();
         }
         else
         {
-            // ON→OFF for detail (= going BACK to one-knob): all params
-            // will be wiped to factory defaults. Confirm first; if the
-            // user cancels, snap the button back to engaged.
-            detailButton.setToggleState (true, juce::dontSendNotification);
-            promptEnterOneKnobMode();
+            proc.apvts.getParameter ("oneKnobMode")->setValueNotifyingHost (0.0f);
         }
     };
     addAndMakeVisible (detailButton);
@@ -1637,43 +1661,101 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
             g.fillRect (juce::Rectangle<float> (sLeft, sTop, 1.0f, sH));
             g.fillRect (juce::Rectangle<float> (sLeft + sWidth - 1.0f, sTop, 1.0f, sH));
 
-            constexpr int kStride  = 2;
-            constexpr int kNumCols = kGrHistorySize / kStride;
-            const float colW       = sWidth / (float) kNumCols;
-            const float w          = std::max (2.0f, colW);
-            const auto  sageBody   = kCol_brandSage .withAlpha (0.32f);
-            const auto  coralBody  = kCol_brandCoral.withAlpha (0.32f);
-            for (int i = 0; i < kGrHistorySize; i += kStride)
-            {
-                const int   srcIdx0 = (grHistoryIdx + i)     % kGrHistorySize;
-                const int   srcIdx1 = (grHistoryIdx + i + 1) % kGrHistorySize;
-                const float a = grHistory[(size_t) srcIdx0];
-                const float b = grHistory[(size_t) srcIdx1];
-                const float gr = (std::abs (a) >= std::abs (b)) ? a : b;
-                if (std::abs (gr) < 0.05f) continue;
+            // Smooth fill — one stride-1 polyline traced over every
+            // sample in grHistory, separately above the midline for
+            // boost (sage) and below for cut (coral). Looks fluid even
+            // at this width, where the discrete-column renderer that
+            // the small sparkline uses would read as chunky.
+            const float dx = sWidth / (float) (kGrHistorySize - 1);
 
-                const float x = sLeft + (float) (i / kStride) * colW;
+            auto rawAt = [&] (int i) -> float
+            {
+                const int idx = (grHistoryIdx + i) % kGrHistorySize;
+                return grHistory[(size_t) idx];
+            };
+
+            // Smooth across each sample's two neighbours with a
+            // binomial [1, 2, 1] / 4 kernel. The audio thread updates
+            // grHistory at 30 Hz, and adjacent samples sometimes jump
+            // enough to look like a staircase when stretched across
+            // this wide panel; smoothing roughly halves the visible
+            // step amplitude while preserving the curve's overall
+            // shape and any sustained peak/trough.
+            auto sampleAt = [&] (int i) -> float
+            {
+                const int prev = std::max (0, i - 1);
+                const int next = std::min (kGrHistorySize - 1, i + 1);
+                return (rawAt (prev) + 2.0f * rawAt (i) + rawAt (next)) * 0.25f;
+            };
+
+            // Cut area (positive GR, below midline, coral).
+            juce::Path cutFill;
+            cutFill.startNewSubPath (sLeft, sMid);
+            for (int i = 0; i < kGrHistorySize; ++i)
+            {
+                const float gr   = sampleAt (i);
+                const float clamped = std::max (gr, 0.0f);
+                const float h    = std::min (clamped / kMaxCutDb, 1.0f) * sHalf;
+                cutFill.lineTo (sLeft + (float) i * dx, sMid + h);
+            }
+            cutFill.lineTo (sLeft + sWidth, sMid);
+            cutFill.closeSubPath();
+            g.setColour (kCol_brandCoral.withAlpha (0.32f));
+            g.fillPath (cutFill);
+
+            // Boost area (negative GR, above midline, sage).
+            juce::Path boostFill;
+            boostFill.startNewSubPath (sLeft, sMid);
+            for (int i = 0; i < kGrHistorySize; ++i)
+            {
+                const float gr   = sampleAt (i);
+                const float clamped = std::min (gr, 0.0f);
+                const float h    = std::min (-clamped / kMaxBoostDb, 1.0f) * sHalf;
+                boostFill.lineTo (sLeft + (float) i * dx, sMid - h);
+            }
+            boostFill.lineTo (sLeft + sWidth, sMid);
+            boostFill.closeSubPath();
+            g.setColour (kCol_brandSage.withAlpha (0.32f));
+            g.fillPath (boostFill);
+
+            // Saturated outline along each curve's outer edge — the
+            // visual "rim" the small sparkline gets from its per-column
+            // tip rectangles.
+            // Rim outline. Each side ((cut, boost)) gets its own path
+            // with explicit subpath bookkeeping so zero-crossings don't
+            // accidentally draw a straight line through the midline.
+            juce::Path cutEdge, boostEdge;
+            bool cutActive = false, boostActive = false;
+            for (int i = 0; i < kGrHistorySize; ++i)
+            {
+                const float gr  = sampleAt (i);
+                const float x   = sLeft + (float) i * dx;
                 if (gr > 0.0f)
                 {
                     const float h = std::min (gr / kMaxCutDb, 1.0f) * sHalf;
-                    g.setColour (coralBody);
-                    g.fillRect (juce::Rectangle<float> (x, sMid, w, h));
-                    g.setColour (kCol_brandCoral);
-                    g.fillRect (juce::Rectangle<float> (x, sMid + h - 1.0f, w, 1.0f));
+                    if (! cutActive) { cutEdge.startNewSubPath (x, sMid + h); cutActive = true; }
+                    else             cutEdge.lineTo (x, sMid + h);
+                    boostActive = false;
+                }
+                else if (gr < 0.0f)
+                {
+                    const float h = std::min (-gr / kMaxBoostDb, 1.0f) * sHalf;
+                    if (! boostActive) { boostEdge.startNewSubPath (x, sMid - h); boostActive = true; }
+                    else               boostEdge.lineTo (x, sMid - h);
+                    cutActive = false;
                 }
                 else
                 {
-                    const float h = std::min (-gr / kMaxBoostDb, 1.0f) * sHalf;
-                    g.setColour (sageBody);
-                    g.fillRect (juce::Rectangle<float> (x, sMid - h, w, h));
-                    g.setColour (kCol_brandSage);
-                    g.fillRect (juce::Rectangle<float> (x, sMid - h, w, 1.0f));
+                    cutActive   = false;
+                    boostActive = false;
                 }
             }
+            g.setColour (kCol_brandCoral);
+            g.strokePath (cutEdge, juce::PathStrokeType (1.0f));
+            g.setColour (kCol_brandSage);
+            g.strokePath (boostEdge, juce::PathStrokeType (1.0f));
 
-            // Subtle scale hints — "+15 / 0 / −24" tucked at the right
-            // edge so the user knows what the limits represent without
-            // dominating the panel.
+            // Subtle scale hints tucked at the right edge.
             g.setColour (kCol_brandCream.withAlpha (0.40f));
             g.setFont (sansFontMedium (10.0f));
             const auto labelArea = juce::Rectangle<int> ((int) (sLeft + sWidth - 36),
@@ -2027,9 +2109,19 @@ void LivestreamLevelerEditor::resized()
     showModeButton.setBounds (lockX,    btnY, kShowModeBtnW, kHeaderBtnH);
     detailButton  .setBounds (detailX,  btnY, kDetailBtnW,   kHeaderBtnH);
 
-    // Preset bar — centered horizontally in the window, vertically
-    // centered in the header.
-    presetBar.setBounds ((kWinW - kPresetW) / 2,
+    // Preset bar — anchored to the right side just left of the mkc
+    // logo (whose own X is computed inside paint() from rightStackW).
+    // Centered placement collided with the logo once we added the One
+    // Knob pill to the right stack; this guarantees a fixed gap
+    // regardless of right-stack width.
+    constexpr int kLogoApproxW = 80;
+    constexpr int kPresetLogoGap = 10;
+    const int rightStackTotalW = audioIoButton.isVisible()
+        ? (kHeaderBtnW * 2 + kShowModeBtnW + kDetailBtnW + kHeaderBtnGap * 3)
+        : (kHeaderBtnW     + kShowModeBtnW + kDetailBtnW + kHeaderBtnGap * 2);
+    const int logoLeftX  = kWinW - kPadX - rightStackTotalW - 12 - kLogoApproxW;
+    const int presetEndX = logoLeftX - kPresetLogoGap;
+    presetBar.setBounds (presetEndX - kPresetW,
                          (kHeaderH - kPresetH) / 2,
                          kPresetW, kPresetH);
 }
@@ -2070,9 +2162,9 @@ void LivestreamLevelerEditor::applyOneKnobMode (bool oneKnob)
 {
     currentOneKnobMode = oneKnob;
 
-    // Detail toggle reflects the inverse — engaged means we're showing
-    // detail = NOT one-knob.
-    detailButton.setToggleState (! oneKnob, juce::dontSendNotification);
+    // One Knob toggle visual = same boolean as the mode itself: lit
+    // means one-knob mode is active.
+    detailButton.setToggleState (oneKnob, juce::dontSendNotification);
 
     // Knobs / labels / mode pills — everything except Input Trim is
     // hidden when one-knob mode is on.
@@ -2145,8 +2237,8 @@ void LivestreamLevelerEditor::promptEnterOneKnobMode()
         {
             if (r != 1)
             {
-                // User cancelled — Detail stays engaged.
-                detailButton.setToggleState (true, juce::dontSendNotification);
+                // User cancelled — knobs stay visible, button stays unlit.
+                detailButton.setToggleState (false, juce::dontSendNotification);
                 return;
             }
             resetParamsToDefaults();
@@ -2351,6 +2443,14 @@ void LivestreamLevelerEditor::promptDelete()
 
 void LivestreamLevelerEditor::mouseMove (const juce::MouseEvent& e)
 {
+    // In one-knob (or locked) mode the markers aren't draggable, so
+    // don't hint that they are.
+    if (currentOneKnobMode || showModeLocked)
+    {
+        setMouseCursor (juce::MouseCursor::NormalCursor);
+        return;
+    }
+
     const auto p = e.position;
     const auto tArea = markerHitArea ((float) kTargetMarkerCx, lufsToY (currentTargetLufs));
     const auto gArea = markerHitArea ((float) kGateMarkerCx,   lufsToY (currentGateLufs));
@@ -2364,6 +2464,13 @@ void LivestreamLevelerEditor::mouseMove (const juce::MouseEvent& e)
 void LivestreamLevelerEditor::mouseDown (const juce::MouseEvent& e)
 {
     if (showModeLocked) return;
+
+    // One-knob mode locks every adjustable param except Input Trim
+    // (knob) and the demo / activation flow. The Target and Gate
+    // markers on the LUFS bar are also "params" — gate them too so
+    // the only thing a one-knob user can change is the Input Trim
+    // knob itself.
+    if (currentOneKnobMode) return;
 
     const auto p = e.position;
     const float ty = lufsToY (currentTargetLufs);

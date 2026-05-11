@@ -57,7 +57,7 @@ private:
     // tweaking. Toggling ON again prompts the user that all params
     // will reset to factory defaults, since one-knob mode promises
     // "default settings under the hood."
-    juce::ToggleButton detailButton { "Detail" };
+    juce::ToggleButton detailButton { "One Knob" };
     bool               currentOneKnobMode { true };   // cached for change detection
     void               applyOneKnobMode (bool oneKnob);
     void               promptEnterOneKnobMode();
