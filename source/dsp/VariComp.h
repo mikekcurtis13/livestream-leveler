@@ -24,8 +24,8 @@ namespace mkc::dsp
 // and "Vocal Bus – Tight" (dialog endpoint), validated by ear against
 // real program. Borrowed concepts: dual-detector sidechain (Kotelnikov),
 // crest-adaptive blend (Kotelnikov), A/B flip envelope smoothing
-// (ButterComp2). The vari-mu RMS coefficient evolution from PurestSquish
-// /Pressure6 is a v0.7.x candidate, not in this skeleton.
+// (Airwindows ButterComp2), vari-mu RMS-release coefficient evolution
+// (Airwindows Pressure6 / PurestSquish — see process() loop).
 //
 // **Threshold is target-relative.** thrDb = targetLufs + thrOffsetDb.
 // v0.6's absolute thresholds were tuned at the default −14 LUFS target;
