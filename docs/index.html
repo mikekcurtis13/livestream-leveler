@@ -259,7 +259,7 @@
 <main>
 
 <header>
-  <h1>Livestream Leveler<span class="tag">BETA · v0.7.5</span></h1>
+  <h1>Livestream Leveler<span class="tag">BETA · v0.7.6</span></h1>
   <p>Bumper-bowling for stream feeds. Holds the loudness target without mangling tone.</p>
   <p style="margin-top:10px;font-size:15px;">Built for live stream feeds across the spectrum — church services, corporate keynotes and conferences, sports broadcasts, and large-format productions like the Sphere. Anywhere a single bus has to balance presenters, music, and unpredictable transitions for a stream listener who isn't in the room.</p>
   <p style="margin-top:10px;font-size:15px;">AGC catches long-term drift. Vari Vibe is a coupled comp + saturator pair whose detector parameters and harmonic palette modulate together between a music character and a dialog character based on what the leveler hears. The true-peak limiter catches whatever slips past. <strong>Four stages, one signal chain.</strong></p>
@@ -277,6 +277,7 @@
   <li>Open the <strong>.dmg</strong> I sent you and run the installer inside. It puts AU and VST3 in the standard system locations and (optionally) a Standalone app in <code>/Applications</code>.</li>
   <li>Restart your DAW or rescan plugins. Livestream Leveler shows up under <strong>Michael Curtis</strong>.</li>
   <li>On first launch you'll see an activation overlay — paste your tester key (<code>SLVL-…</code>) and hit Enter. Activation sticks per machine across every plugin instance and project.</li>
+  <li><strong>New in v0.7.6:</strong> the plugin boots in <strong>One Knob mode</strong> — only Input Trim is shown, every other knob is parked at factory defaults under the hood, and the right side is a big <em>Gain Activity</em> spark trace so you can see what the AGC is doing. The defaults sound great on most program; if you want to tweak, toggle the <strong>ONE KNOB</strong> pill in the header to reveal the full control set.</li>
 </ol>
 
 <div class="callout teal">
@@ -287,12 +288,26 @@
   <p><strong>Color story.</strong> <span style="color:var(--tan)">Tan</span> = the framing colour for almost every knob (Input Trim, Target LUFS, Range, Pull, Speed, Vari Comp, Vari Sat, True Peak). The outer arc is neutral; live data lives on the inner ring. <span style="color:var(--sage)">Sage</span> = thresholds, landmarks, and dialog-side activity (Gate outer arc and dialog-bias marker, Dialog Bias outer arc, in-window ticks on the trim suggestion meter, "boost" half of the AGC fill). <span style="color:var(--coral)">Coral</span> = live effort and "cut" activity (motion glows on Speed and Pull while the AGC is cutting, the Vari Sat saturation glow when in music mode, the centred 0 dB tick on the trim suggestion meter, peak indicators). Inner discs do most of the storytelling: bidirectional GR fills on Range and Pull, peak-hold trails on Vari Comp, motion glows on Speed, dialog spectrum tilt on Vari Sat. Watch the inner discs — they tell you what the plugin is actually doing right now.</p>
 </div>
 
+<h2><span class="accent"></span>One Knob mode</h2>
+
+<p>New in v0.7.6. The plugin boots with the <strong>ONE KNOB</strong> pill engaged in the header — every parameter except Input Trim is parked at the factory defaults and hidden, and the right side of the editor becomes a single large <em>Gain Activity</em> spark trace showing what the AGC has been doing over the last 8 seconds.</p>
+
+<p>This is the recommended starting place. The defaults are tuned to sound great on most live program; for the majority of broadcasts the only adjustment that matters is the one anchor — landing Input Trim so the AGC has the right range to work in. Watch the Gain Activity panel: short coral excursions = the AGC catching loud moments, brief sage excursions = the AGC lifting quiet ones, a long flat line = the trim is right and the chain is happy.</p>
+
+<p>Toggle the <strong>ONE KNOB</strong> pill off to reveal the full editor — all nine knobs, Vari Mode / Vocal Rider pills, and the preset selector come back. Toggling it back on prompts before resetting every parameter to factory defaults, because the promise of One Knob mode is "the defaults are what's under the hood."</p>
+
+<div class="callout sage">
+  <p><strong>What's still adjustable in One Knob mode:</strong> Input Trim (the one knob), Bypass, the Show-mode Lock, Audio I/O (standalone only). The Target and Gate markers on the LUFS bar are locked down so the underlying defaults stay defaults.</p>
+</div>
+
 <h2><span class="accent"></span>Set the plugin up to succeed</h2>
+
+<p>Most testers won't need to leave One Knob mode. If you do — toggle the pill off and the rest of this guide is your map.</p>
 
 <p>Livestream Leveler is bumper bowling — it keeps things from going off the edges, but it's not a fix-everything. The engineer's job is to deliver a stream-ready feed; the plugin's job is to catch the edges. Two anchors get you there:</p>
 
 <ol>
-  <li><strong>Anchor on the loudest sustained content at show level.</strong> While the program is playing its loudest, most spectrally complete moment — a full-energy chorus, a hyped crowd swell at a sporting event, the climax of a keynote video, a peak musical cue at the Sphere — adjust <strong>Input Trim</strong> until the LUFS-S reading sits at Target. Then watch the trim-suggestion meter on the Input Trim knob's inner ring (new in v0.7.5) — if the cream fill is hanging out in either coloured half, slide trim to centre it inside the sage ±2 dB window. That's your ceiling; everything quieter falls naturally into the AGC's range.</li>
+  <li><strong>Anchor on the loudest sustained content at show level.</strong> While the program is playing its loudest, most spectrally complete moment — a full-energy chorus, a hyped crowd swell at a sporting event, the climax of a keynote video, a peak musical cue at the Sphere — adjust <strong>Input Trim</strong> until the LUFS-S reading sits at Target. Watch the trim-suggestion meter on the Input Trim knob's inner ring — the goal is to land the cream fill inside the <strong>sage sweet-spot arc that runs from 0 to +3 dB</strong>. Updated in v0.7.6: the sweet spot is asymmetric on purpose, biased toward the AGC doing a touch of cutting rather than reaching for boost it doesn't have. Land slightly hot; quieter sources fall naturally into the AGC's range from there.</li>
   <li><strong>Place dialog with the desk's variable mix send.</strong> When the presenter speaks — pastor, host, MC, broadcaster, keynote speaker — use the variable send that drives their mic into the stream bus to land dialog at the dashed teal <strong>DBIAS</strong> line on the LUFS meter (sitting <code>Target − Dialog Bias</code> LU below Target — at the defaults that's <code>−21 LUFS</code>). This is the stream listener's perceptual home for spoken word.</li>
 </ol>
 
@@ -311,7 +326,7 @@
   </div>
   <div class="body">
     <p>Static gain at the front of the chain. Lands the program in the AGC's working range before fine-tuning takes over.</p>
-    <p><strong>Trim suggestion meter (new in v0.7.5).</strong> The knob's inner ring carries a bidirectional GR-EMA meter centred at 12 o'clock — coral tick at 0 dB (your aim point: AGC doing nothing), sage ticks at ±2 dB marking the "in window" zone. The cream fill walks clockwise into the boost half when the AGC is averaging negative GR (input is quiet), counter-clockwise into the cut half when averaging positive (input is hot). Drag Input Trim until the fill collapses inside the two sage ticks and the AGC settles near zero. Visible scale is ±6 dB on a 3 s EMA, gate-aware (frozen during silence so the meter doesn't drift toward zero).</p>
+    <p><strong>Trim suggestion meter.</strong> The knob's inner ring carries a bidirectional GR-EMA meter centred at 12 o'clock. <em>Updated in v0.7.6:</em> the indicator is now asymmetric — a sage <strong>sweet-spot arc + tick from 0 to +3 dB</strong>, with the coral 0 dB tick still marking centre. Land the cream EMA fill inside that sage zone (AGC averaging a touch of cut) rather than the unmarked boost side. The rationale: quiet inputs leave the AGC reaching for boost it doesn't have, while slightly-hot inputs land in the leveler's comfortable cut range and translate cleanly. Visible scale is ±6 dB on a 3 s EMA, gate-aware (frozen during silence so the meter doesn't drift toward zero).</p>
   </div>
 </div>
 
@@ -548,15 +563,19 @@
     <div class="name">Preset selector</div>
   </div>
   <div class="body">
-    <p>Centred dropdown in the header. Placeholder for v0.7.5 — only ships <code>Default</code>. Real factory presets land once the DSP is fully settled. Reservation is in place so the layout doesn't shift when presets arrive.</p>
+    <p>Dropdown anchored just left of the mkc logo in the header. <em>New in v0.7.6:</em> the real factory bank ships — <code>Start Here</code>, <code>Andy's Dialog Bus</code>, <code>Broadcast -24 Dialnorm</code>, and <code>LOUD AND PROUD</code>. Visible only when One Knob mode is off. The menu also exposes <strong>Save As…</strong>, <strong>Rename…</strong>, and <strong>Delete</strong> for user presets, plus a <em>Reveal User Presets Folder</em> shortcut. User presets live at <code>~/Library/Audio/Presets/Michael Curtis/Livestream Leveler/</code> as plain <code>.preset</code> XML files (so you can share them with colleagues by attaching the file to an email).</p>
   </div>
 </div>
 
 <h2><span class="accent"></span>Activation, expiration, and reporting bugs</h2>
 
-<p><strong>Activation is per machine.</strong> Once you enter your key, every plugin instance and every project picks it up automatically — stored at <code>~/Library/Application Support/StreamLeveler/license.key</code>.</p>
+<p><strong>Activation is per machine.</strong> Once you enter your key, every plugin instance and every project picks it up automatically — stored at <code>~/Library/Application Support/StreamLeveler/license.key</code>. Your existing <code>SLVL-…</code> beta keys keep working in v0.7.6.</p>
 
 <p><strong>Beta builds expire.</strong> When the deadline passes you'll see an "expired" overlay and audio will pass through unprocessed — the plugin will never go silent on a live stream feed. I'll send a new build before each expiry.</p>
+
+<p><strong>Demo mode (new in v0.7.6).</strong> If the plugin is opened without a key, it now runs the full chain for 30 minutes per session (a coral <code>DEMO / MM:SS REMAINING</code> readout appears under the title), then reverts to passthrough until activated. Live feeds stay alive either way; unactivated demo users just stop getting the leveler's processing after the timer expires.</p>
+
+<p><strong>About v1.0 licensing.</strong> A second key format (<code>MKCL-…</code>, asymmetric RSA-signed, no expiration) is staged in this build for the public launch. It doesn't affect beta testers — keep using your <code>SLVL-…</code> key. The paid-key plumbing is sitting dormant until launch.</p>
 
 <p><strong>Found something weird?</strong> Email <a href="mailto:michael@producedbymkc.com">michael@producedbymkc.com</a> with:</p>
 <ul>
