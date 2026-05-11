@@ -228,6 +228,11 @@ private:
     // without a DAW restart.
     int  betaCheckCounter  { 0 };
 
+    // Last "remaining demo seconds" value we rendered. -1 sentinel so
+    // the first valid tick always paints, then we only repaint when
+    // the displayed MM:SS changes (once per second).
+    int  lastDemoSecShown  { -1 };
+
     BetaOverlay         overlay;
     BetaOverlay::Mode   lastOverlayMode { BetaOverlay::Mode::Hidden };
     juce::String        lastTesterName;

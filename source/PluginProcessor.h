@@ -63,7 +63,20 @@ public:
     bool         isLicensed()    const noexcept { return licensed.load (std::memory_order_relaxed); }
     juce::String getTesterName() const;
     bool         tryActivate (const juce::String& enteredKey);  // returns true on accept; persists to disk
-    bool         shouldPassthrough() const noexcept { return isBetaExpired() || ! isLicensed(); }
+
+    // Per-instance 30-minute demo. The chain processes normally for
+    // the first 30 minutes after the plugin is instantiated, then
+    // reverts to passthrough — input passes through unchanged so a
+    // live stream feed never goes silent on a demo user. Resets
+    // whenever the plugin is reinserted. Licensed users skip the
+    // demo machinery entirely.
+    static constexpr juce::int64 kDemoDurationMs = 30 * 60 * 1000;
+    juce::int64 getDemoRemainingMs() const noexcept;   // 0 if expired, kDemoDurationMs if just started
+    bool        isDemoExpired()      const noexcept;
+    bool        shouldPassthrough()  const noexcept
+    {
+        return isBetaExpired() || (! isLicensed() && isDemoExpired());
+    }
 
     static juce::File getLicenseFile();
 
@@ -109,6 +122,12 @@ private:
     float              busCompLfBaselineDb   {-50.0f}; // slow EMA of LP block peak
     std::atomic<bool>  betaExpired  {false};
     std::atomic<bool>  licensed     {false};
+
+    // Wall-clock moment this plugin instance was constructed. Used to
+    // gate the demo timer. juce::Time::currentTimeMillis() is a fast
+    // gettimeofday() on macOS so we can re-read it per audio block
+    // without measurable cost.
+    juce::int64 instanceStartMs { 0 };
 
     // Read on the audio thread when audio passthrough is needed (rare); read
     // on the message thread by the editor for the header welcome line.

@@ -34,6 +34,7 @@ LivestreamLevelerProcessor::LivestreamLevelerProcessor()
         .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "params", createLayout())
 {
+    instanceStartMs = juce::Time::currentTimeMillis();
     refreshBetaExpiration();
 
     // License is machine-global, not per-project — held in
@@ -65,6 +66,18 @@ juce::String LivestreamLevelerProcessor::getTesterName() const
 {
     // Snapshot a stable copy. Caller is on the message thread (editor).
     return testerName;
+}
+
+juce::int64 LivestreamLevelerProcessor::getDemoRemainingMs() const noexcept
+{
+    const auto elapsed = juce::Time::currentTimeMillis() - instanceStartMs;
+    if (elapsed >= kDemoDurationMs) return 0;
+    return kDemoDurationMs - elapsed;
+}
+
+bool LivestreamLevelerProcessor::isDemoExpired() const noexcept
+{
+    return (juce::Time::currentTimeMillis() - instanceStartMs) >= kDemoDurationMs;
 }
 
 bool LivestreamLevelerProcessor::tryActivate (const juce::String& enteredKey)
@@ -248,11 +261,14 @@ void LivestreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buff
     if (numSamples == 0 || buffer.getNumChannels() < 2)
         return;
 
-    // Beta expired or not yet activated: route the latency-matched dry to
-    // the output and bail. Detectors stay cold; the editor draws the
-    // appropriate overlay on top.
+    // Reasons to revert to passthrough:
+    //   - Beta build past its hardcoded expiration date.
+    //   - Unlicensed AND past the 30-minute demo window (per-instance).
+    // Licensed users skip both branches; unlicensed users get the full
+    // chain for the first 30 minutes after the plugin was inserted so
+    // they can hear what it does on real program before activating.
     if (betaExpired.load (std::memory_order_relaxed)
-     || ! licensed   .load (std::memory_order_relaxed))
+     || (! licensed.load (std::memory_order_relaxed) && isDemoExpired()))
     {
         if (dryScratch.getNumSamples() < numSamples)
             dryScratch.setSize (2, numSamples, false, false, true);

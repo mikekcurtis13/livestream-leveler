@@ -14,27 +14,36 @@ namespace
     const auto kCol_dimText    = kCol_brandCream.withAlpha (0.42f);
     const auto kCol_midText    = kCol_brandCream.withAlpha (0.65f);
 
-    constexpr int kCardW = 520;
-    constexpr int kCardH = 260;
+    // Bumped from 520x260 to fit a multi-line key input. MKCL- (paid)
+    // keys are ~340 base64 chars and need to wrap across a few lines;
+    // SLVL- (beta) keys still fit on one line.
+    constexpr int kCardW = 560;
+    constexpr int kCardH = 320;
 }
 
 BetaOverlay::BetaOverlay()
 {
     setInterceptsMouseClicks (true, true);
 
-    // Key input — the only place the tester types into the overlay.
-    keyInput.setMultiLine (false);
-    keyInput.setReturnKeyStartsNewLine (false);
-    keyInput.setJustification (juce::Justification::centred);
-    keyInput.setFont (juce::Font (juce::FontOptions (16.0f)));
-    keyInput.setTextToShowWhenEmpty ("SLVL-NAME-XXXXXXXXXXXX",
+    // Key input — multi-line so a pasted MKCL- key wraps cleanly. The
+    // strip-whitespace pass inside LicenseGate::asymmetric::validate
+    // lets the user paste a key with embedded newlines (which their
+    // email client will likely have inserted).
+    keyInput.setMultiLine (true, true);          // wrap soft
+    keyInput.setReturnKeyStartsNewLine (false);  // Enter submits, not newline
+    keyInput.setJustification (juce::Justification::topLeft);
+    keyInput.setFont (juce::Font (juce::FontOptions (13.0f)));
+    keyInput.setTextToShowWhenEmpty ("Paste your license key here",
                                      kCol_brandCream.withAlpha (0.25f));
     keyInput.setColour (juce::TextEditor::backgroundColourId, kCol_deepBlack);
     keyInput.setColour (juce::TextEditor::textColourId,       kCol_brandCream);
     keyInput.setColour (juce::TextEditor::outlineColourId,    kCol_brandCream.withAlpha (0.20f));
     keyInput.setColour (juce::TextEditor::focusedOutlineColourId, kCol_brandSage);
     keyInput.setColour (juce::TextEditor::highlightColourId,  kCol_brandSage.withAlpha (0.30f));
-    keyInput.setInputRestrictions (40, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-");
+    // 500 chars is plenty for a ~360-char MKCL- key plus pasted
+    // whitespace. SLVL- keys are well under the cap.
+    keyInput.setInputRestrictions (500,
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-+/= \n\r\t");
     keyInput.onReturnKey = [this] { submit(); };
     keyInput.onTextChange = [this]
     {
@@ -203,8 +212,8 @@ void BetaOverlay::resized()
     // appear.
     const auto card = cardBounds();
 
-    constexpr int inputW = 360;
-    constexpr int inputH = 36;
+    constexpr int inputW = 480;
+    constexpr int inputH = 92;   // ~6 lines at 13px font — accommodates a wrapped MKCL- key
     constexpr int btnW   = 120;
     constexpr int btnH   = 32;
 

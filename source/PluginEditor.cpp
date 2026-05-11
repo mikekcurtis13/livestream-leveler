@@ -991,21 +991,37 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
                         juce::Justification::centredLeft);
         }
 
-        // Tester-name beta tag — sits below the title, dim, identifies who
-        // this build is licensed to. Visible on every screenshot the
-        // tester takes.
-        if (proc.isLicensed())
+        // Licensed line / demo countdown — sits below the title.
+        //   Licensed: dim "LICENSED / NAME" so every screenshot the
+        //   user takes shows who the build is registered to.
+        //   Unlicensed + in-demo: coral "DEMO / MM:SS REMAINING" so
+        //   they know the clock is ticking but the chain is still
+        //   processing.
+        //   Unlicensed + demo-expired: handled by the overlay.
         {
-            const auto name = proc.getTesterName();
-            if (name.isNotEmpty())
+            auto f = sansFont (10.5f, true);
+            f.setExtraKerningFactor (0.18f);
+            g.setFont (f);
+
+            const juce::Rectangle<int> tagArea (kPadX, kHeaderH - 18, 360, 14);
+
+            if (proc.isLicensed())
             {
-                auto f = sansFont (10.5f, true);
-                f.setExtraKerningFactor (0.18f);
-                g.setColour (kCol_dimText);
-                g.setFont (f);
-                g.drawText ("BETA / " + name,
-                            juce::Rectangle<int> (kPadX, kHeaderH - 18, 320, 14),
-                            juce::Justification::centredLeft);
+                const auto name = proc.getTesterName();
+                if (name.isNotEmpty())
+                {
+                    g.setColour (kCol_dimText);
+                    g.drawText ("LICENSED / " + name, tagArea, juce::Justification::centredLeft);
+                }
+            }
+            else if (! proc.isDemoExpired())
+            {
+                const auto remaining = proc.getDemoRemainingMs();
+                const int mm = (int) (remaining / 60000);
+                const int ss = (int) ((remaining % 60000) / 1000);
+                const auto str = juce::String::formatted ("DEMO / %02d:%02d REMAINING", mm, ss);
+                g.setColour (kCol_brandCoral.withAlpha (0.85f));
+                g.drawText (str, tagArea, juce::Justification::centredLeft);
             }
         }
 
@@ -1726,7 +1742,14 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
 BetaOverlay::Mode LivestreamLevelerEditor::resolveOverlayMode() const
 {
     if (proc.isBetaExpired()) return BetaOverlay::Mode::Expired;
-    if (! proc.isLicensed())  return BetaOverlay::Mode::Activate;
+
+    // Unlicensed users get the full chain for the first 30 minutes —
+    // no overlay during that window so they can audition the plugin
+    // on real program. The overlay only blocks once the demo expires
+    // and the chain has reverted to passthrough.
+    if (! proc.isLicensed() && proc.isDemoExpired())
+        return BetaOverlay::Mode::Activate;
+
     return BetaOverlay::Mode::Hidden;
 }
 
@@ -2184,6 +2207,19 @@ void LivestreamLevelerEditor::timerCallback()
         proc.refreshBetaExpiration();
     }
     syncOverlayState();
+
+    // Repaint the demo countdown badge once a second while unlicensed.
+    // Cheap repaint — just the 14 px strip below the title.
+    if (! proc.isLicensed() && ! proc.isDemoExpired())
+    {
+        const auto remaining = proc.getDemoRemainingMs();
+        const int newSec = (int) (remaining / 1000);
+        if (newSec != lastDemoSecShown)
+        {
+            lastDemoSecShown = newSec;
+            repaint (juce::Rectangle<int> (0, kHeaderH - 22, getWidth(), 22));
+        }
+    }
 
     // If the host restored a session (setStateInformation), the
     // currentPreset property may have changed under us — refresh the

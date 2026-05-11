@@ -3,17 +3,31 @@
 #include <juce_core/juce_core.h>
 #include <juce_cryptography/juce_cryptography.h>
 
+#include "RsaPublicKey.h"
+
 #include <array>
 #include <cstdint>
 #include <cstring>
 #include <optional>
 
+// Two license schemes live here. Both validate to a slug on success.
+//
+//  - **SLVL-** (legacy beta): symmetric. SHA-256(secret || slug) truncated
+//    to 12 hex chars. Distributed only to known testers; the embedded
+//    secret means anyone with the binary can forge keys, which is
+//    acceptable for a closed beta. Subject to a hard expiration date
+//    in BetaConfig.h.
+//
+//  - **MKCL-** (paid v1.0+): asymmetric. RSA-2048 over a PKCS#1 v1.5-
+//    style padded SHA-256 of the slug. Plugin holds only the public key
+//    (modulus + e=65537), the server holds the private exponent. Never
+//    expires.
+//
+// validate() tries both; the first that recognises the prefix wins.
 namespace mkc::license
 {
-    // 32 bytes of secret. Anyone with this can forge keys, so keep the
-    // repo private until release. Bumping this invalidates every existing
-    // key — testers must re-activate. Rotated independently of the beta
-    // expiration date.
+    // Symmetric secret kept ONLY for SLVL- (beta). Rotated independently
+    // of the asymmetric keys. Bumping invalidates every existing beta key.
     inline constexpr std::array<std::uint8_t, 32> kSecret = {
         0x7a, 0x4f, 0xc1, 0x82, 0x53, 0x90, 0xae, 0xb6,
         0xd1, 0x3e, 0x55, 0x07, 0x9c, 0xa2, 0x8b, 0x4d,
@@ -21,22 +35,19 @@ namespace mkc::license
         0xc5, 0x99, 0x70, 0xe4, 0x2b, 0x16, 0xd8, 0x5c
     };
 
-    // Slug a human name into the keyable form: uppercase, ASCII
-    // alphanumeric only, max 20 chars. "Mike Curtis" -> "MIKECURTIS",
-    // "Mike (RCF)" -> "MIKERCF". Empty slug = invalid input.
+    // ── Common: slug ──────────────────────────────────────────────────
     //
-    // Length cap exists so the in-plugin "BETA / NAME" header tag stays a
-    // reasonable width. Any existing keys whose slug is shorter than the
-    // cap continue to validate untouched after raising the cap — only
-    // names that previously got truncated need new keys.
+    // Identical for both schemes — uppercase, ASCII alphanumeric only,
+    // max 20 chars. The slug is what both signatures (SLVL- HMAC and
+    // MKCL- RSA) are computed over.
     inline juce::String slug (const juce::String& name)
     {
         juce::String out;
         for (auto c : name)
         {
             juce::juce_wchar add = 0;
-            if      (c >= 'a' && c <= 'z')                          add = (juce::juce_wchar) (c - 'a' + 'A');
-            else if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) add = c;
+            if      (c >= 'a' && c <= 'z')                              add = (juce::juce_wchar) (c - 'a' + 'A');
+            else if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))  add = c;
 
             if (add != 0)
             {
@@ -47,48 +58,203 @@ namespace mkc::license
         return out;
     }
 
-    // 12-hex-char signature for a slug. SHA-256 over secret || slug, take
-    // the first 6 bytes, hex-encode uppercase. Not formal HMAC but the
-    // threat model is leak-attribution among friendly testers, not a
-    // financial signing key.
-    inline juce::String sign (const juce::String& slugStr)
+    // ── SLVL- (legacy beta, symmetric) ───────────────────────────────
+    namespace symmetric
     {
-        juce::MemoryBlock buf;
-        buf.append (kSecret.data(), kSecret.size());
-        const auto utf8 = slugStr.toRawUTF8();
-        buf.append (utf8, std::strlen (utf8));
+        // 12-hex-char SHA-256(secret || slug)[0:6 bytes].
+        inline juce::String sign (const juce::String& slugStr)
+        {
+            juce::MemoryBlock buf;
+            buf.append (kSecret.data(), kSecret.size());
+            const auto utf8 = slugStr.toRawUTF8();
+            buf.append (utf8, std::strlen (utf8));
 
-        const auto hex = juce::SHA256 (buf.getData(), buf.getSize()).toHexString();
-        return hex.substring (0, 12).toUpperCase();
+            const auto hex = juce::SHA256 (buf.getData(), buf.getSize()).toHexString();
+            return hex.substring (0, 12).toUpperCase();
+        }
+
+        inline juce::String makeKey (const juce::String& name)
+        {
+            const auto s = slug (name);
+            if (s.isEmpty()) return {};
+            return "SLVL-" + s + "-" + sign (s);
+        }
+
+        // Parse + validate; returns the slug on success.
+        inline std::optional<juce::String> validate (const juce::String& keyText)
+        {
+            const auto trimmed = keyText.trim().toUpperCase();
+            if (! trimmed.startsWith ("SLVL-"))
+                return {};
+
+            const auto rest = trimmed.substring (5);
+            const auto dash = rest.lastIndexOfChar ('-');
+            if (dash < 1)
+                return {};
+
+            const auto slugPart = rest.substring (0, dash);
+            const auto sigPart  = rest.substring (dash + 1);
+
+            if (sigPart.length() != 12)     return {};
+            if (sigPart != sign (slugPart)) return {};
+
+            return slugPart;
+        }
     }
 
-    // Canonical key for a tester name. Used by the keygen tool.
-    inline juce::String makeKey (const juce::String& name)
+    // ── MKCL- (paid v1.0+, asymmetric RSA-2048) ──────────────────────
+    namespace asymmetric
     {
-        const auto s = slug (name);
-        if (s.isEmpty()) return {};
-        return "SLVL-" + s + "-" + sign (s);
+        constexpr int kModulusBytes = 256;   // RSA-2048
+
+        // PKCS#1 v1.5-style padding wrapped around SHA-256(slug). Layout:
+        //   0x00 0x01 [PS = 0xFF×k] 0x00 [32-byte SHA-256(slug)]
+        // where k = kModulusBytes - 32 - 3. Leading 0x00 ensures the
+        // resulting bigint is strictly less than the modulus regardless
+        // of the high bit of the hash.
+        inline juce::MemoryBlock padHash (const juce::String& slugStr)
+        {
+            const auto utf8 = slugStr.toRawUTF8();
+            const auto hash = juce::SHA256 (utf8, std::strlen (utf8)).getRawData();
+            jassert (hash.getSize() == 32);
+
+            juce::MemoryBlock m;
+            m.ensureSize (kModulusBytes, true);
+            auto* p = static_cast<std::uint8_t*> (m.getData());
+
+            const int psLen = kModulusBytes - 32 - 3;
+            p[0] = 0x00;
+            p[1] = 0x01;
+            for (int i = 0; i < psLen; ++i) p[2 + i] = 0xFF;
+            p[2 + psLen] = 0x00;
+            std::memcpy (p + 3 + psLen, hash.getData(), 32);
+            return m;
+        }
+
+        // JUCE BigInteger uses little-endian byte order. RSA convention
+        // is big-endian, and the Node keyserver agrees on big-endian, so
+        // we swap at the boundary.
+        inline juce::BigInteger fromBigEndian (const juce::MemoryBlock& be)
+        {
+            const auto n = be.getSize();
+            juce::MemoryBlock le (n);
+            auto* src = static_cast<const std::uint8_t*> (be.getData());
+            auto* dst = static_cast<std::uint8_t*> (le.getData());
+            for (size_t i = 0; i < n; ++i) dst[i] = src[n - 1 - i];
+            juce::BigInteger bi;
+            bi.loadFromMemoryBlock (le);
+            return bi;
+        }
+
+        inline juce::MemoryBlock toBigEndian (const juce::BigInteger& bi, size_t targetSize)
+        {
+            auto le = bi.toMemoryBlock();
+            juce::MemoryBlock be (targetSize);
+            be.fillWith (0);
+            auto* src = static_cast<const std::uint8_t*> (le.getData());
+            auto* dst = static_cast<std::uint8_t*> (be.getData());
+            const auto n = juce::jmin (le.getSize(), targetSize);
+            for (size_t i = 0; i < n; ++i) dst[targetSize - 1 - i] = src[i];
+            return be;
+        }
+
+        // Verify a base64-encoded signature against the slug using the
+        // baked-in public key (mkc::rsa::kPublicKeyModulus +
+        // kPublicKeyExponent in RsaPublicKey.h).
+        inline bool verify (const juce::String& slugStr, const juce::String& sigBase64)
+        {
+            if (! mkc::rsa::isPublicKeyConfigured())
+                return false;
+
+            // Decode signature.
+            juce::MemoryOutputStream sigStream;
+            if (! juce::Base64::convertFromBase64 (sigStream, sigBase64))
+                return false;
+            const auto sigBlock = sigStream.getMemoryBlock();
+            if (sigBlock.getSize() != (size_t) kModulusBytes)
+                return false;
+
+            // s^e mod N.
+            auto sigBi = fromBigEndian (sigBlock);
+            juce::RSAKey pub (juce::String (mkc::rsa::kPublicKeyExponent) + "," +
+                              juce::String (mkc::rsa::kPublicKeyModulus));
+            if (! pub.applyToValue (sigBi))
+                return false;
+
+            // Expected = padHash(slug). Compare big-endian bytes.
+            const auto expected = padHash (slugStr);
+            const auto recovered = toBigEndian (sigBi, (size_t) kModulusBytes);
+            return expected.matches (recovered.getData(), recovered.getSize());
+        }
+
+        // Used only by the keygen CLI + keyserver. Caller holds the
+        // private key (the (d, N) pair from JUCE's createKeyPair).
+        inline juce::String sign (const juce::String& slugStr, const juce::RSAKey& privateKey)
+        {
+            auto padded = padHash (slugStr);
+            auto bi = fromBigEndian (padded);
+            if (! privateKey.applyToValue (bi))
+                return {};
+            const auto be = toBigEndian (bi, (size_t) kModulusBytes);
+            return juce::Base64::toBase64 (be.getData(), be.getSize());
+        }
+
+        inline juce::String makeKey (const juce::String& name, const juce::RSAKey& privateKey)
+        {
+            const auto s = slug (name);
+            if (s.isEmpty()) return {};
+            const auto sig = sign (s, privateKey);
+            if (sig.isEmpty()) return {};
+            return "MKCL-" + s + "-" + sig;
+        }
+
+        inline std::optional<juce::String> validate (const juce::String& keyText)
+        {
+            // Tolerate whitespace inside the pasted key — the email may
+            // wrap the base64 signature across lines. Strip all spaces
+            // and newlines before parsing.
+            juce::String compact;
+            for (auto c : keyText)
+                if (c != ' ' && c != '\t' && c != '\r' && c != '\n')
+                    compact += c;
+
+            const auto trimmed = compact.trim();
+
+            // The prefix is case-sensitive (the slug needs to round-trip
+            // correctly), but base64 is case-sensitive too, so don't
+            // upper-case the whole thing — only the prefix probe.
+            if (! trimmed.toUpperCase().startsWith ("MKCL-"))
+                return {};
+
+            const auto rest = trimmed.substring (5);
+            const auto dash = rest.indexOfChar ('-');   // first '-' since base64 has no '-'
+            if (dash < 1)
+                return {};
+
+            const auto slugPart = rest.substring (0, dash).toUpperCase();
+            const auto sigPart  = rest.substring (dash + 1);
+
+            if (! verify (slugPart, sigPart))
+                return {};
+
+            return slugPart;
+        }
     }
 
-    // Parse + validate a user-entered key. Returns the tester slug on
-    // success. Tolerates surrounding whitespace and case differences.
+    // ── Unified entry points ─────────────────────────────────────────
+
+    // Validate against either scheme. Returns the slug on success.
     inline std::optional<juce::String> validate (const juce::String& keyText)
     {
-        const auto trimmed = keyText.trim().toUpperCase();
-        if (! trimmed.startsWith ("SLVL-"))
-            return {};
+        if (auto s = asymmetric::validate (keyText))  return s;
+        if (auto s = symmetric ::validate (keyText))  return s;
+        return {};
+    }
 
-        const auto rest = trimmed.substring (5);
-        const auto dash = rest.lastIndexOfChar ('-');
-        if (dash < 1)
-            return {};
-
-        const auto slugPart = rest.substring (0, dash);
-        const auto sigPart  = rest.substring (dash + 1);
-
-        if (sigPart.length() != 12)        return {};
-        if (sigPart != sign (slugPart))    return {};
-
-        return slugPart;
+    // Legacy beta key generator — used only by the existing keygen CLI
+    // for tester invites until v1.0 ships.
+    inline juce::String makeKey (const juce::String& name)
+    {
+        return symmetric::makeKey (name);
     }
 }

@@ -114,3 +114,30 @@ PUBLIC
     juce::juce_recommended_config_flags
     juce::juce_recommended_warning_flags
 )
+
+# ── InitKeys CLI ──────────────────────────────────────────────────────────
+# One-shot RSA-2048 keypair generator. Writes the private key to
+# ~/.streamleveler-keyserver/private.key and prints the public key
+# components to stdout for pasting into source/RsaPublicKey.h.
+juce_add_console_app(StreamLevelerInitKeys
+    PRODUCT_NAME "stream-leveler-init-keys"
+)
+
+target_sources(StreamLevelerInitKeys PRIVATE
+    source/StreamLevelerInitKeys.cpp
+)
+
+target_include_directories(StreamLevelerInitKeys PRIVATE source)
+
+target_compile_definitions(StreamLevelerInitKeys PRIVATE
+    JUCE_USE_CURL=0
+    JUCE_WEB_BROWSER=0
+)
+
+target_link_libraries(StreamLevelerInitKeys PRIVATE
+    juce::juce_core
+    juce::juce_cryptography
+PUBLIC
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_warning_flags
+)

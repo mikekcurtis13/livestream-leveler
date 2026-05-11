@@ -1,4 +1,5 @@
 #include <juce_core/juce_core.h>
+#include <juce_cryptography/juce_cryptography.h>
 
 #include <iostream>
 
@@ -6,24 +7,110 @@
 
 // Usage:
 //   stream-leveler-keygen "Tester Name"
-// Prints the beta key on stdout, or a usage line + non-zero exit on error.
+//       Issues a legacy SLVL- beta key (symmetric, expires per BetaConfig).
+//
+//   stream-leveler-keygen --paid "Customer Name"
+//       Issues a MKCL- paid key (asymmetric, no expiration). Reads the
+//       private key from ~/.streamleveler-keyserver/private.key by default,
+//       or from --private-key=<path>.
 int main (int argc, char** argv)
 {
-    if (argc != 2)
+    bool paid = false;
+    bool verifyAfter = false;
+    juce::String name;
+    juce::File   privateFile;
+
+    auto defaultPrivate = juce::File::getSpecialLocation (juce::File::userHomeDirectory)
+                              .getChildFile (".streamleveler-keyserver")
+                              .getChildFile ("private.key");
+
+    for (int i = 1; i < argc; ++i)
     {
-        std::cerr << "usage: stream-leveler-keygen \"Tester Name\"\n";
+        const juce::String arg (argv[i]);
+        if (arg == "--paid")
+        {
+            paid = true;
+        }
+        else if (arg == "--verify")
+        {
+            verifyAfter = true;
+        }
+        else if (arg.startsWith ("--private-key="))
+        {
+            privateFile = juce::File (arg.fromFirstOccurrenceOf ("=", false, false));
+        }
+        else if (name.isEmpty())
+        {
+            name = arg;
+        }
+        else
+        {
+            std::cerr << "unexpected extra argument: " << arg << "\n";
+            return 2;
+        }
+    }
+
+    if (name.isEmpty())
+    {
+        std::cerr << "usage:\n"
+                     "  stream-leveler-keygen \"Tester Name\"                  # legacy SLVL- beta key\n"
+                     "  stream-leveler-keygen --paid \"Customer Name\"         # MKCL- paid key\n"
+                     "  stream-leveler-keygen --paid --private-key=<path> ...  # custom private key path\n";
         return 2;
     }
 
-    const juce::String name (argv[1]);
-    const auto key = mkc::license::makeKey (name);
-
-    if (key.isEmpty())
+    if (! paid)
     {
-        std::cerr << "error: name slugged to empty (need at least one alphanumeric character)\n";
-        return 1;
+        const auto key = mkc::license::makeKey (name);
+        if (key.isEmpty())
+        {
+            std::cerr << "error: name slugged to empty (need at least one alphanumeric character)\n";
+            return 1;
+        }
+        std::cout << key << '\n';
+        return 0;
     }
 
+    // --paid path
+    if (privateFile == juce::File())
+        privateFile = defaultPrivate;
+
+    if (! privateFile.existsAsFile())
+    {
+        std::cerr << "error: private key not found at " << privateFile.getFullPathName() << "\n"
+                  << "run stream-leveler-init-keys first to generate a keypair.\n";
+        return 3;
+    }
+
+    juce::RSAKey privateKey (privateFile.loadFileAsString().trim());
+    if (! privateKey.isValid())
+    {
+        std::cerr << "error: private key at " << privateFile.getFullPathName() << " is malformed.\n";
+        return 3;
+    }
+
+    const auto key = mkc::license::asymmetric::makeKey (name, privateKey);
+    if (key.isEmpty())
+    {
+        std::cerr << "error: signing failed.\n";
+        return 1;
+    }
     std::cout << key << '\n';
+
+    if (verifyAfter)
+    {
+        // Round-trip self-check — sign with private key, then verify
+        // through the same code path the plugin uses (asymmetric public
+        // key from RsaPublicKey.h). Exits non-zero if the keypair is
+        // out of sync.
+        auto v = mkc::license::validate (key);
+        if (! v)
+        {
+            std::cerr << "VERIFY FAILED — public key in RsaPublicKey.h "
+                         "does not match the private key at " << privateFile.getFullPathName() << "\n";
+            return 4;
+        }
+        std::cerr << "verify ok: slug=" << *v << "\n";
+    }
     return 0;
 }
