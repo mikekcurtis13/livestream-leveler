@@ -892,6 +892,34 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     };
     addAndMakeVisible (showModeButton);
 
+    // Detail toggle — pill in the header. OFF (default) = one-knob
+    // mode; ON = all knobs + preset bar visible. Sage to read as a
+    // third category alongside coral Bypass and teal Lock. Wired
+    // straight to the APVTS oneKnobMode param via a ButtonAttachment
+    // (inverted), so the host can automate / save the state.
+    detailButton.setColour (juce::TextButton::buttonOnColourId, kCol_brandSage);
+    detailButton.onClick = [this]
+    {
+        // The toggle's "on" state means DETAIL is engaged = one-knob OFF.
+        const bool detailOn = detailButton.getToggleState();
+        if (detailOn)
+        {
+            // OFF→ON for detail (= leaving one-knob mode): no prompt
+            // needed, the user just sees the knobs at their current
+            // (default) values.
+            proc.apvts.getParameter ("oneKnobMode")->setValueNotifyingHost (0.0f);
+        }
+        else
+        {
+            // ON→OFF for detail (= going BACK to one-knob): all params
+            // will be wiped to factory defaults. Confirm first; if the
+            // user cancels, snap the button back to engaged.
+            detailButton.setToggleState (true, juce::dontSendNotification);
+            promptEnterOneKnobMode();
+        }
+    };
+    addAndMakeVisible (detailButton);
+
     // Preset bar — visually matches the prior combobox, but click opens
     // a custom PopupMenu so we can group factory / user presets with
     // separators and append Save As / Rename / Delete commands.
@@ -951,6 +979,11 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     overlay.setBounds (0, 0, kWinW, kWinH);
     overlay.toFront (false);
     syncOverlayState();
+
+    // Apply one-knob mode at construction so a fresh instance boots
+    // with knobs hidden / Detail toggle dim. The timerCallback keeps
+    // it in sync if the param changes later.
+    applyOneKnobMode (proc.apvts.getRawParameterValue ("oneKnobMode")->load() > 0.5f);
 
     startTimerHz (30);
 }
@@ -1035,12 +1068,13 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
             const float logoH = 39.33f;
             const float logoW = logoH * (float) logoImage.getWidth() / (float) logoImage.getHeight();
             // Sits left of the header right-stack. Stack is always at
-            // least Lock + Bypass (hosted) and adds Audio I/O when
-            // running standalone — width grows accordingly so the logo
-            // doesn't end up under a pill.
+            // least Detail + Lock + Bypass (hosted) and adds Audio I/O
+            // when running standalone — width grows accordingly so the
+            // logo doesn't end up under a pill.
+            constexpr int kDetailBtnW = 80;
             const int rightStackW = audioIoButton.isVisible()
-                                  ? (kHeaderBtnW * 2 + kShowModeBtnW + kHeaderBtnGap * 2)
-                                  : (kHeaderBtnW + kShowModeBtnW + kHeaderBtnGap);
+                                  ? (kHeaderBtnW * 2 + kShowModeBtnW + kDetailBtnW + kHeaderBtnGap * 3)
+                                  : (kHeaderBtnW     + kShowModeBtnW + kDetailBtnW + kHeaderBtnGap * 2);
             const float logoX = (float) (kWinW - kPadX - rightStackW - 12) - logoW;
             const float logoY = (kHeaderH - logoH) * 0.5f;
             g.setOpacity (0.88f);
@@ -1556,6 +1590,101 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
                     juce::Justification::centredLeft);
     };
 
+    // ── One-knob mode: simplified single panel + oversized sparkline ────
+    if (currentOneKnobMode)
+    {
+        // One big panel filling the knob area, minus the column where
+        // Input Trim lives — that keeps the trim knob visually anchored
+        // and the sparkline gets the rest. Banner reads as a single
+        // "Gain Activity" panel to signal that the chain is in
+        // hands-off mode and this is the only diagnostic on the right.
+        const float left   = (float) (kKnobAreaX + cellW);   // start after Input Trim column
+        const float right  = (float) (kKnobAreaX + knobAreaW);
+        const float top    = (float) kKnobAreaY;
+        const float bot    = (float) (kKnobAreaY + 2 * rowH + kRowGap);
+        const float bodyT  = top + (float) kHeaderBarH;
+
+        const juce::Rectangle<float> body (left, bodyT, right - left, bot - bodyT);
+        g.setColour (kCol_well);
+        g.fillRect (body);
+        g.setColour (kCol_brandCream.withAlpha (0.28f));
+        g.drawRect (body, 1.5f);
+
+        drawBanner (juce::Rectangle<float> (left, top, right - left, (float) kHeaderBarH),
+                    "Gain Activity", kCol_brandCoral);
+
+        // Oversized sparkline filling most of the panel. Centred
+        // vertically; coral cuts grow downward from the midline, sage
+        // boosts grow upward — same grammar as the small sparkline, just
+        // 3x the height so it reads as the primary indicator.
+        {
+            constexpr float kSparkInsetX = 24.0f;
+            constexpr float kMaxBoostDb  = 15.0f;
+            constexpr float kMaxCutDb    = 24.0f;
+
+            const float pad    = 24.0f;
+            const float sLeft  = body.getX() + kSparkInsetX;
+            const float sWidth = body.getWidth() - 2.0f * kSparkInsetX;
+            const float sTop   = body.getY() + pad;
+            const float sH     = body.getHeight() - 2.0f * pad;
+            const float sMid   = sTop + sH * 0.5f;
+            const float sHalf  = sH * 0.5f;
+
+            g.setColour (kCol_brandCream.withAlpha (0.10f));
+            g.fillRect (juce::Rectangle<float> (sLeft, sMid - 0.5f, sWidth, 1.0f));
+
+            g.setColour (kCol_brandCream.withAlpha (0.22f));
+            g.fillRect (juce::Rectangle<float> (sLeft, sTop, 1.0f, sH));
+            g.fillRect (juce::Rectangle<float> (sLeft + sWidth - 1.0f, sTop, 1.0f, sH));
+
+            constexpr int kStride  = 2;
+            constexpr int kNumCols = kGrHistorySize / kStride;
+            const float colW       = sWidth / (float) kNumCols;
+            const float w          = std::max (2.0f, colW);
+            const auto  sageBody   = kCol_brandSage .withAlpha (0.32f);
+            const auto  coralBody  = kCol_brandCoral.withAlpha (0.32f);
+            for (int i = 0; i < kGrHistorySize; i += kStride)
+            {
+                const int   srcIdx0 = (grHistoryIdx + i)     % kGrHistorySize;
+                const int   srcIdx1 = (grHistoryIdx + i + 1) % kGrHistorySize;
+                const float a = grHistory[(size_t) srcIdx0];
+                const float b = grHistory[(size_t) srcIdx1];
+                const float gr = (std::abs (a) >= std::abs (b)) ? a : b;
+                if (std::abs (gr) < 0.05f) continue;
+
+                const float x = sLeft + (float) (i / kStride) * colW;
+                if (gr > 0.0f)
+                {
+                    const float h = std::min (gr / kMaxCutDb, 1.0f) * sHalf;
+                    g.setColour (coralBody);
+                    g.fillRect (juce::Rectangle<float> (x, sMid, w, h));
+                    g.setColour (kCol_brandCoral);
+                    g.fillRect (juce::Rectangle<float> (x, sMid + h - 1.0f, w, 1.0f));
+                }
+                else
+                {
+                    const float h = std::min (-gr / kMaxBoostDb, 1.0f) * sHalf;
+                    g.setColour (sageBody);
+                    g.fillRect (juce::Rectangle<float> (x, sMid - h, w, h));
+                    g.setColour (kCol_brandSage);
+                    g.fillRect (juce::Rectangle<float> (x, sMid - h, w, 1.0f));
+                }
+            }
+
+            // Subtle scale hints — "+15 / 0 / −24" tucked at the right
+            // edge so the user knows what the limits represent without
+            // dominating the panel.
+            g.setColour (kCol_brandCream.withAlpha (0.40f));
+            g.setFont (sansFontMedium (10.0f));
+            const auto labelArea = juce::Rectangle<int> ((int) (sLeft + sWidth - 36),
+                                                          (int) sTop, 32, (int) sH);
+            g.drawText ("BOOST",  labelArea.withHeight (12),  juce::Justification::topRight);
+            g.drawText ("CUT",    labelArea.withTrimmedTop (labelArea.getHeight() - 12),
+                        juce::Justification::bottomRight);
+        }
+    }
+    else
+
     // ── Automatic Gain Control panel (L-shape) ──────────────────────────
     {
         const float row1BodyTop = (float) (kKnobAreaY + kHeaderBarH);
@@ -1702,6 +1831,7 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
     }
 
     // ── Vari & Limiter panel (bottom-right) ─────────────────────────────
+    if (! currentOneKnobMode)
     {
         const float left  = (float) agcSplitX;
         const float top   = (float) (kKnobAreaY + rowH + kRowGap);
@@ -1878,20 +2008,24 @@ void LivestreamLevelerEditor::resized()
     // Header right-stack pills, laid out right-to-left:
     //   Bypass  (always)   — far right
     //   Audio I/O (standalone only) — left of Bypass when visible
-    //   Lock    (always)   — leftmost of the stack
+    //   Lock    (always)   — left of Audio I/O
+    //   Detail  (always)   — leftmost of the stack
     // Always set bounds regardless of visibility — resized() runs once
     // during setSize() before addAndMakeVisible() flips the flag, and JUCE
     // doesn't re-fire resized() on visibility change. Hidden buttons with
     // bounds are harmless; bounded-but-mispositioned buttons aren't.
+    constexpr int kDetailBtnW = 80;
     const int btnY      = (kHeaderH - kHeaderBtnH) / 2;
     const int bypassX   = kWinW - kPadX - kHeaderBtnW;
     const int audioIoX  = bypassX - kHeaderBtnGap - kHeaderBtnW;
     const int lockX     = (audioIoButton.isVisible() ? audioIoX : bypassX)
                          - kHeaderBtnGap - kShowModeBtnW;
+    const int detailX   = lockX - kHeaderBtnGap - kDetailBtnW;
 
     bypassButton  .setBounds (bypassX,  btnY, kHeaderBtnW,   kHeaderBtnH);
     audioIoButton .setBounds (audioIoX, btnY, kHeaderBtnW,   kHeaderBtnH);
     showModeButton.setBounds (lockX,    btnY, kShowModeBtnW, kHeaderBtnH);
+    detailButton  .setBounds (detailX,  btnY, kDetailBtnW,   kHeaderBtnH);
 
     // Preset bar — centered horizontally in the window, vertically
     // centered in the header.
@@ -1919,6 +2053,7 @@ void LivestreamLevelerEditor::applyShowModeLock()
 
     guard (bypassButton);
     guard (presetBar);
+    guard (detailButton);   // can't switch modes mid-show
     if (vocalRiderButton)
         guard (*vocalRiderButton);
     if (variModeButton)
@@ -1927,6 +2062,96 @@ void LivestreamLevelerEditor::applyShowModeLock()
     // showModeButton itself stays full-brightness and clickable so the
     // lock can be released. Marker drags (Target/Gate on the LUFS bar)
     // are gated separately in mouseDown().
+}
+
+// ─── One-knob mode ───────────────────────────────────────────────────────────
+
+void LivestreamLevelerEditor::applyOneKnobMode (bool oneKnob)
+{
+    currentOneKnobMode = oneKnob;
+
+    // Detail toggle reflects the inverse — engaged means we're showing
+    // detail = NOT one-knob.
+    detailButton.setToggleState (! oneKnob, juce::dontSendNotification);
+
+    // Knobs / labels / mode pills — everything except Input Trim is
+    // hidden when one-knob mode is on.
+    const bool showAll = ! oneKnob;
+    targetKnob   .setVisible (showAll);
+    rangeKnob    .setVisible (showAll);
+    speedKnob    .setVisible (showAll);
+    gateKnob     .setVisible (showAll);
+    dialogBiasKnob.setVisible (showAll);
+    depthKnob    .setVisible (showAll);
+    glueKnob     .setVisible (showAll);
+    variSatKnob  .setVisible (showAll);
+    ceilingKnob  .setVisible (showAll);
+
+    targetLbl    .setVisible (showAll);
+    rangeLbl     .setVisible (showAll);
+    speedLbl     .setVisible (showAll);
+    gateLbl      .setVisible (showAll);
+    dialogBiasLbl.setVisible (showAll);
+    depthLbl     .setVisible (showAll);
+    glueLbl      .setVisible (showAll);
+    variSatLbl   .setVisible (showAll);
+    ceilingLbl   .setVisible (showAll);
+
+    if (variModeButton)   variModeButton  ->setVisible (showAll);
+    if (vocalRiderButton) vocalRiderButton->setVisible (showAll);
+
+    // Preset bar — also hidden in one-knob mode (preset selection
+    // implies tweaking, which contradicts the "factory defaults under
+    // the hood" promise).
+    presetBar.setVisible (showAll);
+
+    // Input Trim and its label stay visible in both modes.
+    inTrimKnob.setVisible (true);
+    inTrimLbl .setVisible (true);
+
+    repaint();
+}
+
+void LivestreamLevelerEditor::resetParamsToDefaults()
+{
+    // Walk every APVTS param, restore to default. Skip:
+    //   - bypass: operational state, not a tonal choice
+    //   - oneKnobMode: the toggle itself, set separately
+    //   - inTrim: the one knob the user keeps control of
+    for (auto* p : proc.apvts.processor.getParameters())
+    {
+        auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p);
+        if (ranged == nullptr) continue;
+        const auto& id = ranged->paramID;
+        if (id == "bypass" || id == "oneKnobMode" || id == "inTrim")
+            continue;
+        ranged->beginChangeGesture();
+        ranged->setValueNotifyingHost (ranged->getDefaultValue());
+        ranged->endChangeGesture();
+    }
+}
+
+void LivestreamLevelerEditor::promptEnterOneKnobMode()
+{
+    juce::AlertWindow::showAsync (
+        juce::MessageBoxOptions()
+            .withIconType (juce::MessageBoxIconType::QuestionIcon)
+            .withTitle ("Return to One-Knob Mode?")
+            .withMessage ("All knobs except Input Trim will reset to factory defaults. "
+                          "Your current settings will be lost.")
+            .withButton ("Reset and continue")
+            .withButton ("Cancel"),
+        [this] (int r)
+        {
+            if (r != 1)
+            {
+                // User cancelled — Detail stays engaged.
+                detailButton.setToggleState (true, juce::dontSendNotification);
+                return;
+            }
+            resetParamsToDefaults();
+            proc.apvts.getParameter ("oneKnobMode")->setValueNotifyingHost (1.0f);
+        });
 }
 
 // ─── Preset menu ─────────────────────────────────────────────────────────────
@@ -2207,6 +2432,13 @@ void LivestreamLevelerEditor::timerCallback()
         proc.refreshBetaExpiration();
     }
     syncOverlayState();
+
+    // One-knob mode follows the APVTS param. Detect changes (e.g. the
+    // host restored a session in the other mode, or the user toggled
+    // via automation) and re-apply visibility.
+    const bool oneKnobNow = proc.apvts.getRawParameterValue ("oneKnobMode")->load() > 0.5f;
+    if (oneKnobNow != currentOneKnobMode)
+        applyOneKnobMode (oneKnobNow);
 
     // Repaint the demo countdown badge once a second while unlicensed.
     // Cheap repaint — just the 14 px strip below the title.

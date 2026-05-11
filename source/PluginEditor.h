@@ -50,6 +50,19 @@ private:
     juce::ToggleButton showModeButton { "Lock" };
     bool               showModeLocked { false };
 
+    // One-knob mode — UI affordance + APVTS-backed param. When ON
+    // (default for new instances), the editor hides every knob except
+    // Input Trim and enlarges the AGC GR sparkline into the freed
+    // area. Toggling OFF reveals all knobs (and the preset bar) for
+    // tweaking. Toggling ON again prompts the user that all params
+    // will reset to factory defaults, since one-knob mode promises
+    // "default settings under the hood."
+    juce::ToggleButton detailButton { "Detail" };
+    bool               currentOneKnobMode { true };   // cached for change detection
+    void               applyOneKnobMode (bool oneKnob);
+    void               promptEnterOneKnobMode();
+    void               resetParamsToDefaults();
+
     // Preset selector. Custom bar component (rounded rect + arrow,
     // visually matched to the previous combobox) — click opens a
     // PopupMenu of factory presets, then user presets, then

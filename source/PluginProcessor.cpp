@@ -21,6 +21,13 @@ namespace
     constexpr auto pVariMode   = "tandemMode";   // 0 = Auto, 1 = Dialog, 2 = Music
     constexpr auto pPop        = "pop";
     constexpr auto pBypass     = "bypass";
+    // One-knob mode — UI-only flag. When true, the editor hides every
+    // knob except Input Trim and expands the AGC GR sparkline into the
+    // freed space. Underlying DSP params still drive audio normally;
+    // they're just frozen at createLayout defaults because entering
+    // one-knob mode resets them. APVTS param so the choice persists
+    // with the saved project.
+    constexpr auto pOneKnobMode = "oneKnobMode";
     // Vocal Rider override — when on, the Speed knob's attack/release
     // mapping is replaced with a fixed fast pair and Vari Comp is
     // forced into Dialog mode regardless of the tandemMode param. The
@@ -187,6 +194,12 @@ LivestreamLevelerProcessor::createLayout()
 
     layout.add (std::make_unique<BParam>(
         juce::ParameterID { pBypass, 1 }, "Bypass", false));
+
+    // One-knob mode default ON for new instances — the design intent
+    // is "boots up sounding great, customer adjusts Input Trim and
+    // ships." Sophisticated users toggle DETAIL on to expose the rest.
+    layout.add (std::make_unique<BParam>(
+        juce::ParameterID { pOneKnobMode, 1 }, "One Knob Mode", true));
 
     // Vocal Rider mode — fast attack/release override + forced Dialog
     // comp coupling. Engaged via the editor's Rider pill; persisted
