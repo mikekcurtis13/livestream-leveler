@@ -892,17 +892,17 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     };
     addAndMakeVisible (showModeButton);
 
-    // Preset combobox — placeholder. Single "Default" item pre-selected
-    // so the dropdown reads as a real, populated control. Real presets
-    // arrive once the DSP is settled.
-    presetCombo.addItem ("Default", 1);
-    presetCombo.setSelectedId (1, juce::dontSendNotification);
-    presetCombo.setColour (juce::ComboBox::backgroundColourId, kCol_brandTeal.withAlpha (0.20f));
-    presetCombo.setColour (juce::ComboBox::outlineColourId,    kCol_border);
-    presetCombo.setColour (juce::ComboBox::textColourId,       kCol_brandCream);
-    presetCombo.setColour (juce::ComboBox::arrowColourId,      kCol_brandCream.withAlpha (0.65f));
-    presetCombo.setJustificationType (juce::Justification::centred);
-    addAndMakeVisible (presetCombo);
+    // Preset bar — visually matches the prior combobox, but click opens
+    // a custom PopupMenu so we can group factory / user presets with
+    // separators and append Save As / Rename / Delete commands.
+    presetMgr = std::make_unique<mkc::PresetManager> (proc.apvts);
+    presetBar.setColours (kCol_brandTeal.withAlpha (0.20f),
+                          kCol_border,
+                          kCol_brandCream,
+                          kCol_brandCream.withAlpha (0.65f));
+    presetBar.onClick = [this] { showPresetMenu(); };
+    addAndMakeVisible (presetBar);
+    refreshPresetBar();
 
     // Labels — positioned manually in resized() so they sit below value text.
     styleLabel (inTrimLbl,    "Input Trim");
@@ -1870,11 +1870,11 @@ void LivestreamLevelerEditor::resized()
     audioIoButton .setBounds (audioIoX, btnY, kHeaderBtnW,   kHeaderBtnH);
     showModeButton.setBounds (lockX,    btnY, kShowModeBtnW, kHeaderBtnH);
 
-    // Preset combobox — centered horizontally in the window, vertically
+    // Preset bar — centered horizontally in the window, vertically
     // centered in the header.
-    presetCombo.setBounds ((kWinW - kPresetW) / 2,
-                           (kHeaderH - kPresetH) / 2,
-                           kPresetW, kPresetH);
+    presetBar.setBounds ((kWinW - kPresetW) / 2,
+                         (kHeaderH - kPresetH) / 2,
+                         kPresetW, kPresetH);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1895,7 +1895,7 @@ void LivestreamLevelerEditor::applyShowModeLock()
         guard (*s);
 
     guard (bypassButton);
-    guard (presetCombo);
+    guard (presetBar);
     if (vocalRiderButton)
         guard (*vocalRiderButton);
     if (variModeButton)
@@ -1904,6 +1904,199 @@ void LivestreamLevelerEditor::applyShowModeLock()
     // showModeButton itself stays full-brightness and clickable so the
     // lock can be released. Marker drags (Target/Gate on the LUFS bar)
     // are gated separately in mouseDown().
+}
+
+// ─── Preset menu ─────────────────────────────────────────────────────────────
+
+void LivestreamLevelerEditor::refreshPresetBar()
+{
+    if (presetMgr == nullptr) return;
+    const auto cur = presetMgr->getCurrentName();
+    // Empty currentPreset means a fresh instance, or a host session
+    // saved before the preset system existed. createLayout defaults
+    // match "Start Here" exactly, so that's the honest fallback.
+    presetBar.setPresetText (cur.isEmpty() ? juce::String ("Start Here") : cur);
+}
+
+namespace
+{
+    // PopupMenu ID ranges. juce::PopupMenu uses positive ints; 0 means
+    // "menu was dismissed without a selection." We carve out three
+    // disjoint ranges so the result handler can dispatch by range.
+    constexpr int kFactoryIdBase = 1;       // 1..999
+    constexpr int kUserIdBase    = 1000;    // 1000..9999
+    constexpr int kCmdSaveAs     = 10001;
+    constexpr int kCmdRename     = 10002;
+    constexpr int kCmdDelete     = 10003;
+    constexpr int kCmdRevealUser = 10004;
+}
+
+void LivestreamLevelerEditor::showPresetMenu()
+{
+    if (presetMgr == nullptr) return;
+
+    // Always rescan before showing — the user might have dropped a
+    // .preset file into the folder from Finder, or saved one from a
+    // second plugin instance in the same session.
+    presetMgr->rescanUser();
+
+    juce::PopupMenu m;
+    const auto curName = presetMgr->getCurrentName();
+    const auto& fac    = presetMgr->getFactory();
+    const auto& usr    = presetMgr->getUser();
+
+    for (int i = 0; i < fac.size(); ++i)
+    {
+        const bool ticked = fac[i].name.equalsIgnoreCase (curName);
+        m.addItem (kFactoryIdBase + i, fac[i].name, /*enabled*/ true, ticked);
+    }
+
+    if (! usr.isEmpty())
+    {
+        m.addSeparator();
+        m.addSectionHeader ("User Presets");
+        for (int i = 0; i < usr.size(); ++i)
+        {
+            const bool ticked = usr[i].name.equalsIgnoreCase (curName);
+            m.addItem (kUserIdBase + i, usr[i].name, true, ticked);
+        }
+    }
+
+    m.addSeparator();
+    // Three ASCII dots, not the Unicode ellipsis — JUCE's default String
+    // construction from a const char* is locale-dependent and renders the
+    // 0x2026 byte sequence as mojibake in the popup on some hosts.
+    m.addItem (kCmdSaveAs, "Save As...");
+    m.addItem (kCmdRename, "Rename...", presetMgr->isCurrentUser());
+    m.addItem (kCmdDelete, "Delete",      presetMgr->isCurrentUser());
+    m.addSeparator();
+    m.addItem (kCmdRevealUser, "Reveal User Presets Folder");
+
+    m.showMenuAsync (juce::PopupMenu::Options()
+                         .withTargetComponent (&presetBar)
+                         .withMinimumWidth (presetBar.getWidth()),
+                     [this] (int result)
+                     {
+                         if (result == 0 || presetMgr == nullptr) return;
+
+                         if (result >= kFactoryIdBase && result < kUserIdBase)
+                         {
+                             presetMgr->loadFactory (result - kFactoryIdBase);
+                             refreshPresetBar();
+                             return;
+                         }
+                         if (result >= kUserIdBase && result < 10000)
+                         {
+                             presetMgr->loadUser (result - kUserIdBase);
+                             refreshPresetBar();
+                             return;
+                         }
+                         switch (result)
+                         {
+                             case kCmdSaveAs:     promptSaveAs(); break;
+                             case kCmdRename:     promptRename(); break;
+                             case kCmdDelete:     promptDelete(); break;
+                             case kCmdRevealUser: mkc::PresetManager::getUserDir().revealToUser(); break;
+                             default: break;
+                         }
+                     });
+}
+
+void LivestreamLevelerEditor::promptSaveAs()
+{
+    auto* aw = new juce::AlertWindow ("Save Preset",
+                                      "Name the preset:",
+                                      juce::MessageBoxIconType::NoIcon);
+    aw->addTextEditor ("name", presetMgr->getCurrentName(), {});
+    aw->addButton ("Save",   1, juce::KeyPress (juce::KeyPress::returnKey));
+    aw->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    aw->enterModalState (true,
+                         juce::ModalCallbackFunction::create (
+                             [this, aw] (int r)
+                             {
+                                 std::unique_ptr<juce::AlertWindow> owner (aw);
+                                 if (r != 1 || presetMgr == nullptr) return;
+                                 const auto name = aw->getTextEditorContents ("name");
+                                 juce::String err;
+                                 if (! presetMgr->saveAs (name, err))
+                                 {
+                                     juce::AlertWindow::showAsync (
+                                         juce::MessageBoxOptions()
+                                             .withIconType (juce::MessageBoxIconType::WarningIcon)
+                                             .withTitle ("Couldn't save preset")
+                                             .withMessage (err)
+                                             .withButton ("OK"),
+                                         nullptr);
+                                     return;
+                                 }
+                                 refreshPresetBar();
+                             }),
+                         true);
+}
+
+void LivestreamLevelerEditor::promptRename()
+{
+    if (presetMgr == nullptr || ! presetMgr->isCurrentUser()) return;
+
+    auto* aw = new juce::AlertWindow ("Rename Preset",
+                                      "New name:",
+                                      juce::MessageBoxIconType::NoIcon);
+    aw->addTextEditor ("name", presetMgr->getCurrentName(), {});
+    aw->addButton ("Rename", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    aw->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    aw->enterModalState (true,
+                         juce::ModalCallbackFunction::create (
+                             [this, aw] (int r)
+                             {
+                                 std::unique_ptr<juce::AlertWindow> owner (aw);
+                                 if (r != 1 || presetMgr == nullptr) return;
+                                 const auto name = aw->getTextEditorContents ("name");
+                                 juce::String err;
+                                 if (! presetMgr->renameCurrentUser (name, err))
+                                 {
+                                     juce::AlertWindow::showAsync (
+                                         juce::MessageBoxOptions()
+                                             .withIconType (juce::MessageBoxIconType::WarningIcon)
+                                             .withTitle ("Couldn't rename preset")
+                                             .withMessage (err)
+                                             .withButton ("OK"),
+                                         nullptr);
+                                     return;
+                                 }
+                                 refreshPresetBar();
+                             }),
+                         true);
+}
+
+void LivestreamLevelerEditor::promptDelete()
+{
+    if (presetMgr == nullptr || ! presetMgr->isCurrentUser()) return;
+
+    const auto name = presetMgr->getCurrentName();
+    juce::AlertWindow::showAsync (
+        juce::MessageBoxOptions()
+            .withIconType (juce::MessageBoxIconType::QuestionIcon)
+            .withTitle ("Delete preset?")
+            .withMessage ("Permanently delete \"" + name + "\"?")
+            .withButton ("Delete")
+            .withButton ("Cancel"),
+        [this] (int r)
+        {
+            if (r != 1 || presetMgr == nullptr) return;
+            juce::String err;
+            if (! presetMgr->deleteCurrentUser (err))
+            {
+                juce::AlertWindow::showAsync (
+                    juce::MessageBoxOptions()
+                        .withIconType (juce::MessageBoxIconType::WarningIcon)
+                        .withTitle ("Couldn't delete preset")
+                        .withMessage (err)
+                        .withButton ("OK"),
+                    nullptr);
+                return;
+            }
+            refreshPresetBar();
+        });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1991,6 +2184,21 @@ void LivestreamLevelerEditor::timerCallback()
         proc.refreshBetaExpiration();
     }
     syncOverlayState();
+
+    // If the host restored a session (setStateInformation), the
+    // currentPreset property may have changed under us — refresh the
+    // bar so it reads whatever the project saved. Cheap string compare
+    // gated by a cached value, so this is a no-op on every other tick.
+    if (presetMgr != nullptr)
+    {
+        const auto cur = presetMgr->getCurrentName();
+        const auto shown = cur.isEmpty() ? juce::String ("Start Here") : cur;
+        if (shown != lastPresetShown)
+        {
+            lastPresetShown = shown;
+            presetBar.setPresetText (shown);
+        }
+    }
 
     const float l   = proc.getShortTermLufs();    // smooth — drives bar + AGC center
     const float lm  = proc.getMomentaryLufs();    // bouncy — drives the M hero readout

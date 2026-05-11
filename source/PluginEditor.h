@@ -6,6 +6,8 @@
 
 #include "BetaOverlay.h"
 #include "PluginProcessor.h"
+#include "PresetBar.h"
+#include "PresetManager.h"
 #include "VariModePill.h"
 #include "VocalRiderPill.h"
 
@@ -48,11 +50,19 @@ private:
     juce::ToggleButton showModeButton { "Lock" };
     bool               showModeLocked { false };
 
-    // Preset selector — placeholder for v0.7.5. DSP isn't fully done
-    // yet so we don't ship real presets, but the combobox sits in the
-    // top-middle of the header so the affordance is in place. Single
-    // "Default" item until presets exist.
-    juce::ComboBox     presetCombo;
+    // Preset selector. Custom bar component (rounded rect + arrow,
+    // visually matched to the previous combobox) — click opens a
+    // PopupMenu of factory presets, then user presets, then
+    // Save As / Rename / Delete commands. The PresetManager owns
+    // disk I/O and the factory list; the bar is pure UI.
+    PresetBar                       presetBar;
+    std::unique_ptr<mkc::PresetManager> presetMgr;
+    juce::String                    lastPresetShown;   // gates the timerCallback refresh
+    void                            showPresetMenu();
+    void                            refreshPresetBar();
+    void                            promptSaveAs();
+    void                            promptRename();
+    void                            promptDelete();
 
     // Vari Comp mode override — Auto / Dialog / Music. Click cycles
     // through the three states. Custom pill component lives inside the

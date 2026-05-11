@@ -54,6 +54,7 @@ target_sources(StreamLeveler PRIVATE
     source/PluginProcessor.cpp
     source/PluginEditor.cpp
     source/BetaOverlay.cpp
+    source/PresetManager.cpp
 )
 
 juce_add_binary_data(StreamLevelerAssets SOURCES
