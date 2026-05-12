@@ -194,7 +194,8 @@ namespace
     // treatment as the section banners ("AUTOMATIC GAIN CONTROL", "GAIN
     // ACTIVITY"), but rendered in brand coral. Sits on the right edge of
     // whichever banner is showing while the plugin is in demo mode.
-    class ActivatePill final : public juce::Button
+    class ActivatePill final : public juce::Button,
+                                private juce::Timer
     {
     public:
         ActivatePill() : juce::Button ("ActivatePill") {}
@@ -206,7 +207,15 @@ namespace
             const auto b = getLocalBounds().toFloat();
             const float r = b.getHeight() * 0.5f;
 
-            auto fill = kCol_brandCream;
+            // Beta feedback: a few testers missed the pill in resting
+            // cream-on-coral. While visible (demo mode only) we flip
+            // fill/text every second so it pulses between the two
+            // brand pairs and reads as a call-to-action instead of a
+            // static label.
+            const auto fillBase = flashInverted ? kCol_brandCoral : kCol_brandCream;
+            const auto textCol  = flashInverted ? kCol_brandCream : kCol_brandCoral;
+
+            auto fill = fillBase;
             if (isButtonDown) fill = fill.darker (0.06f);
             else if (isMouseOver) fill = fill.brighter (0.04f);
             g.setColour (fill);
@@ -215,9 +224,31 @@ namespace
             auto f = sansFont (13.0f, true);
             f.setExtraKerningFactor (0.16f);
             g.setFont (f);
-            g.setColour (kCol_brandCoral);
+            g.setColour (textCol);
             g.drawText ("ACTIVATE", getLocalBounds(), juce::Justification::centred);
         }
+
+        void visibilityChanged() override
+        {
+            if (isVisible())
+            {
+                flashInverted = false;
+                startTimer (1000);
+            }
+            else
+            {
+                stopTimer();
+            }
+        }
+
+    private:
+        void timerCallback() override
+        {
+            flashInverted = ! flashInverted;
+            repaint();
+        }
+
+        bool flashInverted { false };
     };
 
     // ── Look-and-feel ─────────────────────────────────────────────────────
