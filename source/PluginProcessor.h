@@ -108,6 +108,7 @@ public:
 
     static juce::File getLicenseFile();
     static juce::File getActivationTokenFile();   // sibling file in the same dir, holds the ACTV- token
+    static juce::File getActivationSeatsFile();   // sibling file storing seat count + limit (e.g. "1|2") so the header tag survives a fresh plugin launch without a network round-trip
 
 private:
     void processInternal (juce::AudioBuffer<float>&, bool isBypassed);

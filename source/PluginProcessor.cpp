@@ -72,6 +72,22 @@ LivestreamLevelerProcessor::LivestreamLevelerProcessor()
                                 testerName      = keyParts->slug;
                                 activationToken = tokenText;
                                 licensed.store (true, std::memory_order_relaxed);
+
+                                // Restore seat info from the sibling file
+                                // so the header tag survives without a
+                                // network round-trip. Format: "cnt|lim".
+                                // Missing / malformed file = leave the
+                                // atomics at -1 (header just renders
+                                // "LICENSED / NAME" without seat info).
+                                const auto seats = getActivationSeatsFile().loadFileAsString().trim();
+                                const int pipeIdx = seats.indexOfChar ('|');
+                                if (pipeIdx > 0)
+                                {
+                                    const int sc = seats.substring (0, pipeIdx).getIntValue();
+                                    const int sl = seats.substring (pipeIdx + 1).getIntValue();
+                                    if (sc >= 0) seatCount.store (sc, std::memory_order_relaxed);
+                                    if (sl >= 0) seatLimit.store (sl, std::memory_order_relaxed);
+                                }
                             }
         }
         else if (auto slug = mkc::license::validate (stored))
@@ -116,6 +132,11 @@ bool LivestreamLevelerProcessor::isDemoExpired() const noexcept
 juce::File LivestreamLevelerProcessor::getActivationTokenFile()
 {
     return getLicenseFile().getParentDirectory().getChildFile ("activation.token");
+}
+
+juce::File LivestreamLevelerProcessor::getActivationSeatsFile()
+{
+    return getLicenseFile().getParentDirectory().getChildFile ("activation.seats");
 }
 
 LivestreamLevelerProcessor::ActivationResult
@@ -242,6 +263,11 @@ LivestreamLevelerProcessor::tryActivate (const juce::String& enteredKey)
         result.errorMessage = "Couldn't write license / activation file.";
         return result;
     }
+    // Best-effort seat snapshot — failure to write is non-fatal (the
+    // plugin still runs licensed; the header just won't show seat info
+    // on next launch). Format: "cnt|lim".
+    (void) getActivationSeatsFile().replaceWithText (
+        juce::String (returnedSeatCount) + "|" + juce::String (returnedSeatLimit));
 
     testerName      = local->slug;
     activationToken = returnedToken;

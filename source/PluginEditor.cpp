@@ -189,6 +189,37 @@ namespace
         return juce::Font (juce::FontOptions (g_monoReg).withHeight (size));
     }
 
+    // ── Activate pill ────────────────────────────────────────────────────
+    // Cream-filled rounded pill with the same uppercase / bold / kerning
+    // treatment as the section banners ("AUTOMATIC GAIN CONTROL", "GAIN
+    // ACTIVITY"), but rendered in brand coral. Sits on the right edge of
+    // whichever banner is showing while the plugin is in demo mode.
+    class ActivatePill final : public juce::Button
+    {
+    public:
+        ActivatePill() : juce::Button ("ActivatePill") {}
+
+        void paintButton (juce::Graphics& g,
+                          bool isMouseOver,
+                          bool isButtonDown) override
+        {
+            const auto b = getLocalBounds().toFloat();
+            const float r = b.getHeight() * 0.5f;
+
+            auto fill = kCol_brandCream;
+            if (isButtonDown) fill = fill.darker (0.06f);
+            else if (isMouseOver) fill = fill.brighter (0.04f);
+            g.setColour (fill);
+            g.fillRoundedRectangle (b, r);
+
+            auto f = sansFont (13.0f, true);
+            f.setExtraKerningFactor (0.16f);
+            g.setFont (f);
+            g.setColour (kCol_brandCoral);
+            g.drawText ("ACTIVATE", getLocalBounds(), juce::Justification::centred);
+        }
+    };
+
     // ── Look-and-feel ─────────────────────────────────────────────────────
     struct LivestreamLevelerLookAndFeel : juce::LookAndFeel_V4
     {
@@ -1031,13 +1062,40 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
             return false;
         }
 
+        userInvokedActivation = false;
         syncOverlayState();
         repaint();
         return true;
     };
+    overlay.onCancel = [this]
+    {
+        userInvokedActivation = false;
+        syncOverlayState();
+        repaint();
+    };
+
+    // Cream "Activate" pill on the right side of the AGC / Gain Activity
+    // banner. Far more discoverable than burying the affordance in the
+    // header tag. Visible only while unlicensed + in-demo; once licensed
+    // (or the demo expires, at which point the overlay takes over), the
+    // pill is hidden by syncOverlayState.
+    activatePillBtn = std::make_unique<ActivatePill>();
+    activatePillBtn->setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    activatePillBtn->setTooltip ("Activate your license");
+    activatePillBtn->onClick = [this]
+    {
+        userInvokedActivation = true;
+        syncOverlayState();
+    };
+    addChildComponent (*activatePillBtn);
     addAndMakeVisible (overlay);
     overlay.setBounds (0, 0, kWinW, kWinH);
     overlay.toFront (false);
+
+    // setSize() at the top of the ctor fires resized() before any of
+    // the late-constructed children (overlay, activatePillBtn, etc)
+    // existed — re-run it now so they get real bounds.
+    resized();
     syncOverlayState();
 
     // Apply one-knob mode at construction so a fresh instance boots
@@ -1111,18 +1169,23 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
                     const int lim = proc.getSeatLimit();
                     juce::String tag = "LICENSED / " + name;
                     juce::Colour col = kCol_dimText;
+                    // U+00B7 middle dot via explicit UTF-8 bytes (0xC2 0xB7).
+                    // Bare "·" in the source literal was mojibake-ing as
+                    // "Â·" once it got to JUCE's String — depends on the
+                    // host's locale at compile time. fromUTF8 sidesteps it.
+                    const juce::String midDot = juce::String::fromUTF8 ("\xc2\xb7");
                     if (cnt > 0)
                     {
                         if (lim > 0)
                         {
-                            tag += "   ·   " + juce::String (cnt) + " OF "
+                            tag += "   " + midDot + "   " + juce::String (cnt) + " OF "
                                  + juce::String (lim) + " MACHINES";
                             if (cnt > lim)
                                 col = kCol_brandCoral.withAlpha (0.85f);
                         }
                         else if (lim == 0)
                         {
-                            tag += "   ·   " + juce::String (cnt) + " MACHINES";
+                            tag += "   " + midDot + "   " + juce::String (cnt) + " MACHINES";
                         }
                     }
                     g.setColour (col);
@@ -2010,9 +2073,10 @@ BetaOverlay::Mode LivestreamLevelerEditor::resolveOverlayMode() const
 
     // Unlicensed users get the full chain for the first 30 minutes —
     // no overlay during that window so they can audition the plugin
-    // on real program. The overlay only blocks once the demo expires
-    // and the chain has reverted to passthrough.
-    if (! proc.isLicensed() && proc.isDemoExpired())
+    // on real program. The overlay appears either when the demo
+    // expires (mandatory) or when the user clicks the DEMO badge to
+    // activate early (dismissable — see setDismissable in syncOverlayState).
+    if (! proc.isLicensed() && (proc.isDemoExpired() || userInvokedActivation))
         return BetaOverlay::Mode::Activate;
 
     return BetaOverlay::Mode::Hidden;
@@ -2021,10 +2085,29 @@ BetaOverlay::Mode LivestreamLevelerEditor::resolveOverlayMode() const
 void LivestreamLevelerEditor::syncOverlayState()
 {
     const auto mode = resolveOverlayMode();
+
+    // Dismissable when the overlay is up only because the user invoked
+    // it during the demo window. Once the demo expires, the overlay is
+    // mandatory — Cancel is hidden so the user can't dismiss back into
+    // a passthrough-only plugin.
+    overlay.setDismissable (mode == BetaOverlay::Mode::Activate
+                            && ! proc.isDemoExpired());
+
     if (mode != lastOverlayMode)
     {
         overlay.setMode (mode);
         lastOverlayMode = mode;
+    }
+
+    // Activate pill is visible iff we're unlicensed, demo isn't expired,
+    // and the overlay isn't already up. Hidden in every other state.
+    const bool pillActive = ! proc.isLicensed()
+                         && ! proc.isDemoExpired()
+                         && mode == BetaOverlay::Mode::Hidden;
+    if (activatePillBtn != nullptr)
+    {
+        activatePillBtn->setVisible (pillActive);
+        activatePillBtn->setEnabled (pillActive);
     }
 
     // Tester name is captured by paint() into the header. Mirror it here
@@ -2167,6 +2250,19 @@ void LivestreamLevelerEditor::resized()
     presetBar.setBounds (presetEndX - kPresetW,
                          (kHeaderH - kPresetH) / 2,
                          kPresetW, kPresetH);
+
+    // "Activate" pill, right side of the AGC / Gain Activity banner.
+    // Banner top = kKnobAreaY, banner height = kHeaderBarH. Anchor the
+    // pill to the right edge of the knob area so it sits at the far
+    // end of the banner regardless of which mode draws the banner
+    // (full-width AGC vs. trimmed Gain Activity in One Knob mode) —
+    // both banners share the same right edge.
+    constexpr int kPillW = 118;
+    constexpr int kPillH = 24;
+    const int pillX = kWinW - kKnobAreaR - 12 - kPillW;
+    const int pillY = kKnobAreaY + (kHeaderBarH - kPillH) / 2;
+    if (activatePillBtn != nullptr)
+        activatePillBtn->setBounds (pillX, pillY, kPillW, kPillH);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

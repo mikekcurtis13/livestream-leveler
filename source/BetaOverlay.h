@@ -21,6 +21,13 @@ public:
     void setMode (Mode);
     Mode getMode() const noexcept { return mode; }
 
+    // In Mode::Activate, controls whether a "Cancel" button is offered
+    // alongside Activate. True when the user manually invoked the
+    // overlay from the demo badge (so they can back out and keep
+    // auditioning the plugin). False when the demo has expired and the
+    // overlay is mandatory.
+    void setDismissable (bool b);
+
     void setTesterName (const juce::String& name);             // welcome line on Activate's success state (unused at present)
     void setExpirationDateText (const juce::String& dateStr);  // body line on Expired
 
@@ -32,6 +39,10 @@ public:
     // Returns true if the key was accepted (overlay will hide itself),
     // false to flash the error label and let the user retry.
     std::function<bool (const juce::String&)> onActivate;
+
+    // Fires when the user clicks Cancel during a dismissable Activate.
+    // Editor handles the rest (clear invoked state, hide overlay).
+    std::function<void()> onCancel;
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -46,7 +57,9 @@ private:
 
     juce::TextEditor   keyInput;
     juce::TextButton   submitBtn { "Activate" };
+    juce::TextButton   cancelBtn { "Cancel" };
     juce::Label        errorLabel;
+    bool               dismissable { false };
 
     void submit();
     void updateChildVisibility();

@@ -252,6 +252,22 @@ private:
     BetaOverlay::Mode   lastOverlayMode { BetaOverlay::Mode::Hidden };
     juce::String        lastTesterName;
 
+    // True when the user manually opened the activation overlay during
+    // the demo window (via the clickable DEMO badge). Forces the
+    // overlay into Activate mode even before demo expiry. Reset on
+    // Cancel or on successful activation.
+    bool userInvokedActivation { false };
+
+    // Cream "Activate" pill that lives on the right side of the AGC /
+    // Gain Activity banner. Visible only when unlicensed + in-demo.
+    // Click → flip userInvokedActivation true → overlay appears in
+    // Activate mode with a Cancel affordance. Hidden / disabled in
+    // every other licensing state. Custom paint matches the banner
+    // title's font + kerning (cream fill, coral text), so the body is
+    // defined in PluginEditor.cpp's anonymous namespace and owned via
+    // unique_ptr here.
+    std::unique_ptr<juce::Button> activatePillBtn;
+
     BetaOverlay::Mode resolveOverlayMode() const;
     void syncOverlayState();
 

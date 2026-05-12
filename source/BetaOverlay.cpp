@@ -64,6 +64,15 @@ BetaOverlay::BetaOverlay()
     submitBtn.onClick = [this] { submit(); };
     addChildComponent (submitBtn);
 
+    // Cancel button — secondary, transparent, only shown when the
+    // overlay was invoked by the user (not when forced by demo expiry).
+    cancelBtn.setColour (juce::TextButton::buttonColourId,    juce::Colours::transparentBlack);
+    cancelBtn.setColour (juce::TextButton::buttonOnColourId,  kCol_brandCream.withAlpha (0.08f));
+    cancelBtn.setColour (juce::TextButton::textColourOffId,   kCol_midText);
+    cancelBtn.setColour (juce::TextButton::textColourOnId,    kCol_brandCream);
+    cancelBtn.onClick = [this] { if (onCancel) onCancel(); };
+    addChildComponent (cancelBtn);
+
     // Error label — hidden until a bad submit lights it up.
     errorLabel.setJustificationType (juce::Justification::centred);
     errorLabel.setFont (juce::Font (juce::FontOptions (13.0f)));
@@ -90,6 +99,15 @@ void BetaOverlay::setMode (Mode m)
         keyInput.grabKeyboardFocus();
 }
 
+void BetaOverlay::setDismissable (bool b)
+{
+    if (dismissable == b) return;
+    dismissable = b;
+    updateChildVisibility();
+    resized();
+    repaint();
+}
+
 void BetaOverlay::setTesterName (const juce::String&) {}
 
 void BetaOverlay::setExpirationDateText (const juce::String& dateStr)
@@ -111,6 +129,7 @@ void BetaOverlay::updateChildVisibility()
     const bool activating = mode == Mode::Activate;
     keyInput  .setVisible (activating);
     submitBtn .setVisible (activating);
+    cancelBtn .setVisible (activating && dismissable);
     if (! activating)
         errorLabel.setVisible (false);
 }
@@ -228,9 +247,23 @@ void BetaOverlay::resized()
     const int inputY = card.getY() + 110;
     keyInput.setBounds (inputX, inputY, inputW, inputH);
 
-    const int btnX = card.getCentreX() - btnW / 2;
     const int btnY = inputY + inputH + 12;
-    submitBtn.setBounds (btnX, btnY, btnW, btnH);
+
+    if (dismissable)
+    {
+        // Two buttons centred as a pair: [Cancel] [Activate], 12px gap.
+        constexpr int gap = 12;
+        const int pairW = btnW * 2 + gap;
+        const int leftX = card.getCentreX() - pairW / 2;
+        cancelBtn.setBounds (leftX,              btnY, btnW, btnH);
+        submitBtn.setBounds (leftX + btnW + gap, btnY, btnW, btnH);
+    }
+    else
+    {
+        // Single Activate button centred (mandatory mode).
+        const int btnX = card.getCentreX() - btnW / 2;
+        submitBtn.setBounds (btnX, btnY, btnW, btnH);
+    }
 
     errorLabel.setBounds (card.getX() + 16,
                           btnY + btnH + 4,
