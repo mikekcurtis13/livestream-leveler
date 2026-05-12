@@ -259,7 +259,7 @@
 <main>
 
 <header>
-  <h1>Livestream Leveler<span class="tag">BETA · v0.7.6</span></h1>
+  <h1>Livestream Leveler<span class="tag">BETA · v0.7.7</span></h1>
   <p>Bumper-bowling for stream feeds. Holds the loudness target without mangling tone.</p>
   <p style="margin-top:10px;font-size:15px;">Built for live stream feeds across the spectrum — church services, corporate keynotes and conferences, sports broadcasts, and large-format productions like the Sphere. Anywhere a single bus has to balance presenters, music, and unpredictable transitions for a stream listener who isn't in the room.</p>
   <p style="margin-top:10px;font-size:15px;">AGC catches long-term drift. Vari Vibe is a coupled comp + saturator pair whose detector parameters and harmonic palette modulate together between a music character and a dialog character based on what the leveler hears. The true-peak limiter catches whatever slips past. <strong>Four stages, one signal chain.</strong></p>
@@ -285,6 +285,16 @@
 </div>
 
 <div class="callout sage">
+  <p><strong>What's new in v0.7.7.</strong></p>
+  <ul style="margin-top:6px;">
+    <li><strong>Hover tooltips on every knob and pill.</strong> Plain-English one-liner per control — orient without leaving the editor. Hover ~0.6 s.</li>
+    <li><strong>Header cleanup.</strong> The <code>AUDIO I/O</code> pill is gone; audio device settings still live in the standalone wrapper's Options menu / <em>Settings…</em> button. Removed because three pills on the right was crowding the logo.</li>
+    <li><strong>Preset bar visible in One Knob mode.</strong> Greyed out and non-clickable so the "factory defaults under the hood" promise stays intact. The bar reads <code>Start Here</code>.</li>
+    <li><strong>Custom app icon</strong> and a properly sealed signature on the standalone — macOS now remembers the microphone permission across launches instead of re-prompting every time.</li>
+  </ul>
+</div>
+
+<div class="callout sage">
   <p><strong>Color story.</strong> <span style="color:var(--tan)">Tan</span> = the framing colour for almost every knob (Input Trim, Target LUFS, Range, Pull, Speed, Vari Comp, Vari Sat, True Peak). The outer arc is neutral; live data lives on the inner ring. <span style="color:var(--sage)">Sage</span> = thresholds, landmarks, and dialog-side activity (Gate outer arc and dialog-bias marker, Dialog Bias outer arc, in-window ticks on the trim suggestion meter, "boost" half of the AGC fill). <span style="color:var(--coral)">Coral</span> = live effort and "cut" activity (motion glows on Speed and Pull while the AGC is cutting, the Vari Sat saturation glow when in music mode, the centred 0 dB tick on the trim suggestion meter, peak indicators). Inner discs do most of the storytelling: bidirectional GR fills on Range and Pull, peak-hold trails on Vari Comp, motion glows on Speed, dialog spectrum tilt on Vari Sat. Watch the inner discs — they tell you what the plugin is actually doing right now.</p>
 </div>
 
@@ -294,10 +304,10 @@
 
 <p>This is the recommended starting place. The defaults are tuned to sound great on most live program; for the majority of broadcasts the only adjustment that matters is the one anchor — landing Input Trim so the AGC has the right range to work in. Watch the Gain Activity panel: short coral excursions = the AGC catching loud moments, brief sage excursions = the AGC lifting quiet ones, a long flat line = the trim is right and the chain is happy.</p>
 
-<p>Toggle the <strong>ONE KNOB</strong> pill off to reveal the full editor — all nine knobs, Vari Mode / Vocal Rider pills, and the preset selector come back. Toggling it back on prompts before resetting every parameter to factory defaults, because the promise of One Knob mode is "the defaults are what's under the hood."</p>
+<p>Toggle the <strong>ONE KNOB</strong> pill off to reveal the full editor — all nine knobs and the Vari Mode / Vocal Rider pills come back. Toggling it back on prompts before resetting every parameter to factory defaults, because the promise of One Knob mode is "the defaults are what's under the hood." The preset bar stays visible in One Knob mode but reads <code>Start Here</code> and is non-interactive, so the on-screen state always agrees with what the chain is doing.</p>
 
 <div class="callout sage">
-  <p><strong>What's still adjustable in One Knob mode:</strong> Input Trim (the one knob), Bypass, the Show-mode Lock, Audio I/O (standalone only). The Target and Gate markers on the LUFS bar are locked down so the underlying defaults stay defaults.</p>
+  <p><strong>What's still adjustable in One Knob mode:</strong> Input Trim (the one knob), Bypass, and the Show-mode Lock. The Target and Gate markers on the LUFS bar are locked down so the underlying defaults stay defaults. Audio device settings still live in the standalone wrapper's Options menu.</p>
 </div>
 
 <h2><span class="accent"></span>Set the plugin up to succeed</h2>
@@ -541,15 +551,6 @@
 
 <div class="control teal">
   <div class="label">
-    <div class="name">AUDIO I/O</div>
-  </div>
-  <div class="body">
-    <p>Standalone only. Opens the audio device picker so you can choose your interface, channels, sample rate, and buffer size. Hidden when running as a plugin (the host owns the audio pipeline).</p>
-  </div>
-</div>
-
-<div class="control teal">
-  <div class="label">
     <div class="name">LOCK / Show Mode</div>
   </div>
   <div class="body">
@@ -563,13 +564,14 @@
     <div class="name">Preset selector</div>
   </div>
   <div class="body">
-    <p>Dropdown anchored just left of the mkc logo in the header. <em>New in v0.7.6:</em> the real factory bank ships — <code>Start Here</code>, <code>Andy's Dialog Bus</code>, <code>Broadcast -24 Dialnorm</code>, and <code>LOUD AND PROUD</code>. Visible only when One Knob mode is off. The menu also exposes <strong>Save As…</strong>, <strong>Rename…</strong>, and <strong>Delete</strong> for user presets, plus a <em>Reveal User Presets Folder</em> shortcut. User presets live at <code>~/Library/Audio/Presets/Michael Curtis/Livestream Leveler/</code> as plain <code>.preset</code> XML files (so you can share them with colleagues by attaching the file to an email).</p>
+    <p>Dropdown anchored just left of the mkc logo in the header. <em>New in v0.7.6:</em> the real factory bank ships — <code>Start Here</code>, <code>Andy's Dialog Bus</code>, <code>Broadcast -24 Dialnorm</code>, and <code>LOUD AND PROUD</code>. The menu also exposes <strong>Save As…</strong>, <strong>Rename…</strong>, and <strong>Delete</strong> for user presets, plus a <em>Reveal User Presets Folder</em> shortcut. User presets live at <code>~/Library/Audio/Presets/Michael Curtis/Livestream Leveler/</code> as plain <code>.preset</code> XML files (so you can share them with colleagues by attaching the file to an email).</p>
+    <p><em>Updated in v0.7.7:</em> the bar is now visible in One Knob mode too, but greyed out and non-clickable — it reads <code>Start Here</code> to confirm "you're on factory defaults" without offering a swap that would break the mode's promise. Toggle One Knob off to switch presets.</p>
   </div>
 </div>
 
 <h2><span class="accent"></span>Activation, expiration, and reporting bugs</h2>
 
-<p><strong>Activation is per machine.</strong> Once you enter your key, every plugin instance and every project picks it up automatically — stored at <code>~/Library/Application Support/StreamLeveler/license.key</code>. Your existing <code>SLVL-…</code> beta keys keep working in v0.7.6.</p>
+<p><strong>Activation is per machine.</strong> Once you enter your key, every plugin instance and every project picks it up automatically — stored at <code>~/Library/Application Support/StreamLeveler/license.key</code>. Your existing <code>SLVL-…</code> beta keys keep working in v0.7.7.</p>
 
 <p><strong>Beta builds expire.</strong> When the deadline passes you'll see an "expired" overlay and audio will pass through unprocessed — the plugin will never go silent on a live stream feed. I'll send a new build before each expiry.</p>
 
