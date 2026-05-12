@@ -1,0 +1,48 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <radialGradient id="bg" cx="38%" cy="30%" r="78%">
+      <stop offset="0%" stop-color="#014f5e"></stop>
+      <stop offset="45%" stop-color="#012831"></stop>
+      <stop offset="100%" stop-color="#000f14"></stop>
+    </radialGradient>
+    <radialGradient id="shine" cx="32%" cy="22%" r="58%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.09"></stop>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"></stop>
+    </radialGradient>
+    <filter id="dotGlow" x="-80%" y="-80%" width="260%" height="260%">
+      <feGaussianBlur stdDeviation="28" result="blur"></feGaussianBlur>
+      <feMerge><feMergeNode in="blur"></feMergeNode><feMergeNode in="SourceGraphic"></feMergeNode></feMerge>
+    </filter>
+    <filter id="textGlow" x="-15%" y="-15%" width="130%" height="130%">
+      <feGaussianBlur stdDeviation="8" result="blur"></feGaussianBlur>
+      <feMerge><feMergeNode in="blur"></feMergeNode><feMergeNode in="SourceGraphic"></feMergeNode></feMerge>
+    </filter>
+    
+  </defs>
+
+  
+  <rect width="1024" height="1024" fill="url(#bg)"></rect>
+  <rect width="1024" height="1024" fill="url(#shine)"></rect>
+
+  
+  <line x1="0" y1="256" x2="1024" y2="256" stroke="rgba(0,0,0,0.07)" stroke-width="1"></line>
+  <line x1="0" y1="384" x2="1024" y2="384" stroke="rgba(0,0,0,0.07)" stroke-width="1"></line>
+  <line x1="0" y1="512" x2="1024" y2="512" stroke="rgba(0,0,0,0.07)" stroke-width="1"></line>
+  <line x1="0" y1="640" x2="1024" y2="640" stroke="rgba(0,0,0,0.07)" stroke-width="1"></line>
+  <line x1="0" y1="768" x2="1024" y2="768" stroke="rgba(0,0,0,0.07)" stroke-width="1"></line>
+
+  
+  <text x="512" y="632" font-family="&#39;Cormorant Garamond&#39;, Georgia, serif" font-style="italic" font-weight="300" font-size="560" fill="#ece3d2" text-anchor="middle" dominant-baseline="auto" opacity="0.96" filter="url(#textGlow)" letter-spacing="-20">LL</text>
+
+  
+  <circle cx="758" cy="264" r="58" fill="#e55a53" filter="url(#dotGlow)" opacity="1"></circle>
+
+  
+  <line x1="120" y1="784" x2="904" y2="784" stroke="rgba(236,227,210,0.16)" stroke-width="1.5"></line>
+
+  
+  <text x="512" y="844" font-family="&#39;DM Sans&#39;, Helvetica, Arial, sans-serif" font-size="38" font-weight="400" fill="rgba(236,227,210,0.48)" text-anchor="middle" letter-spacing="10">LIVESTREAM LEVELER</text>
+
+  
+  <text x="512" y="910" font-family="&#39;Cormorant Garamond&#39;, Georgia, serif" font-style="italic" font-weight="300" font-size="40" fill="rgba(236,227,210,0.22)" text-anchor="middle" letter-spacing="3">by mkc</text>
+</svg>

@@ -48,6 +48,7 @@ juce_add_plugin(StreamLeveler
     COPY_PLUGIN_AFTER_BUILD ${STREAM_LEVELER_COPY_AFTER_BUILD}
     MICROPHONE_PERMISSION_ENABLED TRUE
     MICROPHONE_PERMISSION_TEXT "Livestream Leveler needs microphone access to process live audio input."
+    ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/resources/app_icon.png"
 )
 
 target_sources(StreamLeveler PRIVATE
@@ -88,6 +89,36 @@ PUBLIC
     juce::juce_recommended_lto_flags
     juce::juce_recommended_warning_flags
 )
+
+# Override JUCE's generated Icon.icns with our hand-baked multi-resolution
+# version. JUCE downsamples ICON_BIG from a single PNG; the .icns in
+# resources/ is rendered directly from app_icon.svg at every Apple-standard
+# size (16/32/64/128/256/512/1024) for sharper Dock rendering at small
+# sizes. CFBundleIconFile is still set to "Icon" by JUCE, so dropping our
+# file in as Icon.icns is all that's needed.
+#
+# After the icon swap, re-sign the bundle ad-hoc with --force --deep so the
+# new Icon.icns is part of the signature. Without this, the linker's
+# default ad-hoc signature leaves Info.plist=not bound and Sealed
+# Resources=none, which means TCC (the macOS privacy daemon) can't persist
+# the microphone-permission grant — every relaunch re-prompts for mic
+# access. A properly sealed ad-hoc signature lets TCC associate the grant
+# with the bundle by Bundle ID + path.
+if(APPLE)
+    set(STREAM_LEVELER_ICNS "${CMAKE_CURRENT_SOURCE_DIR}/resources/app_icon.icns")
+    foreach(FORMAT IN ITEMS Standalone AU VST3)
+        set(TARGET_NAME StreamLeveler_${FORMAT})
+        if(TARGET ${TARGET_NAME})
+            add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "${STREAM_LEVELER_ICNS}"
+                    "$<TARGET_BUNDLE_CONTENT_DIR:${TARGET_NAME}>/Resources/Icon.icns"
+                COMMAND codesign --force --deep --sign -
+                    "$<TARGET_BUNDLE_DIR:${TARGET_NAME}>"
+                VERBATIM)
+        endif()
+    endforeach()
+endif()
 
 # ── Keygen CLI ────────────────────────────────────────────────────────────
 # Tiny standalone tool that prints a beta key for a given tester name.
