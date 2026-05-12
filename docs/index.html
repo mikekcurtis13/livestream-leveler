@@ -259,7 +259,7 @@
 <main>
 
 <header>
-  <h1>Livestream Leveler<span class="tag">BETA · v0.7.7</span></h1>
+  <h1>Livestream Leveler<span class="tag">BETA · v0.7.9</span></h1>
   <p>Bumper-bowling for stream feeds. Holds the loudness target without mangling tone.</p>
   <p style="margin-top:10px;font-size:15px;">Built for live stream feeds across the spectrum — church services, corporate keynotes and conferences, sports broadcasts, and large-format productions like the Sphere. Anywhere a single bus has to balance presenters, music, and unpredictable transitions for a stream listener who isn't in the room.</p>
   <p style="margin-top:10px;font-size:15px;">AGC catches long-term drift. Vari Vibe is a coupled comp + saturator pair whose detector parameters and harmonic palette modulate together between a music character and a dialog character based on what the leveler hears. The true-peak limiter catches whatever slips past. <strong>Four stages, one signal chain.</strong></p>
@@ -285,12 +285,13 @@
 </div>
 
 <div class="callout sage">
-  <p><strong>What's new in v0.7.7.</strong></p>
+  <p><strong>What's new in v0.7.9.</strong></p>
   <ul style="margin-top:6px;">
-    <li><strong>Hover tooltips on every knob and pill.</strong> Plain-English one-liner per control — orient without leaving the editor. Hover ~0.6 s.</li>
-    <li><strong>Header cleanup.</strong> The <code>AUDIO I/O</code> pill is gone; audio device settings still live in the standalone wrapper's Options menu / <em>Settings…</em> button. Removed because three pills on the right was crowding the logo.</li>
-    <li><strong>Preset bar visible in One Knob mode.</strong> Greyed out and non-clickable so the "factory defaults under the hood" promise stays intact. The bar reads <code>Start Here</code>.</li>
-    <li><strong>Custom app icon</strong> and a properly sealed signature on the standalone — macOS now remembers the microphone permission across launches instead of re-prompting every time.</li>
+    <li><strong>ACTIVATE pill pulses during demo.</strong> The cream/coral pill that rides the right edge of the AGC / Gain Activity banner now flips fill and text once per second so it reads as a call-to-action instead of a static label. Beta feedback — testers were missing the resting pill. Click it any time during the 30-minute demo window to jump straight to the activation overlay instead of waiting for the timer to expire.</li>
+    <li><strong>Dismissable activation overlay (v0.7.8).</strong> Opening the overlay early via the ACTIVATE pill gives you a Cancel button, so you can audition the activation flow and back out. After the demo expires the overlay is mandatory and Cancel is hidden — passthrough audio still flows so a live feed never goes silent.</li>
+    <li><strong>Persistent seat info (v0.7.8).</strong> The seat-count readout in the LICENSED tag (e.g. "3 of 5") now survives a cold DAW launch with no network. Previously it took a round-trip to the keyserver to populate, which was annoying when reopening a project offline.</li>
+    <li><strong>Middle-dot rendering fix (v0.7.8)</strong> on the LICENSED tag's separator. Was showing as mojibake on some macOS combinations.</li>
+    <li><strong>Hover tooltips on every knob and pill (v0.7.7).</strong> Plain-English one-liner per control — orient without leaving the editor. Hover ~0.6 s.</li>
   </ul>
 </div>
 
@@ -571,11 +572,11 @@
 
 <h2><span class="accent"></span>Activation, expiration, and reporting bugs</h2>
 
-<p><strong>Activation is per machine.</strong> Once you enter your key, every plugin instance and every project picks it up automatically — stored at <code>~/Library/Application Support/StreamLeveler/license.key</code>. Your existing <code>SLVL-…</code> beta keys keep working in v0.7.7.</p>
+<p><strong>Activation is per machine.</strong> Once you enter your key, every plugin instance and every project picks it up automatically — stored at <code>~/Library/Application Support/StreamLeveler/license.key</code>. Your existing <code>SLVL-…</code> beta keys keep working in v0.7.9.</p>
 
 <p><strong>Beta builds expire.</strong> When the deadline passes you'll see an "expired" overlay and audio will pass through unprocessed — the plugin will never go silent on a live stream feed. I'll send a new build before each expiry.</p>
 
-<p><strong>Demo mode (new in v0.7.6).</strong> If the plugin is opened without a key, it now runs the full chain for 30 minutes per session (a coral <code>DEMO / MM:SS REMAINING</code> readout appears under the title), then reverts to passthrough until activated. Live feeds stay alive either way; unactivated demo users just stop getting the leveler's processing after the timer expires.</p>
+<p><strong>Demo mode (new in v0.7.6, refined in v0.7.8–9).</strong> If the plugin is opened without a key, it runs the full chain for 30 minutes per session (a coral <code>DEMO / MM:SS REMAINING</code> readout appears under the title), then reverts to passthrough until activated. Inside that window a pulsing <strong>ACTIVATE</strong> pill rides the AGC banner — click it any time to jump to the activation overlay early. Live feeds stay alive either way; unactivated demo users just stop getting the leveler's processing after the timer expires.</p>
 
 <p><strong>About v1.0 licensing.</strong> A second key format (<code>MKCL-…</code>, asymmetric RSA-signed, no expiration) is staged in this build for the public launch. It doesn't affect beta testers — keep using your <code>SLVL-…</code> key. The paid-key plumbing is sitting dormant until launch.</p>
 
