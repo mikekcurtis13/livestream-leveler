@@ -846,6 +846,47 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
                      &dialogBiasKnob, &depthKnob, &glueKnob, &variSatKnob, &ceilingKnob })
         addAndMakeVisible (*s);
 
+    // Hover tooltips. Plain-English one-liners pulled from the user
+    // guide — enough to orient a first-time user without making them
+    // open the docs page.
+    inTrimKnob    .setTooltip ("Input Trim — static gain at the front of the chain. "
+                               "Lands the program in the AGC's working range. Watch the "
+                               "inner ring's sage 0 to +3 dB sweet-spot arc.");
+    targetKnob    .setTooltip ("Target LUFS — the loudness the AGC drives toward. "
+                               "−14 LUFS is a common streaming target. Drag the TRGT "
+                               "line on the meter for a faster set.");
+    rangeKnob     .setTooltip ("Range — how far the AGC is allowed to move. 10 is full "
+                               "broadcast authority (+12 / −24 dB); 0 freezes the AGC. "
+                               "Inner ring shows live boost (sage) and cut (coral).");
+    depthKnob     .setTooltip ("Pull — how forcefully the AGC chases the target. Range "
+                               "is how far it can move; Pull is how hard. 0 floats "
+                               "freely; 10 locks tight. Default 7 fits most material.");
+    speedKnob     .setTooltip ("Speed — AGC attack and release. 0 is program-brick "
+                               "(5 s / 8 s); 10 is responsive (200 ms / 700 ms). "
+                               "Higher chases faster, lower is smoother.");
+    gateKnob      .setTooltip ("Gate — LUFS threshold below which the AGC stops "
+                               "chasing. Prevents boosting noise floors. Safety net "
+                               "for silence, not a noise gate.");
+    dialogBiasKnob.setTooltip ("Dialog Bias — when the detector hears spoken dialog, "
+                               "lowers the effective LUFS target by up to N LU so a "
+                               "presenter doesn't punch over the music or crowd bed.");
+    glueKnob      .setTooltip ("Vari Comp — dual-detector compressor with a target-"
+                               "relative threshold. Character shifts between music "
+                               "and dialog based on the Vari Mode pill.");
+    variSatKnob   .setTooltip ("Vari Sat — asymmetric saturator after Vari Comp. Adds "
+                               "2nd harmonic so perceived bass survives translation to "
+                               "phones, laptops, and car dashboards.");
+    ceilingKnob   .setTooltip ("True Peak — brickwall ceiling. Output never exceeds "
+                               "this, measured in true-peak (ITU-R BS.1770-4). "
+                               "−1.0 dBTP is safe for most streaming destinations.");
+
+    bypassButton  .setTooltip ("Bypass — passes audio through untouched.");
+    showModeButton.setTooltip ("Show-mode Lock — locks every interactive control so a "
+                               "tester or operator can't bump a setting mid-show.");
+    detailButton  .setTooltip ("One Knob — hides every knob except Input Trim and "
+                               "parks the rest at factory defaults. Toggle off to "
+                               "reveal the full editor.");
+
     addAndMakeVisible (bypassButton);
 
     // Vari Mode pill — click-to-cycle AUTO → MUSIC → DIALOG → AUTO,
@@ -869,6 +910,10 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
             tp->endChangeGesture();
         }
     };
+    variModeButton->setTooltip ("Vari Mode — click to cycle AUTO / MUSIC / DIALOG. "
+                                "AUTO lets the voice detector decide; MUSIC and "
+                                "DIALOG force the endpoint. Drives both Vari Comp "
+                                "and Vari Sat in lockstep.");
     // Pill sits below the "Vari Comp" label, outside the glueKnob's
     // bounds — so it lives as a direct child of the editor, not the
     // slider. Bounds (editor-local) are set in resized() below.
@@ -881,6 +926,10 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     // user's tandemMode.
     vocalRiderButton = std::make_unique<VocalRiderPill> (
         kCol_brandSage, kCol_brandCream, kCol_well);
+    vocalRiderButton->setTooltip ("Vocal Rider — swaps Speed for a fast attack/release "
+                                  "pair (80 ms / 250 ms) and forces Vari Comp into "
+                                  "Dialog. Use it for vocal-up moments; snaps back "
+                                  "to your knob settings when off.");
     addAndMakeVisible (*vocalRiderButton);
 
     // setSize() above triggered resized() before variModeButton existed,
@@ -888,23 +937,6 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     // up with default (0,0,0,0) bounds — invisible. Re-run resized() now
     // that the pill is in place so it gets its bounds set.
     resized();
-
-    // Audio I/O button — only meaningful when running as the standalone
-    // .app. In hosted plugin builds the host owns the audio pipeline.
-    // We check at click-time rather than construction-time because
-    // JUCEApplicationBase::createInstance isn't set until main() runs,
-    // which races with editor construction in some hosting scenarios.
-    audioIoButton.setColour (juce::TextButton::buttonColourId,   kCol_brandTeal.withAlpha (0.20f));
-    audioIoButton.setColour (juce::TextButton::buttonOnColourId, kCol_brandTeal.withAlpha (0.35f));
-    audioIoButton.setColour (juce::TextButton::textColourOffId,  kCol_brandCream);
-    audioIoButton.setColour (juce::TextButton::textColourOnId,   kCol_brandCream);
-    audioIoButton.onClick = []
-    {
-        if (auto* holder = juce::StandalonePluginHolder::getInstance())
-            holder->showAudioSettingsDialog();
-    };
-    if (juce::StandalonePluginHolder::getInstance() != nullptr)
-        addAndMakeVisible (audioIoButton);
 
     // Show-mode lock — toggle pill that intercepts mouse on every
     // interactive control while engaged. Teal so it reads as a different
@@ -1091,14 +1123,9 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
         {
             const float logoH = 39.33f;
             const float logoW = logoH * (float) logoImage.getWidth() / (float) logoImage.getHeight();
-            // Sits left of the header right-stack. Stack is always at
-            // least Detail + Lock + Bypass (hosted) and adds Audio I/O
-            // when running standalone — width grows accordingly so the
-            // logo doesn't end up under a pill.
+            // Sits left of the header right-stack: Detail + Lock + Bypass.
             constexpr int kDetailBtnW = 80;
-            const int rightStackW = audioIoButton.isVisible()
-                                  ? (kHeaderBtnW * 2 + kShowModeBtnW + kDetailBtnW + kHeaderBtnGap * 3)
-                                  : (kHeaderBtnW     + kShowModeBtnW + kDetailBtnW + kHeaderBtnGap * 2);
+            const int rightStackW = kHeaderBtnW + kShowModeBtnW + kDetailBtnW + kHeaderBtnGap * 2;
             const float logoX = (float) (kWinW - kPadX - rightStackW - 12) - logoW;
             const float logoY = (kHeaderH - logoH) * 0.5f;
             g.setOpacity (0.88f);
@@ -2088,24 +2115,16 @@ void LivestreamLevelerEditor::resized()
     }
 
     // Header right-stack pills, laid out right-to-left:
-    //   Bypass  (always)   — far right
-    //   Audio I/O (standalone only) — left of Bypass when visible
-    //   Lock    (always)   — left of Audio I/O
-    //   Detail  (always)   — leftmost of the stack
-    // Always set bounds regardless of visibility — resized() runs once
-    // during setSize() before addAndMakeVisible() flips the flag, and JUCE
-    // doesn't re-fire resized() on visibility change. Hidden buttons with
-    // bounds are harmless; bounded-but-mispositioned buttons aren't.
+    //   Bypass  — far right
+    //   Lock    — left of Bypass
+    //   Detail  — leftmost of the stack
     constexpr int kDetailBtnW = 80;
     const int btnY      = (kHeaderH - kHeaderBtnH) / 2;
     const int bypassX   = kWinW - kPadX - kHeaderBtnW;
-    const int audioIoX  = bypassX - kHeaderBtnGap - kHeaderBtnW;
-    const int lockX     = (audioIoButton.isVisible() ? audioIoX : bypassX)
-                         - kHeaderBtnGap - kShowModeBtnW;
-    const int detailX   = lockX - kHeaderBtnGap - kDetailBtnW;
+    const int lockX     = bypassX - kHeaderBtnGap - kShowModeBtnW;
+    const int detailX   = lockX   - kHeaderBtnGap - kDetailBtnW;
 
     bypassButton  .setBounds (bypassX,  btnY, kHeaderBtnW,   kHeaderBtnH);
-    audioIoButton .setBounds (audioIoX, btnY, kHeaderBtnW,   kHeaderBtnH);
     showModeButton.setBounds (lockX,    btnY, kShowModeBtnW, kHeaderBtnH);
     detailButton  .setBounds (detailX,  btnY, kDetailBtnW,   kHeaderBtnH);
 
@@ -2116,9 +2135,7 @@ void LivestreamLevelerEditor::resized()
     // regardless of right-stack width.
     constexpr int kLogoApproxW = 80;
     constexpr int kPresetLogoGap = 10;
-    const int rightStackTotalW = audioIoButton.isVisible()
-        ? (kHeaderBtnW * 2 + kShowModeBtnW + kDetailBtnW + kHeaderBtnGap * 3)
-        : (kHeaderBtnW     + kShowModeBtnW + kDetailBtnW + kHeaderBtnGap * 2);
+    const int rightStackTotalW = kHeaderBtnW + kShowModeBtnW + kDetailBtnW + kHeaderBtnGap * 2;
     const int logoLeftX  = kWinW - kPadX - rightStackTotalW - 12 - kLogoApproxW;
     const int presetEndX = logoLeftX - kPresetLogoGap;
     presetBar.setBounds (presetEndX - kPresetW,
@@ -2192,10 +2209,15 @@ void LivestreamLevelerEditor::applyOneKnobMode (bool oneKnob)
     if (variModeButton)   variModeButton  ->setVisible (showAll);
     if (vocalRiderButton) vocalRiderButton->setVisible (showAll);
 
-    // Preset bar — also hidden in one-knob mode (preset selection
-    // implies tweaking, which contradicts the "factory defaults under
-    // the hood" promise).
-    presetBar.setVisible (showAll);
+    // Preset bar stays visible in both modes, but is greyed out and
+    // non-clickable in One Knob mode — the mode's promise is "factory
+    // defaults under the hood," so letting a tester swap presets there
+    // would change those defaults out from under them. Showing the bar
+    // dimmed signals "you're at the default preset" without offering a
+    // change.
+    presetBar.setVisible (true);
+    presetBar.setAlpha (oneKnob ? 0.45f : 1.0f);
+    presetBar.setInterceptsMouseClicks (! oneKnob, ! oneKnob);
 
     // Input Trim and its label stay visible in both modes.
     inTrimKnob.setVisible (true);
@@ -2221,6 +2243,14 @@ void LivestreamLevelerEditor::resetParamsToDefaults()
         ranged->setValueNotifyingHost (ranged->getDefaultValue());
         ranged->endChangeGesture();
     }
+
+    // Drop the stored preset name so the header bar reads "Start Here"
+    // (the factory-defaults fallback in refreshPresetBar). Without this,
+    // a user who loaded "LOUD AND PROUD" then re-engaged One Knob mode
+    // would see the old name in the bar even though the params are now
+    // defaults.
+    proc.apvts.state.setProperty ("currentPreset", juce::String(), nullptr);
+    refreshPresetBar();
 }
 
 void LivestreamLevelerEditor::promptEnterOneKnobMode()

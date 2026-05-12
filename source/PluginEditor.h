@@ -40,6 +40,13 @@ private:
     juce::Label  variSatLbl;
     juce::ToggleButton bypassButton { "Bypass" };
 
+    // Hover tooltips for every knob and header pill. JUCE pulls tooltip
+    // text from each control's SettableTooltipClient interface; the
+    // TooltipWindow is the single popup that paints them. Owning it on
+    // the editor keeps tooltips scoped to this plugin window so they
+    // don't leak across DAWs that host multiple plugin editors at once.
+    juce::TooltipWindow tooltipWindow { this, 600 };
+
     // Show-mode lock — pill in the header that disables knob/button
     // interaction while engaged so a tester or operator can't bump a
     // setting mid-show. Editor-local state, not an APVTS parameter:
@@ -92,11 +99,6 @@ private:
     // are untouched and snap back on toggle-off. APVTS-attached so
     // state persists with the project.
     std::unique_ptr<VocalRiderPill> vocalRiderButton;
-
-    // Visible only when running as the standalone .app — opens JUCE's
-    // Audio/MIDI settings dialog so testers can pick an interface and
-    // channels without hunting for the wrapper's chrome button.
-    juce::TextButton   audioIoButton { "AUDIO I/O" };
 
     void applyShowModeLock();
 
