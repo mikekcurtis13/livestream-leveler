@@ -99,6 +99,13 @@ void BetaOverlay::setExpirationDateText (const juce::String& dateStr)
         repaint();
 }
 
+void BetaOverlay::setLastErrorMessage (const juce::String& msg)
+{
+    if (msg.isNotEmpty())
+        errorLabel.setText (msg, juce::dontSendNotification);
+    // submit() flips visibility on; we just update the text.
+}
+
 void BetaOverlay::updateChildVisibility()
 {
     const bool activating = mode == Mode::Activate;

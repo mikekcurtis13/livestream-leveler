@@ -119,23 +119,13 @@ namespace mkc::license
     {
         constexpr int kModulusBytes = 256;   // RSA-2048
 
-        // PKCS#1 v1.5-style padding wrapped around SHA-256(slug|nonce).
-        // The `|` separator prevents (slug="AB", nonce="C") from
-        // colliding with (slug="A", nonce="BC"). Layout:
-        //   0x00 0x01 [PS = 0xFF×k] 0x00 [32-byte SHA-256(slug|nonce)]
-        // where k = kModulusBytes - 32 - 3. Leading 0x00 ensures the
-        // resulting bigint is strictly less than the modulus regardless
-        // of the high bit of the hash.
-        inline juce::MemoryBlock padHash (const juce::String& slugStr,
-                                          const juce::String& nonce)
+        // PKCS#1 v1.5-style padding wrapped around SHA-256(arbitrary
+        // message bytes). Used by both license-key verification
+        // (message = slug|nonce) and activation-token verification
+        // (message = slug|nonce|machineId).
+        inline juce::MemoryBlock padHashOfMessage (const juce::MemoryBlock& message)
         {
-            juce::MemoryBlock msg;
-            const auto slugUtf8  = slugStr.toRawUTF8();
-            const auto nonceUtf8 = nonce.toRawUTF8();
-            msg.append (slugUtf8,  std::strlen (slugUtf8));
-            msg.append ("|", 1);
-            msg.append (nonceUtf8, std::strlen (nonceUtf8));
-            const auto hash = juce::SHA256 (msg.getData(), msg.getSize()).getRawData();
+            const auto hash = juce::SHA256 (message.getData(), message.getSize()).getRawData();
             jassert (hash.getSize() == 32);
 
             juce::MemoryBlock m;
@@ -149,6 +139,34 @@ namespace mkc::license
             p[2 + psLen] = 0x00;
             std::memcpy (p + 3 + psLen, hash.getData(), 32);
             return m;
+        }
+
+        inline juce::MemoryBlock padHash (const juce::String& slugStr,
+                                          const juce::String& nonce)
+        {
+            juce::MemoryBlock msg;
+            const auto slugUtf8  = slugStr.toRawUTF8();
+            const auto nonceUtf8 = nonce.toRawUTF8();
+            msg.append (slugUtf8,  std::strlen (slugUtf8));
+            msg.append ("|", 1);
+            msg.append (nonceUtf8, std::strlen (nonceUtf8));
+            return padHashOfMessage (msg);
+        }
+
+        inline juce::MemoryBlock padHashWithMachine (const juce::String& slugStr,
+                                                     const juce::String& nonce,
+                                                     const juce::String& machineId)
+        {
+            juce::MemoryBlock msg;
+            const auto slugUtf8    = slugStr.toRawUTF8();
+            const auto nonceUtf8   = nonce.toRawUTF8();
+            const auto machineUtf8 = machineId.toRawUTF8();
+            msg.append (slugUtf8,    std::strlen (slugUtf8));
+            msg.append ("|", 1);
+            msg.append (nonceUtf8,   std::strlen (nonceUtf8));
+            msg.append ("|", 1);
+            msg.append (machineUtf8, std::strlen (machineUtf8));
+            return padHashOfMessage (msg);
         }
 
         // JUCE BigInteger uses little-endian byte order. RSA convention
@@ -241,6 +259,74 @@ namespace mkc::license
             juce::String slug;
             juce::String nonce;
         };
+
+        // Activation tokens — issued by the keyserver after a successful
+        // /activate call. Format:
+        //   ACTV-<SLUG>-<NONCE>-<MACHINE_ID>-<base64sig>
+        // Signed by the same RSA private key as the license key; the
+        // plugin uses its embedded public key to verify both. The
+        // machine ID baked into the token must match the machine the
+        // plugin is currently running on, or the token is rejected.
+        inline bool verifyActivation (const juce::String& slugStr,
+                                      const juce::String& nonce,
+                                      const juce::String& machineId,
+                                      const juce::String& sigBase64)
+        {
+            if (! mkc::rsa::isPublicKeyConfigured()) return false;
+
+            juce::MemoryOutputStream sigStream;
+            if (! juce::Base64::convertFromBase64 (sigStream, sigBase64))
+                return false;
+            const auto sigBlock = sigStream.getMemoryBlock();
+            if (sigBlock.getSize() != (size_t) kModulusBytes) return false;
+
+            auto sigBi = fromBigEndian (sigBlock);
+            juce::RSAKey pub (juce::String (mkc::rsa::kPublicKeyExponent) + "," +
+                              juce::String (mkc::rsa::kPublicKeyModulus));
+            if (! pub.applyToValue (sigBi)) return false;
+
+            const auto expected  = padHashWithMachine (slugStr, nonce, machineId);
+            const auto recovered = toBigEndian (sigBi, (size_t) kModulusBytes);
+            return expected.matches (recovered.getData(), recovered.getSize());
+        }
+
+        struct ValidatedActivation
+        {
+            juce::String slug;
+            juce::String nonce;
+            juce::String machineId;
+        };
+
+        inline std::optional<ValidatedActivation> validateActivationToken (const juce::String& tokenText)
+        {
+            juce::String compact;
+            for (auto c : tokenText)
+                if (c != ' ' && c != '\t' && c != '\r' && c != '\n')
+                    compact += c;
+            const auto trimmed = compact.trim();
+            if (! trimmed.toUpperCase().startsWith ("ACTV-")) return {};
+
+            const auto rest = trimmed.substring (5);
+            const auto d1   = rest.indexOfChar ('-');
+            if (d1 < 1) return {};
+            const auto slugPart  = rest.substring (0, d1).toUpperCase();
+
+            const auto afterSlug = rest.substring (d1 + 1);
+            const auto d2        = afterSlug.indexOfChar ('-');
+            if (d2 < 1) return {};
+            const auto noncePart = afterSlug.substring (0, d2).toUpperCase();
+
+            const auto afterNonce = afterSlug.substring (d2 + 1);
+            const auto d3         = afterNonce.indexOfChar ('-');
+            if (d3 < 1) return {};
+            const auto machinePart = afterNonce.substring (0, d3).toUpperCase();
+
+            const auto sigPart    = afterNonce.substring (d3 + 1);
+
+            if (! verifyActivation (slugPart, noncePart, machinePart, sigPart))
+                return {};
+            return ValidatedActivation { slugPart, noncePart, machinePart };
+        }
 
         inline std::optional<ValidatedKey> validate (const juce::String& keyText)
         {

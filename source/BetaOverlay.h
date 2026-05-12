@@ -24,6 +24,11 @@ public:
     void setTesterName (const juce::String& name);             // welcome line on Activate's success state (unused at present)
     void setExpirationDateText (const juce::String& dateStr);  // body line on Expired
 
+    // Override the default error text shown when onActivate returns
+    // false. Carries the specific server-side reason (network down,
+    // bad key, etc.) up from the processor's tryActivate path.
+    void setLastErrorMessage (const juce::String& msg);
+
     // Returns true if the key was accepted (overlay will hide itself),
     // false to flash the error label and let the user retry.
     std::function<bool (const juce::String&)> onActivate;

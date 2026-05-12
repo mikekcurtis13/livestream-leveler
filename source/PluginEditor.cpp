@@ -1024,8 +1024,12 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     overlay.setExpirationDateText (mkc::beta::expirationDisplayDate());
     overlay.onActivate = [this] (const juce::String& key) -> bool
     {
-        if (! proc.tryActivate (key))
+        const auto result = proc.tryActivate (key);
+        if (! result.ok)
+        {
+            overlay.setLastErrorMessage (result.errorMessage);
             return false;
+        }
 
         syncOverlayState();
         repaint();
@@ -1099,8 +1103,30 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
                 const auto name = proc.getTesterName();
                 if (name.isNotEmpty())
                 {
-                    g.setColour (kCol_dimText);
-                    g.drawText ("LICENSED / " + name, tagArea, juce::Justification::centredLeft);
+                    // Build the tag string. Paid (MKCL-) licenses carry
+                    // seat info so the user can see "1 OF 2 MACHINES" or
+                    // a coral over-limit warning. Beta (SLVL-) licenses
+                    // have seatCount = -1 and just show "LICENSED / NAME".
+                    const int cnt = proc.getSeatCount();
+                    const int lim = proc.getSeatLimit();
+                    juce::String tag = "LICENSED / " + name;
+                    juce::Colour col = kCol_dimText;
+                    if (cnt > 0)
+                    {
+                        if (lim > 0)
+                        {
+                            tag += "   ·   " + juce::String (cnt) + " OF "
+                                 + juce::String (lim) + " MACHINES";
+                            if (cnt > lim)
+                                col = kCol_brandCoral.withAlpha (0.85f);
+                        }
+                        else if (lim == 0)
+                        {
+                            tag += "   ·   " + juce::String (cnt) + " MACHINES";
+                        }
+                    }
+                    g.setColour (col);
+                    g.drawText (tag, tagArea, juce::Justification::centredLeft);
                 }
             }
             else if (! proc.isDemoExpired())

@@ -62,7 +62,35 @@ public:
 
     bool         isLicensed()    const noexcept { return licensed.load (std::memory_order_relaxed); }
     juce::String getTesterName() const;
-    bool         tryActivate (const juce::String& enteredKey);  // returns true on accept; persists to disk
+
+    // Activation result. Carries the seat status back from the
+    // keyserver so the editor can show "Activated 2 of 2" or a
+    // soft-limit warning. For SLVL- (legacy beta) keys the network
+    // call is skipped — those keys aren't machine-bound — and the
+    // seat fields land at -1/-1 to signal "not applicable".
+    struct ActivationResult
+    {
+        bool         ok          { false };
+        juce::String errorMessage;
+        juce::String slug;
+        juce::String nonce;
+        int          seatCount   { -1 };   // -1 = not applicable (e.g. SLVL- key)
+        int          seatLimit   { -1 };   // -1 = unlimited (MKCL- with seatLimit=0) or not applicable
+        bool         withinLimit { true };
+    };
+    ActivationResult tryActivate (const juce::String& enteredKey);
+
+    // Live seat info for the header readout. -1/-1 if the current
+    // license is SLVL- (no machine binding) or no activation has
+    // happened in this process yet.
+    int  getSeatCount() const noexcept { return seatCount.load (std::memory_order_relaxed); }
+    int  getSeatLimit() const noexcept { return seatLimit.load (std::memory_order_relaxed); }
+    bool isOverSeatLimit() const noexcept
+    {
+        const int lim = seatLimit.load (std::memory_order_relaxed);
+        const int cnt = seatCount.load (std::memory_order_relaxed);
+        return lim > 0 && cnt > lim;
+    }
 
     // Per-instance 30-minute demo. The chain processes normally for
     // the first 30 minutes after the plugin is instantiated, then
@@ -79,6 +107,7 @@ public:
     }
 
     static juce::File getLicenseFile();
+    static juce::File getActivationTokenFile();   // sibling file in the same dir, holds the ACTV- token
 
 private:
     void processInternal (juce::AudioBuffer<float>&, bool isBypassed);
@@ -122,6 +151,16 @@ private:
     float              busCompLfBaselineDb   {-50.0f}; // slow EMA of LP block peak
     std::atomic<bool>  betaExpired  {false};
     std::atomic<bool>  licensed     {false};
+
+    // Machine-binding state — populated only for MKCL- (paid) keys.
+    // The seat counts come from the keyserver's /activate response
+    // and surface in the header so users see "2 of 2" or an over-
+    // limit warning. -1 sentinels mean "not applicable" (SLVL- key
+    // or no activation has happened yet this session).
+    std::atomic<int>   seatCount    { -1 };
+    std::atomic<int>   seatLimit    { -1 };
+    juce::String       activationToken;
+    juce::String       cachedMachineId;
 
     // Wall-clock moment this plugin instance was constructed. Used to
     // gate the demo timer. juce::Time::currentTimeMillis() is a fast

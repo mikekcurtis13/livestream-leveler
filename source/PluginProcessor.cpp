@@ -1,5 +1,8 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "ActivationConfig.h"
+
+#include <juce_core/juce_core.h>
 
 namespace
 {
@@ -44,14 +47,37 @@ LivestreamLevelerProcessor::LivestreamLevelerProcessor()
     instanceStartMs = juce::Time::currentTimeMillis();
     refreshBetaExpiration();
 
+    cachedMachineId = mkc::activation::getMachineId();
+
     // License is machine-global, not per-project — held in
     // ~/Library/Application Support/StreamLeveler/license.key. If the file
     // is missing or invalid, the editor's overlay prompts for a key.
     if (const auto stored = getLicenseFile().loadFileAsString().trim();
         stored.isNotEmpty())
     {
-        if (auto slug = mkc::license::validate (stored))
+        if (stored.toUpperCase().startsWith ("MKCL-"))
         {
+            // Paid key — must also have a matching activation token
+            // on disk, and that token's machine ID must match the
+            // current machine. If either check fails the plugin runs
+            // unlicensed (demo timer starts ticking) and the editor's
+            // overlay will offer re-activation when the demo expires.
+            auto tokenText = getActivationTokenFile().loadFileAsString().trim();
+            if (tokenText.isNotEmpty())
+                if (auto activation = mkc::license::asymmetric::validateActivationToken (tokenText))
+                    if (activation->machineId == cachedMachineId)
+                        if (auto keyParts = mkc::license::asymmetric::validate (stored))
+                            if (keyParts->slug == activation->slug && keyParts->nonce == activation->nonce)
+                            {
+                                testerName      = keyParts->slug;
+                                activationToken = tokenText;
+                                licensed.store (true, std::memory_order_relaxed);
+                            }
+        }
+        else if (auto slug = mkc::license::validate (stored))
+        {
+            // Legacy SLVL- beta key — no machine binding required;
+            // beta expiration in BetaConfig.h is the only time gate.
             testerName = *slug;
             licensed.store (true, std::memory_order_relaxed);
         }
@@ -87,20 +113,149 @@ bool LivestreamLevelerProcessor::isDemoExpired() const noexcept
     return (juce::Time::currentTimeMillis() - instanceStartMs) >= kDemoDurationMs;
 }
 
-bool LivestreamLevelerProcessor::tryActivate (const juce::String& enteredKey)
+juce::File LivestreamLevelerProcessor::getActivationTokenFile()
 {
-    auto slug = mkc::license::validate (enteredKey);
-    if (! slug)
-        return false;
+    return getLicenseFile().getParentDirectory().getChildFile ("activation.token");
+}
 
-    auto f = getLicenseFile();
-    f.getParentDirectory().createDirectory();
-    if (! f.replaceWithText (enteredKey.trim()))
-        return false;
+LivestreamLevelerProcessor::ActivationResult
+LivestreamLevelerProcessor::tryActivate (const juce::String& enteredKey)
+{
+    ActivationResult result;
 
-    testerName = *slug;
+    // First, local signature check. Catches typos / bad keys without
+    // a network round-trip and tells the user immediately whether the
+    // key string itself is well-formed.
+    auto local = mkc::license::asymmetric::validate (enteredKey);
+    if (! local)
+    {
+        if (auto legacySlug = mkc::license::symmetric::validate (enteredKey))
+        {
+            // SLVL- beta path — no machine binding, no /activate POST.
+            auto f = getLicenseFile();
+            f.getParentDirectory().createDirectory();
+            if (! f.replaceWithText (enteredKey.trim()))
+            {
+                result.errorMessage = "Couldn't write license file.";
+                return result;
+            }
+            // Wipe any stale activation token from a previous paid
+            // activation so we don't try to use it next time.
+            getActivationTokenFile().deleteFile();
+
+            testerName = *legacySlug;
+            licensed.store (true, std::memory_order_relaxed);
+            seatCount.store (-1, std::memory_order_relaxed);
+            seatLimit.store (-1, std::memory_order_relaxed);
+            result.ok   = true;
+            result.slug = *legacySlug;
+            return result;
+        }
+
+        result.errorMessage = "That key isn't valid.";
+        return result;
+    }
+
+    // Paid (MKCL-) key — POST to the keyserver to register this
+    // machine and receive a signed activation token. Blocks the
+    // calling thread until the response or timeout; called from the
+    // overlay's submit button, so blocking briefly is acceptable.
+    if (cachedMachineId.isEmpty())
+        cachedMachineId = mkc::activation::getMachineId();
+    if (cachedMachineId.isEmpty())
+    {
+        result.errorMessage = "Couldn't read this machine's identifier.";
+        return result;
+    }
+
+    juce::DynamicObject::Ptr bodyObj = new juce::DynamicObject();
+    bodyObj->setProperty ("key",       enteredKey.trim());
+    bodyObj->setProperty ("machineId", cachedMachineId);
+    const auto bodyJson = juce::JSON::toString (juce::var (bodyObj.get()), false);
+
+    const juce::String url = juce::String (mkc::activation::kBaseUrl)
+                           + "/activate/"
+                           + mkc::activation::kProductKey;
+
+    juce::URL postUrl (url);
+    postUrl = postUrl.withPOSTData (bodyJson);
+
+    juce::StringPairArray responseHeaders;
+    int statusCode = 0;
+    auto stream = postUrl.createInputStream (
+        juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inPostData)
+            .withConnectionTimeoutMs (mkc::activation::kActivationTimeoutMs)
+            .withResponseHeaders     (&responseHeaders)
+            .withStatusCode          (&statusCode)
+            .withExtraHeaders        ("Content-Type: application/json"));
+
+    if (stream == nullptr)
+    {
+        result.errorMessage = "Couldn't reach the activation server. Check your internet and try again.";
+        return result;
+    }
+
+    const auto responseBody = stream->readEntireStreamAsString();
+    if (statusCode < 200 || statusCode >= 300)
+    {
+        result.errorMessage = "Activation server returned an error ("
+                            + juce::String (statusCode) + "). " + responseBody;
+        return result;
+    }
+
+    auto parsed = juce::JSON::parse (responseBody);
+    auto* obj = parsed.getDynamicObject();
+    if (obj == nullptr || ! obj->hasProperty ("ok") || ! (bool) obj->getProperty ("ok"))
+    {
+        result.errorMessage = "Activation server response: "
+                            + obj->getProperty ("error").toString();
+        return result;
+    }
+
+    const auto returnedToken = obj->getProperty ("activationToken").toString();
+    const auto returnedSlug  = obj->getProperty ("slug").toString();
+    const auto returnedNonce = obj->getProperty ("nonce").toString();
+    const auto returnedSeatCount = (int) obj->getProperty ("seatCount");
+    const auto returnedSeatLimit = (int) obj->getProperty ("seatLimit");
+    const auto returnedWithinLimit = (bool) obj->getProperty ("withinLimit");
+
+    // Independently verify the token before trusting it — defense in
+    // depth against a compromised/man-in-the-middle response. We're
+    // running on Mike's customers' machines; if anything looks wrong
+    // we'd rather fail closed.
+    auto verified = mkc::license::asymmetric::validateActivationToken (returnedToken);
+    if (! verified
+     || verified->slug      != local->slug
+     || verified->nonce     != local->nonce
+     || verified->machineId != cachedMachineId)
+    {
+        result.errorMessage = "Activation token from server failed verification.";
+        return result;
+    }
+
+    // Persist everything we need to skip the network call next launch.
+    auto keyFile = getLicenseFile();
+    keyFile.getParentDirectory().createDirectory();
+    if (! keyFile.replaceWithText (enteredKey.trim())
+     || ! getActivationTokenFile().replaceWithText (returnedToken))
+    {
+        result.errorMessage = "Couldn't write license / activation file.";
+        return result;
+    }
+
+    testerName      = local->slug;
+    activationToken = returnedToken;
     licensed.store (true, std::memory_order_relaxed);
-    return true;
+    seatCount.store (returnedSeatCount, std::memory_order_relaxed);
+    seatLimit.store (returnedSeatLimit, std::memory_order_relaxed);
+
+    result.ok          = true;
+    result.slug        = returnedSlug;
+    result.nonce       = returnedNonce;
+    result.seatCount   = returnedSeatCount;
+    result.seatLimit   = returnedSeatLimit;
+    result.withinLimit = returnedWithinLimit;
+    return result;
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout
