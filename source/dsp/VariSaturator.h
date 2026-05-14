@@ -134,12 +134,19 @@ public:
         // clip on shapeAsym's ±1 pre-clamp.
         const float dbias = std::clamp (params.dbiasNorm, 0.0f, 1.0f);
 
-        // amount → asymPad. amount=0 → asymPad=10 (very mild shaping),
-        // amount=1 → asymPad=1 (max shape). Same parameterisation
-        // Tube2 uses for its asymmetric stage; gives a natural taper
-        // because the sqrt nonlinearity doesn't kick in hard until
-        // asymPad gets close to the input amplitude.
-        const float asymPad    = 1.0f + 9.0f * (1.0f - params.amount);
+        // Global saturation trim: the asymmetric shaper runs at 80% of
+        // the knob's nominal drive — knob at 10 lands at an effective
+        // 0.8 amount. Pulls the whole Vari Sat range back without
+        // changing the knob's feel or the 0 = bypass behaviour above.
+        constexpr float kAmountTrim = 0.8f;
+        const float effAmount = params.amount * kAmountTrim;
+
+        // effAmount → asymPad. effAmount=0 → asymPad=10 (very mild
+        // shaping), effAmount=1 → asymPad=1 (max shape). Same
+        // parameterisation Tube2 uses for its asymmetric stage; gives a
+        // natural taper because the sqrt nonlinearity doesn't kick in
+        // hard until asymPad gets close to the input amplitude.
+        const float asymPad    = 1.0f + 9.0f * (1.0f - effAmount);
         const float invAsymPad = 1.0f / asymPad;
 
         // Target-relative drive scaling. Reference is −14 LUFS — at that

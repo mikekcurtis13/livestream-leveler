@@ -32,7 +32,7 @@ namespace mkc::dsp
 // running a different target shifted post-AGC program but not the
 // threshold, breaking comp engagement character. v0.7 fixes this.
 //
-// Sits between the AGC and the True-Peak limiter. The 100 Hz HPF
+// Sits between the AGC and the True-Peak limiter. The 60 Hz HPF
 // (modulated up to 250 Hz on dialog) keeps the detector from chasing
 // kick/bass — without it the comp pumps on every hit. Audio path stays
 // full-band; only the sidechain is filtered.
@@ -325,8 +325,8 @@ private:
         const float t = params.dbiasNorm;
         auto lerp = [] (float a, float b, float x) { return a + (b - a) * x; };
 
-        // HPF corner: 100 Hz music → 250 Hz dialog. 1-pole, 6 dB/oct fixed.
-        const float hpfHz = lerp (100.0f, 250.0f, t);
+        // HPF corner: 60 Hz music → 250 Hz dialog. 1-pole, 6 dB/oct fixed.
+        const float hpfHz = lerp (60.0f, 250.0f, t);
         hpCoef = (float) std::exp (-2.0 * M_PI * hpfHz / sr);
 
         // Peak attack: 6 ms music → 1 ms dialog.
