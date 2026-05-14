@@ -259,7 +259,7 @@
 <main>
 
 <header>
-  <h1>Livestream Leveler<span class="tag">BETA · v0.7.11</span></h1>
+  <h1>Livestream Leveler<span class="tag">BETA · v0.7.12</span></h1>
   <p>Bumper-bowling for stream feeds. Holds the loudness target without mangling tone.</p>
   <p style="margin-top:10px;font-size:15px;">Built for live stream feeds across the spectrum — church services, corporate keynotes and conferences, sports broadcasts, and large-format productions like the Sphere. Anywhere a single bus has to balance presenters, music, and unpredictable transitions for a stream listener who isn't in the room.</p>
   <p style="margin-top:10px;font-size:15px;">AGC catches long-term drift. Vari Vibe is a coupled comp + saturator pair whose detector parameters and harmonic palette modulate together between a music character and a dialog character based on what the leveler hears. The true-peak limiter catches whatever slips past. <strong>Four stages, one signal chain.</strong></p>
@@ -285,11 +285,13 @@
 </div>
 
 <div class="callout sage">
-  <p><strong>What's new in v0.7.11.</strong></p>
+  <p><strong>What's new in v0.7.12.</strong></p>
   <ul style="margin-top:6px;">
-    <li><strong>Tighter pull on controlled dialog.</strong> The comfort band — where the AGC eases off so already-in-range dialog keeps its natural dynamics — now engages within 10 dB of target instead of 15. Dialog that's already close gets nudged a hair more firmly toward target.</li>
-    <li><strong>More lift on intimate, quiet dialog.</strong> The sparseness detector recognizes hushed, close dialog sitting below the recent program baseline and backs off the Dialog Bias knob — it doesn't want the same aggressive lift a loud host gets. It was backing off by up to 70%; now it's capped at 55%, so quiet prayer and intimate moments keep more of the lift you dialed in.</li>
-    <li><strong>Dialog Bias responds sooner.</strong> DBIAS now ramps in over ~1.3 s once dialog is clearly present, down from 1.5 s — it starts shaping the target a touch sooner when someone starts talking, without grabbing at vocal-forward choruses on the way.</li>
+    <li><strong>Vari Sat won't distort on voice.</strong> Running in dialog mode at quiet targets — −16 LUFS and below — big peaks could hit the saturator's internal clip ceiling and distort. The shaper input is now hard-capped well below that ceiling on dialog, so voice gets subtle harmonic warming and nothing else. Music is untouched — it keeps the full bass-pop voicing.</li>
+    <li><strong>The Input Trim meter keeps up with the knob.</strong> The suggestion fill ran on a slow 3-second average — fine for reading steady program, but it lagged when you were actively dialing trim into the sage window. It now tracks fast while the knob is moving and for a beat after, then settles back to the slow average.</li>
+    <li><strong>Tighter pull on controlled dialog (v0.7.11).</strong> The comfort band — where the AGC eases off so already-in-range dialog keeps its natural dynamics — now engages within 10 dB of target instead of 15. Dialog that's already close gets nudged a hair more firmly toward target.</li>
+    <li><strong>More lift on intimate, quiet dialog (v0.7.11).</strong> The sparseness detector recognizes hushed, close dialog sitting below the recent program baseline and backs off the Dialog Bias knob — it doesn't want the same aggressive lift a loud host gets. It was backing off by up to 70%; now it's capped at 55%, so quiet prayer and intimate moments keep more of the lift you dialed in.</li>
+    <li><strong>Dialog Bias responds sooner (v0.7.11).</strong> DBIAS now ramps in over ~1.3 s once dialog is clearly present, down from 1.5 s — it starts shaping the target a touch sooner when someone starts talking, without grabbing at vocal-forward choruses on the way.</li>
     <li><strong>The Rider pill is now VOX (v0.7.10).</strong> Same control — it swaps Speed for a fast vocal attack/release pair and forces Vari Comp into Dialog — but the label now tells you what it does. Beta feedback: "Rider" didn't land unless you already knew Waves Vocal Rider.</li>
     <li><strong>Tooltip dashes render correctly (v0.7.10).</strong> Em-dashes were showing as mojibake on release builds. Fixed across every knob and pill tooltip.</li>
     <li><strong>Vari Comp tooltip names the GR scale (v0.7.10).</strong> The inner ring meters gain reduction — full ring is -6 dB, halfway is -3 dB — and auto makeup gain is always on. The DBIAS marker on the LUFS meter also stops clipping its label.</li>
@@ -580,7 +582,7 @@
 
 <h2><span class="accent"></span>Activation, expiration, and reporting bugs</h2>
 
-<p><strong>Activation is per machine.</strong> Once you enter your key, every plugin instance and every project picks it up automatically — stored at <code>~/Library/Application Support/StreamLeveler/license.key</code>. Your existing <code>SLVL-…</code> beta keys keep working in v0.7.11.</p>
+<p><strong>Activation is per machine.</strong> Once you enter your key, every plugin instance and every project picks it up automatically — stored at <code>~/Library/Application Support/StreamLeveler/license.key</code>. Your existing <code>SLVL-…</code> beta keys keep working in v0.7.12.</p>
 
 <p><strong>Beta builds expire.</strong> When the deadline passes you'll see an "expired" overlay and audio will pass through unprocessed — the plugin will never go silent on a live stream feed. I'll send a new build before each expiry.</p>
 

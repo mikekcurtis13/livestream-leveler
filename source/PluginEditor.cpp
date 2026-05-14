@@ -2832,7 +2832,22 @@ void LivestreamLevelerEditor::timerCallback()
     // Frozen during gate-active so silence doesn't pull the meter
     // toward 0 and lie about the program.
     {
-        constexpr float kEmaAlpha = 1.0f / 90.0f;    // ~3s @ 30 Hz timer
+        constexpr float kEmaAlphaSlow = 1.0f / 90.0f;  // ~3s @ 30 Hz — steady program
+        constexpr float kEmaAlphaFast = 1.0f / 9.0f;   // ~0.3s @ 30 Hz — actively trimming
+
+        // When Input Trim moves, track fast for ~1s so the fill keeps up
+        // with the knob (and the AGC's GR settling behind it) as the user
+        // dials into the sage window. Steady program falls back to the
+        // slow 3s average so the fill doesn't jitter.
+        const float inTrimNow = proc.apvts.getRawParameterValue ("inTrim")->load();
+        if (std::abs (inTrimNow - prevInTrim) > 1.0e-4f)
+            trimAdjustTicks = 30;                      // ~1s @ 30 Hz
+        else if (trimAdjustTicks > 0)
+            --trimAdjustTicks;
+        prevInTrim = inTrimNow;
+
+        const float kEmaAlpha = (trimAdjustTicks > 0) ? kEmaAlphaFast
+                                                      : kEmaAlphaSlow;
 
         if (! ga)
             trimGrEma += kEmaAlpha * (lvl - trimGrEma);

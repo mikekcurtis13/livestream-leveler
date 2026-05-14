@@ -52,11 +52,13 @@ public:
                                      // shaping stays consistent across targets
         // Dialog-bias modulation, fed by the same variDialogMix the
         // Vari Comp uses. 0 = music endpoint (full bass-pop character);
-        // 1 = dialog endpoint (effective drive halved, so the
-        // asymmetric shaper backs off on voice content and the low-end
-        // thickening doesn't muddy intelligibility). Lerps continuously
-        // along that axis so the saturator and comp shift together as
-        // program content moves between music and dialog.
+        // 1 = dialog endpoint (shaper input hard-capped well below its
+        // pre-clamp so dialog gets subtle warming with no audible
+        // distortion, and the input spectrum tilts toward upper mids so
+        // the harmonics that are generated land in the vocal-presence
+        // band). Lerps continuously along that axis so the saturator and
+        // comp shift together as program content moves between music and
+        // dialog.
         float dbiasNorm  = 0.0f;     // 0..1
     };
 
@@ -125,11 +127,11 @@ public:
             return;
         }
 
-        // dbias still drives the pre-emphasis HF shelf (below) so the
-        // saturator's harmonic spectrum tilts toward upper mids on
-        // dialog content. Drive itself is *not* reduced in dialog —
-        // the user's amount stays at full strength either way; only
-        // the spectrum the shaper sees changes.
+        // dbias drives two things on dialog content: the pre-emphasis HF
+        // shelf (below) that tilts the saturator's harmonic spectrum
+        // toward upper mids, and the dialogDrive attenuation (below)
+        // that backs the shaper input down so big dialog peaks don't
+        // clip on shapeAsym's ±1 pre-clamp.
         const float dbias = std::clamp (params.dbiasNorm, 0.0f, 1.0f);
 
         // amount → asymPad. amount=0 → asymPad=10 (very mild shaping),
@@ -154,6 +156,28 @@ public:
         const float driveScale    = std::exp (0.11512925465f * headroomFromRef);
         const float invDriveScale = 1.0f / driveScale;
 
+        // Dialog drive ceiling. shapeAsym distorts when its input reaches
+        // the ±1 pre-clamp — an acceptable safety net on music transients,
+        // but on dialog we want subtle warming and zero audible
+        // distortion. At quieter-than-reference targets driveScale
+        // pre-amplifies the input (×1.26 at −16, ×2 at −20), so big dialog
+        // peaks were landing on the clamp (beta report: −16 LUFS target
+        // on a podcast dialog bus).
+        //
+        // A fixed percentage reduction can't guarantee this — the needed
+        // amount depends on the target. Instead, hard-cap the shaper input
+        // on dialog to kDialogShaperCeil of full scale, regardless of
+        // target: dialogDriveFull cancels driveScale's amplification and
+        // never boosts (min with 1.0), so a full-scale peak lands at
+        // ~0.7 into the shaper — deep in the smooth region, no clamp
+        // interaction, peaks up to ≈1.4× full scale still stay clean.
+        // Lerp in with dbias so the music endpoint (dbias=0) keeps full
+        // drive for the bass-pop voicing. The dry path is untouched —
+        // only the harmonic residue shrinks.
+        constexpr float kDialogShaperCeil = 0.7f;
+        const float dialogDriveFull = std::min (1.0f, kDialogShaperCeil / driveScale);
+        const float dialogDrive     = 1.0f + dbias * (dialogDriveFull - 1.0f);
+
         for (int n = 0; n < numSamples; ++n)
         {
             float frameMaxRes = 0.0f;
@@ -165,14 +189,16 @@ public:
                 const float drySample = io[ch][n] * driveScale;
 
                 // Pre-emphasis low-shelf cut: subtract the LP'd signal,
-                // scaled by dbias. emphSample == drySample at dbias=0;
-                // at dbias=1, half the sub-1.5 kHz content is removed
-                // (≈ −6 dB low-shelf into the shaper). Tilts the input
-                // spectrum toward upper mids without raising overall
-                // level. Dry path used in the output sum stays
-                // untouched.
+                // scaled by dbias. At dbias=0 the shaper sees drySample
+                // untouched; at dbias=1, half the sub-1.5 kHz content is
+                // removed (≈ −6 dB low-shelf into the shaper) and the
+                // whole input is scaled by dialogDrive so the shaper
+                // isn't driven into its pre-clamp on dialog peaks. Tilts
+                // the spectrum toward upper mids and lowers drive without
+                // touching the dry path used in the output sum.
                 emphLp[ch] += emphLpCoef * (drySample - emphLp[ch]);
-                const float emphSample = drySample - 0.5f * dbias * emphLp[ch];
+                const float emphSample =
+                    (drySample - 0.5f * dbias * emphLp[ch]) * dialogDrive;
 
                 // 2x oversampling: synthesise a half-step sample via the
                 // same 4-tap interpolator Density2 uses. Coefficient

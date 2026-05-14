@@ -185,6 +185,14 @@ private:
     // range so the first valid tick always paints the meter.
     float trimGrEma          { 0.0f };
     float currentTrimGrEmaDb { -999.0f };
+    // Asymmetric tracking for the trim meter: when Input Trim is moving,
+    // the EMA runs fast (~0.3s) so the fill keeps up with the knob; on
+    // steady program it falls back to the slow ~3s average. prevInTrim
+    // detects the knob moving; trimAdjustTicks holds fast mode for ~1s
+    // after the last move so the meter also follows the AGC's GR
+    // settling behind the knob. Sentinel forces a first-tick refresh.
+    float prevInTrim         { -999.0f };
+    int   trimAdjustTicks    { 0 };
 
     // Speed knob inner-disc state. Live AGC motion: a fast EMA of
     // |d(GR)/dt|, mapped 0..1 and rendered as a coral radial gradient
