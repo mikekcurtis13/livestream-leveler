@@ -53,7 +53,7 @@ public:
         // or short breath doesn't drop the bias and force a re-ramp on the
         // next phrase. Release stays short of 1.5 s so when the band comes
         // back in, the pastor's bias clears in well under a bar.
-        biasAttCoef = (float) std::exp (-1.0 / (sampleRate * 1.5));    // ~1.5 s rising — brief mod spikes can't push bias far
+        biasAttCoef = (float) std::exp (-1.0 / (sampleRate * 1.3));    // ~1.3 s rising — starts sooner than v0.5.5's 1.5 s, but slow enough a vocal-forward chorus is mostly over before bias bites
         biasRelCoef = (float) std::exp (-1.0 / (sampleRate * 2.5));    // ~2.5 s falling — sustains through brief pastor pauses
 
         // Voice-detection band: 200 Hz – 4 kHz speech band, one-pole HP and LP
@@ -597,7 +597,7 @@ public:
                 lastSparseness = sparseness;
 
                 // DBIAS modulation: intimate dialog (sparseness ≈ 1) reduces
-                // the user-set DBIAS by up to 70%; projected dialog
+                // the user-set DBIAS by up to 55%; projected dialog
                 // (sparseness=0) leaves DBIAS at the configured value.
                 //
                 // DBIAS is a *downward* target shift on dialog (effTarget =
@@ -613,7 +613,7 @@ public:
                 // Music false-positives are filtered by the HF gate, so
                 // they can't reduce DBIAS on chorus content.
                 const float effDialogBias = std::max (
-                    params.dialogBias * (1.0f - sparseness * 0.7f),
+                    params.dialogBias * (1.0f - sparseness * 0.55f),
                     0.0f);
                 const float biasTargetDb = effDialogBias * scoreEnv;
 
@@ -668,7 +668,7 @@ public:
                 const float effDepth      = params.depth * (1.0f - 0.95f * bedness);
 
                 // Comfort-band depth reduction (v0.5.4, scoreEnv-gated in
-                // v0.5.5): when program sits within ~15 dB of effTarget in
+                // v0.5.5): when program sits within ~10 dB of effTarget in
                 // either direction, reduce AGC depth so already-controlled
                 // *dialog* content keeps more of its natural dynamic.
                 // Sermon at −31 LUFS gets less aggressive lift → "hair too
@@ -681,7 +681,7 @@ public:
                 // confidence so MUSIC is unaffected. Music has its own
                 // dynamics-preservation path via bedness + the music-
                 // quiet logic immediately below.
-                constexpr float comfortBandDb     = 15.0f;
+                constexpr float comfortBandDb     = 10.0f;
                 // 0.3 (v0.5.5) — half of v0.5.4's 0.6, per listening
                 // feedback: sermon "relaxed too much" in v0.5.4. Halving
                 // splits the difference between v0.5.1 hot sermon (−24.7)
