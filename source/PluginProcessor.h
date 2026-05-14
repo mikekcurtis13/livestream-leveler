@@ -10,11 +10,13 @@
 #include "dsp/VariSaturator.h"
 #include "dsp/TruePeakLimiter.h"
 
+namespace mkc { class OscBridge; }   // forward decl; impl in OscBridge.h, lives behind a unique_ptr below
+
 class LivestreamLevelerProcessor final : public juce::AudioProcessor
 {
 public:
     LivestreamLevelerProcessor();
-    ~LivestreamLevelerProcessor() override = default;
+    ~LivestreamLevelerProcessor() override;     // defined in .cpp so the unique_ptr<OscBridge> destructor sees the full type
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
@@ -113,6 +115,12 @@ public:
 private:
     void processInternal (juce::AudioBuffer<float>&, bool isBypassed);
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
+
+    // OSC control surface for Bitfocus Companion (v0.8.0 experimental).
+    // Owned by the processor so the surface survives editor open/close.
+    // Forward-declared above this class to keep juce_osc out of every
+    // translation unit that pulls in this header.
+    std::unique_ptr<mkc::OscBridge> oscBridge;
 
     mkc::dsp::AgcLoop         leveler;
     mkc::dsp::VariComp        vari;          // single-path dual-detector + vari-mu RMS (v0.7.2)

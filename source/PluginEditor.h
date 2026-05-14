@@ -92,7 +92,7 @@ private:
 
     // Vocal Rider toggle — pill under the Speed knob, styled as a
     // sibling of the Vari Mode (AUTO) pill: cream outline, well-
-    // brightened fill, sage "RIDER" text. Engaged state shows a sage
+    // brightened fill, sage "VOX" text. Engaged state shows a sage
     // wash + brighter text. While engaged the processor swaps Speed's
     // attack/release for a fast vocal-rider pair and forces Vari Comp
     // into Dialog. The user's Speed knob value and Vari Mode setting

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(StreamLeveler VERSION 0.7.9 LANGUAGES C CXX)
+project(StreamLeveler VERSION 0.7.10 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -56,6 +56,7 @@ target_sources(StreamLeveler PRIVATE
     source/PluginEditor.cpp
     source/BetaOverlay.cpp
     source/PresetManager.cpp
+    source/OscBridge.cpp
 )
 
 juce_add_binary_data(StreamLevelerAssets SOURCES
@@ -83,6 +84,7 @@ target_link_libraries(StreamLeveler PRIVATE
     juce::juce_audio_utils
     juce::juce_cryptography
     juce::juce_dsp
+    juce::juce_osc
     juce::juce_audio_plugin_client
 PUBLIC
     juce::juce_recommended_config_flags

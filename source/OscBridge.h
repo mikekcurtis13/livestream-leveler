@@ -1,0 +1,109 @@
+#pragma once
+
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_core/juce_core.h>
+#include <juce_events/juce_events.h>
+#include <juce_osc/juce_osc.h>
+
+#include <functional>
+#include <utility>
+
+namespace mkc {
+
+// Experimental v0.8.0 OSC control surface for Bitfocus Companion.
+//
+// Outbound (UDP 9001, 127.0.0.1):
+//   /ll/1/agc/gr          float (signed dB; + = cut, − = boost)   @ 10 Hz
+//   /ll/1/meter/lufsS     float (short-term LUFS)                 @ 10 Hz
+//   /ll/1/meter/limGr     float (limiter GR dB, ≥ 0)              @ 10 Hz
+//   /ll/1/license/state   string ("licensed" | "demo" | "expired") on-change
+//   /ll/1/alarm/agc       int (0|1) — on-change. Fires when the
+//                         limiter has been engaged for ≥2 s cumulative
+//                         in the last 10 s. Hysteresis built in so a
+//                         single transient peak doesn't trip it.
+//   /ll/1/knob/<name>     float (real param value, not 0..1)       on-change
+//     names: inTrim, target, range, pull, speed,
+//            dialogBias, gate, variComp, variSat, truePeak
+//
+// Inbound (UDP 9000):
+//   /ll/1/bypass          int (0|1) or float (0.0..1.0)
+//   /ll/1/knob/<name>     float — real value in the param's range
+//                         (clamped to range internally). Same address
+//                         scheme as the outbound feedback, so Companion
+//                         can subscribe + write the same address.
+//
+// Hardcoded for v0.8.0 — single instance only. A second plugin
+// instance will fail to bind UDP 9000 and silently no-op for inbound
+// (outbound still works fine because UDP send doesn't require a port
+// reservation on the sender side). Multi-instance addressing + a
+// settings UI land in v0.8.x; the address scheme isn't locked in
+// until v0.8.5 (the version a Companion module ships against).
+//
+// Lifetime: owned by LivestreamLevelerProcessor (long-lived), so the
+// OSC surface survives editor open/close cycles.
+class OscBridge final : private juce::Timer,
+                        private juce::OSCReceiver::Listener<juce::OSCReceiver::MessageLoopCallback>
+{
+public:
+    using FloatGetter   = std::function<float()>;
+    using BoolGetter    = std::function<bool()>;
+    using BypassSetter  = std::function<void (bool)>;   // called on the message thread
+
+    OscBridge (juce::AudioProcessorValueTreeState& apvts,
+               FloatGetter  getAgcGrDb,
+               FloatGetter  getLufsS,
+               FloatGetter  getLimiterGrDb,
+               BoolGetter   isLicensed,
+               BoolGetter   isDemoExpired,
+               BypassSetter setBypass);
+    ~OscBridge() override;
+
+private:
+    void timerCallback() override;
+    void oscMessageReceived (const juce::OSCMessage& message) override;
+
+    juce::OSCReceiver receiver;
+    juce::OSCSender   sender;
+    bool senderConnected   { false };
+    bool receiverConnected { false };
+
+    juce::AudioProcessorValueTreeState& apvts;
+
+    FloatGetter  getAgcGrDb;
+    FloatGetter  getLufsSFn;
+    FloatGetter  getLimGrFn;
+    BoolGetter   isLicensedFn;
+    BoolGetter   isDemoExpiredFn;
+    BypassSetter setBypassFn;
+
+    juce::String lastLicenseState;   // sentinel for change-detection
+
+    // AGC alarm — a 10-second ring of "limiter was hot this tick"
+    // booleans, polled at the timer rate. Alarm engages when the
+    // count of hot ticks in the last 10 s ≥ kAlarmEngageTicks and
+    // disengages when it drops below kAlarmReleaseTicks. The
+    // engage/release gap gives the LED useful hysteresis: a single
+    // brick-wall transient peak won't trip it, but sustained limiter
+    // activity will, and brief calms don't flicker it back off.
+    static constexpr int kAlarmHistorySize  = 100;   // 10 s @ 10 Hz
+    static constexpr int kAlarmEngageTicks  = 20;    // 2 s cumulative
+    static constexpr int kAlarmReleaseTicks = 10;    // 1 s cool-down
+    bool alarmHistory[kAlarmHistorySize] {};
+    int  alarmIdx       { 0 };
+    int  alarmHotCount  { 0 };
+    bool alarmEngaged   { false };
+    bool lastAlarmSent  { false };     // sentinel: first tick always emits
+
+    // Knob feedback table — each entry maps an OSC address (the
+    // Companion-facing name, taken from the on-screen label) to an
+    // APVTS parameter id (the internal name, kept stable for state
+    // compat). Layout matches the plugin's two rows of five knobs.
+    struct KnobMapping { const char* address; const char* paramId; };
+    static constexpr int kNumKnobs = 10;
+    static const KnobMapping kKnobs[kNumKnobs];
+    float lastKnobValues[kNumKnobs];   // initialised to NaN so first tick always fires
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (OscBridge)
+};
+
+} // namespace mkc

@@ -1,6 +1,8 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "PresetManager.h"
 #include "ActivationConfig.h"
+#include "OscBridge.h"
 
 #include <juce_core/juce_core.h>
 
@@ -98,7 +100,45 @@ LivestreamLevelerProcessor::LivestreamLevelerProcessor()
             licensed.store (true, std::memory_order_relaxed);
         }
     }
+
+    // OSC control surface for Bitfocus Companion (v0.8.0 experimental).
+    // Constructed after license state is loaded so the first license-state
+    // OSC broadcast carries the correct value. Best-effort: if UDP 9000
+    // is already bound by another instance, this no-ops on inbound but
+    // still emits outbound feedback.
+    oscBridge = std::make_unique<mkc::OscBridge>(
+        apvts,
+        [this] { return getLevelerGrDb(); },
+        [this] { return getShortTermLufs(); },
+        [this] { return getLimiterGrDb(); },
+        [this] { return isLicensed(); },
+        [this] { return isDemoExpired(); },
+        [this] (bool on)
+        {
+            if (auto* p = apvts.getParameter ("bypass"))
+                p->setValueNotifyingHost (on ? 1.0f : 0.0f);
+        });
+
+    // Fresh instance — explicitly load the "Start Here" factory preset so
+    // currentPreset holds a real name instead of being left empty (which
+    // the editor only *displays* as "Start Here" via a fallback). The
+    // values already match createLayout's defaults, so this changes
+    // nothing audible — it just makes the selection unambiguous. A host
+    // restoring a saved session overwrites this in setStateInformation,
+    // so it only sticks for genuinely new instances.
+    {
+        mkc::PresetManager pm (apvts);
+        const auto& fac = pm.getFactory();
+        for (int i = 0; i < fac.size(); ++i)
+            if (fac[i].name == "Start Here")
+            {
+                pm.loadFactory (i);
+                break;
+            }
+    }
 }
+
+LivestreamLevelerProcessor::~LivestreamLevelerProcessor() = default;
 
 juce::File LivestreamLevelerProcessor::getLicenseFile()
 {

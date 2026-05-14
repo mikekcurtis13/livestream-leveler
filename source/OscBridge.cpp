@@ -1,0 +1,217 @@
+#include "OscBridge.h"
+
+#include <cmath>
+#include <limits>
+
+namespace mkc {
+
+namespace {
+    constexpr int    kListenPort = 9000;
+    constexpr int    kSendPort   = 9001;
+    constexpr auto   kSendHost   = "127.0.0.1";
+    constexpr int    kTimerHz    = 10;
+
+    constexpr auto   kAddrAgcGr        = "/ll/1/agc/gr";
+    constexpr auto   kAddrMeterLufs    = "/ll/1/meter/lufsS";
+    constexpr auto   kAddrMeterLimGr   = "/ll/1/meter/limGr";
+    constexpr auto   kAddrLicenseState = "/ll/1/license/state";
+    constexpr auto   kAddrAlarmAgc     = "/ll/1/alarm/agc";
+    constexpr auto   kAddrBypass       = "/ll/1/bypass";
+
+    // Threshold above which we count a tick as "limiter hot." Below
+    // 0.5 dB the limiter is doing trivial peak-catching that doesn't
+    // warrant lighting the alarm — we want the LED on when the limiter
+    // is actually working the program.
+    constexpr float  kAlarmHotThreshDb = 0.5f;
+
+    // OSC args from Companion come through as either int32 or float32
+    // depending on how the user wired the button — accept both.
+    std::optional<float> readFloatArg (const juce::OSCArgument& arg)
+    {
+        if (arg.isFloat32()) return arg.getFloat32();
+        if (arg.isInt32())   return (float) arg.getInt32();
+        return {};
+    }
+
+    // Send a knob feedback only if the value moved by at least this
+    // much. Below visible Stream Deck text resolution (one decimal), so
+    // dropping smaller deltas saves bandwidth without losing fidelity.
+    constexpr float  kKnobEpsilon      = 0.001f;
+}
+
+const OscBridge::KnobMapping OscBridge::kKnobs[OscBridge::kNumKnobs] = {
+    // Row 1
+    { "/ll/1/knob/inTrim",     "inTrim"    },
+    { "/ll/1/knob/target",     "target"    },
+    { "/ll/1/knob/range",      "agcRange"  },
+    { "/ll/1/knob/pull",       "depth"     },  // UI says "Pull"; APVTS id kept as "depth" for state compat
+    { "/ll/1/knob/speed",      "speed"     },
+    // Row 2
+    { "/ll/1/knob/dialogBias", "voiceBias" },  // UI says "Dialog Bias"; APVTS id "voiceBias" (legacy)
+    { "/ll/1/knob/gate",       "gate"      },
+    { "/ll/1/knob/variComp",   "glue"      },  // UI says "Vari Comp"; APVTS id "glue" (legacy)
+    { "/ll/1/knob/variSat",    "pop"       },  // UI says "Vari Sat";  APVTS id "pop"  (legacy)
+    { "/ll/1/knob/truePeak",   "ceiling"   },  // UI says "True Peak"; APVTS id "ceiling"
+};
+
+OscBridge::OscBridge (juce::AudioProcessorValueTreeState& apvtsRef,
+                      FloatGetter  gAgc,
+                      FloatGetter  gLufs,
+                      FloatGetter  gLim,
+                      BoolGetter   isLic,
+                      BoolGetter   isExp,
+                      BypassSetter setBp)
+    : apvts          (apvtsRef),
+      getAgcGrDb     (std::move (gAgc)),
+      getLufsSFn     (std::move (gLufs)),
+      getLimGrFn     (std::move (gLim)),
+      isLicensedFn   (std::move (isLic)),
+      isDemoExpiredFn(std::move (isExp)),
+      setBypassFn    (std::move (setBp))
+{
+    // NaN sentinel: any first read compares unequal so the initial
+    // tick broadcasts every knob's current value to Companion.
+    for (auto& v : lastKnobValues)
+        v = std::numeric_limits<float>::quiet_NaN();
+
+    // Best-effort connect. A second plugin instance will fail to bind
+    // the listen port — that's expected for v0.8.0 (single-instance).
+    // Outbound is independent: sender.connect just records the
+    // destination; the OS picks an ephemeral source port per send.
+    receiverConnected = receiver.connect (kListenPort);
+    if (receiverConnected)
+        receiver.addListener (this);
+
+    senderConnected = sender.connect (kSendHost, kSendPort);
+
+    startTimerHz (kTimerHz);
+}
+
+OscBridge::~OscBridge()
+{
+    stopTimer();
+    if (receiverConnected)
+    {
+        receiver.removeListener (this);
+        receiver.disconnect();
+    }
+    if (senderConnected)
+        sender.disconnect();
+}
+
+void OscBridge::timerCallback()
+{
+    if (! senderConnected) return;
+
+    // AGC gain reduction — continuous feedback. Sign convention matches
+    // the editor's sparkline: positive dB = the AGC is cutting,
+    // negative = boosting. JUCE OSC float = 32-bit IEEE 754.
+    (void) sender.send (juce::OSCAddressPattern (kAddrAgcGr),
+                        (float) getAgcGrDb());
+
+    // Meter feeds — continuous (not change-detected) because these
+    // values are always moving on real program. Short-term LUFS drives
+    // the touch-strip global meter on Companion; limiter GR feeds the
+    // AGC alarm + a "limiter activity" indicator.
+    (void) sender.send (juce::OSCAddressPattern (kAddrMeterLufs),
+                        (float) getLufsSFn());
+    (void) sender.send (juce::OSCAddressPattern (kAddrMeterLimGr),
+                        (float) getLimGrFn());
+
+    // AGC alarm — ring-buffer count of "limiter was hot" ticks over
+    // the last 10 s, with hysteresis on the engage/release thresholds
+    // so a single transient peak doesn't trip the LED and brief calms
+    // don't flicker it off. On-change emit since the LED only paints
+    // on transitions; the limGr feed above carries the moment-to-
+    // moment fine grain.
+    const bool hotNow = getLimGrFn() > kAlarmHotThreshDb;
+    if (alarmHistory[alarmIdx]) --alarmHotCount;
+    alarmHistory[alarmIdx] = hotNow;
+    if (hotNow)                  ++alarmHotCount;
+    alarmIdx = (alarmIdx + 1) % kAlarmHistorySize;
+
+    if (! alarmEngaged && alarmHotCount >= kAlarmEngageTicks)
+        alarmEngaged = true;
+    else if (alarmEngaged && alarmHotCount <= kAlarmReleaseTicks)
+        alarmEngaged = false;
+
+    if (alarmEngaged != lastAlarmSent)
+    {
+        (void) sender.send (juce::OSCAddressPattern (kAddrAlarmAgc),
+                            (juce::int32) (alarmEngaged ? 1 : 0));
+        lastAlarmSent = alarmEngaged;
+    }
+
+    // License state — change-detected so Companion's feedback widget
+    // doesn't repaint 10×/sec for no reason.
+    juce::String state = "demo";
+    if      (isLicensedFn())    state = "licensed";
+    else if (isDemoExpiredFn()) state = "expired";
+
+    if (state != lastLicenseState)
+    {
+        (void) sender.send (juce::OSCAddressPattern (kAddrLicenseState), state);
+        lastLicenseState = state;
+    }
+
+    // Knob feedbacks — on-change so static knobs don't flood the wire.
+    // APVTS::getRawParameterValue returns an atomic-backed pointer to
+    // the real parameter value (not the 0..1 normalised view), which is
+    // what the Companion module wants to render.
+    for (int i = 0; i < kNumKnobs; ++i)
+    {
+        if (auto* raw = apvts.getRawParameterValue (kKnobs[i].paramId))
+        {
+            const float v = raw->load (std::memory_order_relaxed);
+            const bool firstSend = std::isnan (lastKnobValues[i]);
+            if (firstSend || std::abs (v - lastKnobValues[i]) >= kKnobEpsilon)
+            {
+                (void) sender.send (juce::OSCAddressPattern (kKnobs[i].address), v);
+                lastKnobValues[i] = v;
+            }
+        }
+    }
+}
+
+void OscBridge::oscMessageReceived (const juce::OSCMessage& message)
+{
+    // MessageLoopCallback guarantees this fires on the message thread
+    // — safe to drive APVTS / call setValueNotifyingHost from here.
+    if (message.isEmpty()) return;
+
+    const auto address = message.getAddressPattern().toString();
+    const auto value   = readFloatArg (message[0]);
+    if (! value) return;     // unsupported arg type (string, blob, etc.)
+
+    // Bypass is the only inbound address that lives outside the knob
+    // table, since APVTS hosts it under id "bypass" but Companion talks
+    // to /bypass at the surface root for readability.
+    if (address == kAddrBypass)
+    {
+        setBypassFn (*value > 0.5f);
+        return;
+    }
+
+    // Generic knob write — /ll/1/knob/<name> → APVTS by table lookup.
+    // Same table the outbound timer uses for feedback, so Companion
+    // subscribes and writes the same address. Companion sends real
+    // values (e.g. -16.0 for Target LUFS); we convert through the
+    // parameter's NormalisableRange so non-linear knobs (skew, log
+    // scales) map correctly. setValueNotifyingHost takes 0..1 and
+    // clamps internally — the explicit jlimit is belt + braces against
+    // out-of-range encoder values from a misconfigured Companion button.
+    for (int i = 0; i < kNumKnobs; ++i)
+    {
+        if (address == kKnobs[i].address)
+        {
+            if (auto* p = apvts.getParameter (kKnobs[i].paramId))
+            {
+                const float norm = p->getNormalisableRange().convertTo0to1 (*value);
+                p->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, norm));
+            }
+            return;
+        }
+    }
+}
+
+} // namespace mkc

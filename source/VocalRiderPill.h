@@ -4,7 +4,7 @@
 
 // Vocal Rider toggle pill — visually a sibling of the Vari Mode (AUTO)
 // pill rather than the Bypass / Show-Mode pills. Cream outline, subtle
-// well-brightened fill, sage "RIDER" text. Active state is signalled
+// well-brightened fill, sage "VOX" text. Active state is signalled
 // by a sage-tinted overlay fill + brighter text alpha — preserves the
 // "knob-attached affordance" family look while reading clearly engaged.
 //
@@ -46,7 +46,7 @@ public:
         g.setColour (cream.withAlpha (0.65f));
         g.drawRoundedRectangle (bounds, radius, 1.2f);
 
-        // "RIDER" —
+        // "VOX" —
         //   off : sage on the dark well
         //   on  : cream on the sage fill
         const float fontSize = juce::jmin (12.75f, bounds.getHeight() * 0.65f);
@@ -55,7 +55,7 @@ public:
         f.setExtraKerningFactor (0.06f);
         g.setFont (f);
         g.setColour (on ? cream : sage.withAlpha (0.85f));
-        g.drawText ("RIDER", bounds.toNearestInt(), juce::Justification::centred);
+        g.drawText ("VOX", bounds.toNearestInt(), juce::Justification::centred);
     }
 
 private:

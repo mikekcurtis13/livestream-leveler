@@ -911,43 +911,57 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     // Hover tooltips. Plain-English one-liners pulled from the user
     // guide — enough to orient a first-time user without making them
     // open the docs page.
-    inTrimKnob    .setTooltip ("Input Trim — static gain at the front of the chain. "
+    inTrimKnob    .setTooltip (juce::String (juce::CharPointer_UTF8 (
+                               "Input Trim — static gain at the front of the chain. "
                                "Lands the program in the AGC's working range. Watch the "
-                               "inner ring's sage 0 to +3 dB sweet-spot arc.");
-    targetKnob    .setTooltip ("Target LUFS — the loudness the AGC drives toward. "
+                               "inner ring's sage 0 to +3 dB sweet-spot arc.")));
+    targetKnob    .setTooltip (juce::String (juce::CharPointer_UTF8 (
+                               "Target LUFS — the loudness the AGC drives toward. "
                                "−14 LUFS is a common streaming target. Drag the TRGT "
-                               "line on the meter for a faster set.");
-    rangeKnob     .setTooltip ("Range — how far the AGC is allowed to move. 10 is full "
+                               "line on the meter for a faster set.")));
+    rangeKnob     .setTooltip (juce::String (juce::CharPointer_UTF8 (
+                               "Range — how far the AGC is allowed to move. 10 is full "
                                "broadcast authority (+12 / −24 dB); 0 freezes the AGC. "
-                               "Inner ring shows live boost (sage) and cut (coral).");
-    depthKnob     .setTooltip ("Pull — how forcefully the AGC chases the target. Range "
+                               "Inner ring shows live boost (sage) and cut (coral).")));
+    depthKnob     .setTooltip (juce::String (juce::CharPointer_UTF8 (
+                               "Pull — how forcefully the AGC chases the target. Range "
                                "is how far it can move; Pull is how hard. 0 floats "
-                               "freely; 10 locks tight. Default 7 fits most material.");
-    speedKnob     .setTooltip ("Speed — AGC attack and release. 0 is program-brick "
+                               "freely; 10 locks tight. Default 7 fits most material.")));
+    speedKnob     .setTooltip (juce::String (juce::CharPointer_UTF8 (
+                               "Speed — AGC attack and release. 0 is program-brick "
                                "(5 s / 8 s); 10 is responsive (200 ms / 700 ms). "
-                               "Higher chases faster, lower is smoother.");
-    gateKnob      .setTooltip ("Gate — LUFS threshold below which the AGC stops "
+                               "Higher chases faster, lower is smoother.")));
+    gateKnob      .setTooltip (juce::String (juce::CharPointer_UTF8 (
+                               "Gate — LUFS threshold below which the AGC stops "
                                "chasing. Prevents boosting noise floors. Safety net "
-                               "for silence, not a noise gate.");
-    dialogBiasKnob.setTooltip ("Dialog Bias — when the detector hears spoken dialog, "
+                               "for silence, not a noise gate.")));
+    dialogBiasKnob.setTooltip (juce::String (juce::CharPointer_UTF8 (
+                               "Dialog Bias — when the detector hears spoken dialog, "
                                "lowers the effective LUFS target by up to N LU so a "
-                               "presenter doesn't punch over the music or crowd bed.");
-    glueKnob      .setTooltip ("Vari Comp — dual-detector compressor with a target-"
-                               "relative threshold. Character shifts between music "
-                               "and dialog based on the Vari Mode pill.");
-    variSatKnob   .setTooltip ("Vari Sat — asymmetric saturator after Vari Comp. Adds "
+                               "presenter doesn't punch over the music or crowd bed.")));
+    glueKnob      .setTooltip (juce::String (juce::CharPointer_UTF8 (
+                               "Vari Comp — dual-detector compressor with a target-"
+                               "relative threshold. Inner ring shows GR (full = −6 dB). "
+                               "Auto makeup is always on. Character shifts with the "
+                               "Vari Mode pill.")));
+    variSatKnob   .setTooltip (juce::String (juce::CharPointer_UTF8 (
+                               "Vari Sat — asymmetric saturator after Vari Comp. Adds "
                                "2nd harmonic so perceived bass survives translation to "
-                               "phones, laptops, and car dashboards.");
-    ceilingKnob   .setTooltip ("True Peak — brickwall ceiling. Output never exceeds "
+                               "phones, laptops, and car dashboards.")));
+    ceilingKnob   .setTooltip (juce::String (juce::CharPointer_UTF8 (
+                               "True Peak — brickwall ceiling. Output never exceeds "
                                "this, measured in true-peak (ITU-R BS.1770-4). "
-                               "−1.0 dBTP is safe for most streaming destinations.");
+                               "−1.0 dBTP is safe for most streaming destinations.")));
 
-    bypassButton  .setTooltip ("Bypass — passes audio through untouched.");
-    showModeButton.setTooltip ("Show-mode Lock — locks every interactive control so a "
-                               "tester or operator can't bump a setting mid-show.");
-    detailButton  .setTooltip ("One Knob — hides every knob except Input Trim and "
+    bypassButton  .setTooltip (juce::String (juce::CharPointer_UTF8 (
+                               "Bypass — passes audio through untouched.")));
+    showModeButton.setTooltip (juce::String (juce::CharPointer_UTF8 (
+                               "Show-mode Lock — locks every interactive control so a "
+                               "tester or operator can't bump a setting mid-show.")));
+    detailButton  .setTooltip (juce::String (juce::CharPointer_UTF8 (
+                               "One Knob — hides every knob except Input Trim and "
                                "parks the rest at factory defaults. Toggle off to "
-                               "reveal the full editor.");
+                               "reveal the full editor.")));
 
     addAndMakeVisible (bypassButton);
 
@@ -972,10 +986,11 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
             tp->endChangeGesture();
         }
     };
-    variModeButton->setTooltip ("Vari Mode — click to cycle AUTO / MUSIC / DIALOG. "
+    variModeButton->setTooltip (juce::String (juce::CharPointer_UTF8 (
+                                "Vari Mode — click to cycle AUTO / MUSIC / DIALOG. "
                                 "AUTO lets the voice detector decide; MUSIC and "
                                 "DIALOG force the endpoint. Drives both Vari Comp "
-                                "and Vari Sat in lockstep.");
+                                "and Vari Sat in lockstep.")));
     // Pill sits below the "Vari Comp" label, outside the glueKnob's
     // bounds — so it lives as a direct child of the editor, not the
     // slider. Bounds (editor-local) are set in resized() below.
@@ -983,15 +998,16 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
 
     // Vocal Rider — pill under the Speed knob, styled as a sibling of
     // the Vari Mode (AUTO) pill: cream outline, well-brightened fill,
-    // sage "RIDER" text. While engaged the processor uses fast
+    // sage "VOX" text. While engaged the processor uses fast
     // attack/release and forces Dialog comp mode regardless of the
     // user's tandemMode.
     vocalRiderButton = std::make_unique<VocalRiderPill> (
         kCol_brandSage, kCol_brandCream, kCol_well);
-    vocalRiderButton->setTooltip ("Vocal Rider — swaps Speed for a fast attack/release "
+    vocalRiderButton->setTooltip (juce::String (juce::CharPointer_UTF8 (
+                                  "Vox — swaps Speed for a fast attack/release "
                                   "pair (80 ms / 250 ms) and forces Vari Comp into "
                                   "Dialog. Use it for vocal-up moments; snaps back "
-                                  "to your knob settings when off.");
+                                  "to your knob settings when off.")));
     addAndMakeVisible (*vocalRiderButton);
 
     // setSize() above triggered resized() before variModeButton existed,
@@ -1112,7 +1128,8 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     // pill is hidden by syncOverlayState.
     activatePillBtn = std::make_unique<ActivatePill>();
     activatePillBtn->setMouseCursor (juce::MouseCursor::PointingHandCursor);
-    activatePillBtn->setTooltip ("Activate your license");
+    activatePillBtn->setTooltip (juce::String (juce::CharPointer_UTF8 (
+                                 "Activate your license")));
     activatePillBtn->onClick = [this]
     {
         userInvokedActivation = true;
@@ -1447,9 +1464,12 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
             auto lf = sansFont (12.6f, true);
             g.setColour (kCol_brandSage);
             g.setFont (lf);
-            g.drawText ("DBIAS",
-                        juce::Rectangle<int> (kLufsBarX + kLufsBarW + 4, (int) vy - 8, kTrgtSpaceW - 4, 16),
-                        juce::Justification::centredLeft);
+            // "DBIAS" is 5 chars where "TRGT" is 4 — drawFittedText shrinks
+            // it just enough to fit the same 28px label box without changing
+            // the shorthand.
+            g.drawFittedText ("DBIAS",
+                              juce::Rectangle<int> (kLufsBarX + kLufsBarW + 4, (int) vy - 8, kTrgtSpaceW - 4, 16),
+                              juce::Justification::centredLeft, 1);
         }
     }
 

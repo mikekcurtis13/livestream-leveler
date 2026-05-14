@@ -320,29 +320,6 @@ namespace mkc
             { "vocalRider", 0.0f   },
         });
 
-        // "Andy's Dialog Bus" — dedicated dialog-bus preset. Voice Bias
-        // is 0 because the bus is assumed dialog-only; the AGC should
-        // park the voice at the literal target instead of biasing it
-        // down by the usual offset. Rider is on (fixed fast attack /
-        // release for phrase-by-phrase tracking) and Vari Mode is
-        // forced to Dialog so the comp configuration doesn't drift
-        // when applause or music slips into the bus.
-        add ("Andy's Dialog Bus",
-        {
-            { "inTrim",     0.0f   },
-            { "target",   -16.0f   },
-            { "speed",      5.0f   },
-            { "gate",     -55.0f   },
-            { "agcRange",  10.0f   },
-            { "depth",      8.5f   },
-            { "voiceBias",  0.0f   },
-            { "ceiling",   -2.0f   },
-            { "glue",       6.0f   },
-            { "pop",        3.0f   },
-            { "tandemMode", 1.0f   },  // 1=Dialog
-            { "vocalRider", 1.0f   },
-        });
-
         // "Broadcast -24 Dialnorm" — content lands at -17 LUFS, paired
         // downstream with a -24 dialnorm metadata declaration so the
         // receiver attenuates to a -24 LKFS reproduction level. Speed
@@ -360,6 +337,27 @@ namespace mkc
             { "ceiling",   -1.0f   },
             { "glue",       5.0f   },
             { "pop",        3.0f   },
+            { "tandemMode", 0.0f   },  // 0=Auto
+            { "vocalRider", 0.0f   },
+        });
+
+        // "Safe Corporate Records" — conservative archival capture for
+        // corporate shows. Range and Pull are pulled back to 5 so the AGC
+        // stays gentle and doesn't pump on a recording nobody's riding
+        // live. Target -17 LUFS, light Vari Comp at 3, no saturation, and
+        // a -2 dBTP ceiling for extra headroom on the file.
+        add ("Safe Corporate Records",
+        {
+            { "inTrim",     0.0f   },
+            { "target",   -17.0f   },
+            { "speed",      7.0f   },
+            { "gate",     -55.0f   },
+            { "agcRange",  5.0f    },
+            { "depth",      5.0f   },
+            { "voiceBias",  7.0f   },
+            { "ceiling",   -2.0f   },
+            { "glue",       3.0f   },
+            { "pop",        0.0f   },
             { "tandemMode", 0.0f   },  // 0=Auto
             { "vocalRider", 0.0f   },
         });
@@ -382,6 +380,29 @@ namespace mkc
             { "pop",        3.0f   },
             { "tandemMode", 0.0f   },  // 0=Auto
             { "vocalRider", 0.0f   },
+        });
+
+        // "Andy's Dialog Bus" — dedicated dialog-bus preset. Voice Bias
+        // is 0 because the bus is assumed dialog-only; the AGC should
+        // park the voice at the literal target instead of biasing it
+        // down by the usual offset. Rider is on (fixed fast attack /
+        // release for phrase-by-phrase tracking) and Vari Mode is
+        // forced to Dialog so the comp configuration doesn't drift
+        // when applause or music slips into the bus.
+        add ("Andy's Dialog Bus",
+        {
+            { "inTrim",     0.0f   },
+            { "target",   -16.0f   },
+            { "speed",      5.0f   },
+            { "gate",     -55.0f   },
+            { "agcRange",  10.0f   },
+            { "depth",      8.5f   },
+            { "voiceBias",  0.0f   },
+            { "ceiling",   -2.0f   },
+            { "glue",       6.0f   },
+            { "pop",        3.0f   },
+            { "tandemMode", 1.0f   },  // 1=Dialog
+            { "vocalRider", 1.0f   },
         });
     }
 }
