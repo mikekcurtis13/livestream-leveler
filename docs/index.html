@@ -285,10 +285,12 @@
 </div>
 
 <div class="callout sage">
-  <p><strong>What's new in v0.7.13.</strong></p>
+  <p><strong>What's new in v0.7.14.</strong></p>
   <ul style="margin-top:6px;">
-    <li><strong>Vari Comp detector lets more low end through.</strong> The sidechain high-pass corner dropped from 100 Hz to 60 Hz on music content — the comp still ignores kick/bass rumble enough not to pump, but it now responds to more of the low end instead of filtering it out of the detector. Dialog still pulls the corner up to 250 Hz to keep proximity rumble out.</li>
-    <li><strong>Vari Sat pulled back 20%.</strong> The whole saturation range now runs at 80% of its previous drive — knob at 10 lands where roughly 8 used to. The knob feel and the 0 = bypass behavior are unchanged; the ceiling is just lower.</li>
+    <li><strong>LUFS bar splits into IN | OUT halves.</strong> The big LUFS meter is now two channels on the same scale: the left half reads <strong>IN</strong> (post-Input-Trim, pre-AGC) and the right half reads <strong>OUT</strong> (post-chain). Dial Input Trim while music plays until the IN half lands on the coral TRGT line — that's calibration. The OUT half tells you what the AGC is actually doing: if it's sitting near TRGT with the IN half also near TRGT, the AGC is barely working and the chain is happy. If OUT is on TRGT but IN is well below it, the AGC is doing the work you should have done with Input Trim.</li>
+    <li><strong>Input Trim ring is now a TRGT/DBIAS mirror.</strong> The inner ring on Input Trim shows the IN-side LUFS as a single sweep — empty at the CCW endpoint, filling clockwise as level rises. Coral wash at 1:30 marks TRGT (±1.5 LU sweet spot). Sage wash at 10:30 marks the DBIAS line where dialog should land (±1.5 LU, position follows the DBIAS knob). Land the fill on coral while music plays; the dialog send from the desk should land the fill on sage when the presenter speaks. The scale is asymmetric — 90° per 7 LU — so the low side (where dialog and quiet program live) has twice the angular resolution of the high side. If the input is more than 14 LU below TRGT, a sage <strong>LOW</strong> pulses in the centre disc; more than 7 LU hot and a coral <strong>HOT</strong> pulses.</li>
+    <li><strong>Vari Comp detector lets more low end through (v0.7.13).</strong> The sidechain high-pass corner dropped from 100 Hz to 60 Hz on music content — the comp still ignores kick/bass rumble enough not to pump, but it now responds to more of the low end instead of filtering it out of the detector. Dialog still pulls the corner up to 250 Hz to keep proximity rumble out.</li>
+    <li><strong>Vari Sat pulled back 20% (v0.7.13).</strong> The whole saturation range now runs at 80% of its previous drive — knob at 10 lands where roughly 8 used to. The knob feel and the 0 = bypass behavior are unchanged; the ceiling is just lower.</li>
     <li><strong>Vari Sat won't distort on voice (v0.7.12).</strong> Running in dialog mode at quiet targets — −16 LUFS and below — big peaks could hit the saturator's internal clip ceiling and distort. The shaper input is now hard-capped well below that ceiling on dialog, so voice gets subtle harmonic warming and nothing else. Music is untouched — it keeps the full bass-pop voicing.</li>
     <li><strong>The Input Trim meter keeps up with the knob (v0.7.12).</strong> The suggestion fill ran on a slow 3-second average — fine for reading steady program, but it lagged when you were actively dialing trim into the sage window. It now tracks fast while the knob is moving and for a beat after, then settles back to the slow average.</li>
     <li><strong>Tighter pull on controlled dialog (v0.7.11).</strong> The comfort band — where the AGC eases off so already-in-range dialog keeps its natural dynamics — now engages within 10 dB of target instead of 15. Dialog that's already close gets nudged a hair more firmly toward target.</li>
@@ -308,7 +310,7 @@
 </div>
 
 <div class="callout sage">
-  <p><strong>Color story.</strong> <span style="color:var(--tan)">Tan</span> = the framing colour for almost every knob (Input Trim, Target LUFS, Range, Pull, Speed, Vari Comp, Vari Sat, True Peak). The outer arc is neutral; live data lives on the inner ring. <span style="color:var(--sage)">Sage</span> = thresholds, landmarks, and dialog-side activity (Gate outer arc and dialog-bias marker, Dialog Bias outer arc, in-window ticks on the trim suggestion meter, "boost" half of the AGC fill). <span style="color:var(--coral)">Coral</span> = live effort and "cut" activity (motion glows on Speed and Pull while the AGC is cutting, the Vari Sat saturation glow when in music mode, the centred 0 dB tick on the trim suggestion meter, peak indicators). Inner discs do most of the storytelling: bidirectional GR fills on Range and Pull, peak-hold trails on Vari Comp, motion glows on Speed, dialog spectrum tilt on Vari Sat. Watch the inner discs — they tell you what the plugin is actually doing right now.</p>
+  <p><strong>Color story.</strong> <span style="color:var(--tan)">Tan</span> = the framing colour for almost every knob (Input Trim, Target LUFS, Range, Pull, Speed, Vari Comp, Vari Sat, True Peak). The outer arc is neutral; live data lives on the inner ring. <span style="color:var(--sage)">Sage</span> = thresholds, landmarks, and dialog-side activity (Gate outer arc and dialog-bias marker, Dialog Bias outer arc, DBIAS wash on the Input Trim ring, LOW callout, "boost" half of the AGC fill). <span style="color:var(--coral)">Coral</span> = live effort, "cut" activity, and the TRGT landmark (motion glows on Speed and Pull while the AGC is cutting, the Vari Sat saturation glow when in music mode, TRGT wash on the Input Trim ring, HOT callout, peak indicators). Inner discs do most of the storytelling: bidirectional GR fills on Range and Pull, peak-hold trails on Vari Comp, motion glows on Speed, dialog spectrum tilt on Vari Sat, TRGT/DBIAS zones on Input Trim. Watch the inner discs — they tell you what the plugin is actually doing right now.</p>
 </div>
 
 <h2><span class="accent"></span>One Knob mode</h2>
@@ -330,8 +332,8 @@
 <p>Livestream Leveler is bumper bowling — it keeps things from going off the edges, but it's not a fix-everything. The engineer's job is to deliver a stream-ready feed; the plugin's job is to catch the edges. Two anchors get you there:</p>
 
 <ol>
-  <li><strong>Anchor on the loudest sustained content at show level.</strong> While the program is playing its loudest, most spectrally complete moment — a full-energy chorus, a hyped crowd swell at a sporting event, the climax of a keynote video, a peak musical cue at the Sphere — adjust <strong>Input Trim</strong> until the LUFS-S reading sits at Target. Watch the trim-suggestion meter on the Input Trim knob's inner ring — the goal is to land the cream fill inside the <strong>sage sweet-spot arc that runs from 0 to +3 dB</strong>. Updated in v0.7.6: the sweet spot is asymmetric on purpose, biased toward the AGC doing a touch of cutting rather than reaching for boost it doesn't have. Land slightly hot; quieter sources fall naturally into the AGC's range from there.</li>
-  <li><strong>Place dialog with the desk's variable mix send.</strong> When the presenter speaks — pastor, host, MC, broadcaster, keynote speaker — use the variable send that drives their mic into the stream bus to land dialog at the dashed teal <strong>DBIAS</strong> line on the LUFS meter (sitting <code>Target − Dialog Bias</code> LU below Target — at the defaults that's <code>−21 LUFS</code>). This is the stream listener's perceptual home for spoken word.</li>
+  <li><strong>Anchor on the loudest sustained content at show level.</strong> While the program is playing its loudest, most spectrally complete moment — a full-energy chorus, a hyped crowd swell at a sporting event, the climax of a keynote video, a peak musical cue at the Sphere — adjust <strong>Input Trim</strong> until the <strong>IN half of the LUFS bar</strong> sits on the coral TRGT line. The same value lights up at higher resolution on the Input Trim ring: land the cream fill in the <strong>coral wash at 1:30</strong> (the ±1.5 LU TRGT zone). If that's where it lands, the AGC has almost no work to do — the OUT half of the bar should agree with TRGT and the right side of the chain rides easy.</li>
+  <li><strong>Place dialog with the desk's variable mix send.</strong> When the presenter speaks — pastor, host, MC, broadcaster, keynote speaker — use the variable send that drives their mic into the stream bus to land dialog at the sage <strong>DBIAS</strong> line on the LUFS meter (sitting <code>Target − Dialog Bias</code> LU below Target — at the defaults that's <code>−21 LUFS</code>). On the Input Trim ring this is the <strong>sage wash at 10:30</strong> — the cream fill walks CCW from TRGT through that zone as dialog drops in. This is the stream listener's perceptual home for spoken word.</li>
 </ol>
 
 <div class="callout sage">
@@ -349,7 +351,7 @@
   </div>
   <div class="body">
     <p>Static gain at the front of the chain. Lands the program in the AGC's working range before fine-tuning takes over.</p>
-    <p><strong>Trim suggestion meter.</strong> The knob's inner ring carries a bidirectional GR-EMA meter centred at 12 o'clock. <em>Updated in v0.7.6:</em> the indicator is now asymmetric — a sage <strong>sweet-spot arc + tick from 0 to +3 dB</strong>, with the coral 0 dB tick still marking centre. Land the cream EMA fill inside that sage zone (AGC averaging a touch of cut) rather than the unmarked boost side. The rationale: quiet inputs leave the AGC reaching for boost it doesn't have, while slightly-hot inputs land in the leveler's comfortable cut range and translate cleanly. Visible scale is ±6 dB on a 3 s EMA, gate-aware (frozen during silence so the meter doesn't drift toward zero).</p>
+    <p><strong>Inner-ring meter.</strong> Mirrors the LUFS bar's TRGT and DBIAS lines at higher resolution — fill starts empty at the CCW endpoint and sweeps clockwise as IN-side LUFS rises. Coral wash at <strong>1:30</strong> is the TRGT zone (±1.5 LU); sage wash at <strong>10:30</strong> (at default DBIAS) is the dialog landing zone. Land the fill in coral while music plays; the dialog send should bring the fill to sage when the presenter speaks. Asymmetric scale — 90° per 7 LU on both sides, with TRGT anchored at 1:30 so the low side gets twice the arc of the high side. Sage <strong>LOW</strong> pulses below −14 LU off target, coral <strong>HOT</strong> above +7 LU. See the <em>Reading the meters → Input Trim ring</em> section for the full reference.</p>
   </div>
 </div>
 
@@ -422,7 +424,7 @@
   </div>
   <div class="body">
     <p>When the detector hears spoken dialog, this lowers the effective LUFS target by up to N LU. Keeps a presenter from perceptually punching over the music or crowd bed at the same measured loudness. Same signal also drives Vari Comp's detector lerp and Vari Sat's spectrum tilt — when this engages, the whole vari section shifts toward dialog tuning together.</p>
-    <p>The dashed teal <strong>DBIAS</strong> line on the LUFS meter shows where dialog is being steered. The <strong>DBIAS</strong> column meter shows the live amount of bias actually being applied.</p>
+    <p>The dashed sage <strong>DBIAS</strong> line on the LUFS meter shows where dialog is being steered. The <strong>DBIAS</strong> column meter shows the live amount of bias actually being applied.</p>
   </div>
 </div>
 
@@ -479,15 +481,37 @@
 <div class="control">
   <div class="label">
     <div class="name">LUFS bar</div>
-    <div class="range">cream fill, −60 to 0</div>
+    <div class="range">cream fill, −60 to 0, split IN | OUT</div>
   </div>
   <div class="body">
-    <p>Short-term loudness (3 s integration), with three markers:</p>
+    <p>Short-term loudness (3 s integration), split into two halves on the same scale:</p>
+    <ul>
+      <li><strong>IN</strong> (left half) — post-Input-Trim, pre-AGC. What you're feeding the chain. Adjust Input Trim to land this on TRGT.</li>
+      <li><strong>OUT</strong> (right half) — post-chain. What's leaving the plugin. With Input Trim set right and DBIAS doing its job, OUT sits near TRGT regardless of what IN is doing.</li>
+    </ul>
+    <p>Three markers span both halves so the eye can trace each line across:</p>
     <ul>
       <li><strong>TRGT</strong> (coral) — where you want the loudness to land. Drag to set.</li>
       <li><strong>GATE</strong> (sage) — gate threshold; brightens when active. Drag to set.</li>
-      <li><strong>DBIAS</strong> (dashed teal) — where dialog is steered (target − Dialog Bias).</li>
+      <li><strong>DBIAS</strong> (dashed sage) — where dialog is steered (target − Dialog Bias).</li>
     </ul>
+  </div>
+</div>
+
+<div class="control tan">
+  <div class="label">
+    <div class="name">Input Trim ring</div>
+    <div class="range">cream fill on tan knob, ±14 LU low / ±7 LU high</div>
+  </div>
+  <div class="body">
+    <p>A higher-resolution mirror of the LUFS bar's TRGT and DBIAS lines, mapped onto the Input Trim knob's inner ring. Cream fill walks clockwise from the CCW endpoint as IN-side LUFS rises.</p>
+    <ul>
+      <li><strong>Coral wash at 1:30</strong> — TRGT zone (±1.5 LU). Land the fill here while music plays at show level.</li>
+      <li><strong>Sage wash at 10:30</strong> (at default DBIAS) — DBIAS zone (±1.5 LU). The wash moves with the DBIAS knob; at DBIAS=7 it sits 90° CCW of TRGT.</li>
+      <li><strong>LOW</strong> (sage glow + pulse) — fires when IN is more than 14 LU below TRGT. The fill is empty and you need more level.</li>
+      <li><strong>HOT</strong> (coral glow + pulse) — fires when IN is more than 7 LU above TRGT. The fill is pegged and the chain is being asked to cut hard.</li>
+    </ul>
+    <p>Asymmetric on purpose: the low side has twice the angular resolution of the high side, because that's where the work happens.</p>
   </div>
 </div>
 
