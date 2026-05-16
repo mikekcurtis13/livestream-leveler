@@ -31,7 +31,7 @@ namespace
     constexpr float kLufsBottom = -60.0f;
 
     // ── Layout constants ──────────────────────────────────────────────────
-    constexpr int kWinW = 960;
+    constexpr int kWinW = 980;
     constexpr int kWinH = 580;
 
     constexpr int kHeaderH      = 64;
@@ -58,10 +58,10 @@ namespace
 
     constexpr int kMeterPanelX  = 14;
     constexpr int kMeterPanelY  = 74;
-    constexpr int kMeterPanelW  = 270;
+    constexpr int kMeterPanelW  = 290;
     constexpr int kMeterPanelB  = 14;     // bottom margin
 
-    constexpr int kKnobAreaX    = 294;
+    constexpr int kKnobAreaX    = 314;
     constexpr int kKnobAreaY    = 74;
     constexpr int kKnobAreaR    = 14;     // right margin
     constexpr int kKnobAreaB    = 14;     // bottom margin
@@ -75,22 +75,22 @@ namespace
 
     constexpr int kThinBarW     = 14;
     constexpr int kLufsTickW    = 26;
-    constexpr int kLufsBarW     = 44;
+    constexpr int kLufsBarW     = 64;     // split bar: IN half | OUT half, ~31.5 each
 
-    // Meter panel inner = 270 - 12 = 258.
+    // Meter panel inner = 290 - 12 = 278.
     //   GATE label / tick strip    20 .. 46    (26 wide)
-    //   LUFS bar                   46 .. 90    (44 wide)
-    //   TRGT label space           90 .. 122   (32 wide)
-    //   AGC col                   122 .. 154   (32 wide)
-    //   DBIAS col                 160 .. 192
-    //   LIM col                   198 .. 230
-    //   PEAK col                  236 .. 268   (panel right edge = 278)
+    //   LUFS bar (IN | OUT split)  46 .. 110   (64 wide)
+    //   TRGT label space          110 .. 142   (32 wide)
+    //   AGC col                   142 .. 174   (32 wide)
+    //   DBIAS col                 180 .. 212
+    //   LIM col                   218 .. 250
+    //   PEAK col                  256 .. 288   (panel right edge = 298)
     constexpr int kPanelPadL    = 6;
     constexpr int kInnerLeft    = kMeterPanelX + kPanelPadL;     // 20
     constexpr int kColGroupX    = kInnerLeft;                    // 20
 
     constexpr int kColGap       = 6;
-    constexpr int kLufsColW     = kLufsTickW + kLufsBarW;        // 70
+    constexpr int kLufsColW     = kLufsTickW + kLufsBarW;        // 90
     constexpr int kThinColW     = 32;
     constexpr int kTrgtSpaceW   = 32;
 
@@ -98,16 +98,16 @@ namespace
     constexpr int kLufsTickX    = kLufsColX;                                      // 20
     constexpr int kLufsBarX     = kLufsTickX + kLufsTickW;                        // 46
 
-    constexpr int kAgcColX      = kLufsBarX + kLufsBarW + kTrgtSpaceW;            // 122
-    constexpr int kDBiasColX    = kAgcColX + kThinColW + kColGap;                 // 160
-    constexpr int kLimColX      = kDBiasColX + kThinColW + kColGap;               // 198
-    constexpr int kPeakColX     = kLimColX + kThinColW + kColGap;                 // 236
+    constexpr int kAgcColX      = kLufsBarX + kLufsBarW + kTrgtSpaceW;            // 142
+    constexpr int kDBiasColX    = kAgcColX + kThinColW + kColGap;                 // 180
+    constexpr int kLimColX      = kDBiasColX + kThinColW + kColGap;               // 218
+    constexpr int kPeakColX     = kLimColX + kThinColW + kColGap;                 // 256
 
     // Bars are centered within each thin column.
-    constexpr int kAgcBarX      = kAgcColX   + (kThinColW - kThinBarW) / 2;       // 131
-    constexpr int kDBiasBarX    = kDBiasColX + (kThinColW - kThinBarW) / 2;       // 169
-    constexpr int kLimBarX      = kLimColX   + (kThinColW - kThinBarW) / 2;       // 207
-    constexpr int kPeakBarX     = kPeakColX  + (kThinColW - kThinBarW) / 2;       // 245
+    constexpr int kAgcBarX      = kAgcColX   + (kThinColW - kThinBarW) / 2;       // 151
+    constexpr int kDBiasBarX    = kDBiasColX + (kThinColW - kThinBarW) / 2;       // 189
+    constexpr int kLimBarX      = kLimColX   + (kThinColW - kThinBarW) / 2;       // 227
+    constexpr int kPeakBarX     = kPeakColX  + (kThinColW - kThinBarW) / 2;       // 265
 
     constexpr int kColTopY      = kMeterPanelY + kHeaderBarH + 8;  // below the "METERS" banner
     constexpr int kReadoutY     = kColTopY;
@@ -537,24 +537,50 @@ namespace
             // EMA on the inner ring, anchored at 12 o'clock. Convention
             // matches the Range knob: boost (-GR) walks CW, cut (+GR)
             // walks CCW. Coral center tick marks 0 dB (the AGC is doing
-            // nothing → input is well-trimmed); sage ticks at ±2 dB
-            // mark the "in window" zone the user should aim to land in.
-            // Visible scale is ±6 dB so a few dB of GR fills a useful
-            // chunk of arc without making 1 dB look like nothing.
+            // Mirrors the LUFS bar's TRGT and DBIAS reference lines onto
+            // the inner ring so the user can dial Input Trim to land the
+            // IN-side short-term LUFS in either zone:
             //
-            // Read raw signed dB from "trimGrEma" — the LnF clamps and
-            // normalises here so the editor can stay in dB-space.
-            if (props.contains ("trimGrEma"))
+            //   - Coral wash ±1.5 LU around 1:30 o'clock = TRGT zone
+            //     (music landing spot). Solid coral tick at +45°.
+            //   - Sage wash ±1.5 LU around (TRGT − DBIAS LU) = DBIAS
+            //     zone (dialog landing spot). At default DBIAS = 7 the
+            //     sage centre sits at 10:30 — symmetric around noon
+            //     with the coral. Solid sage tick at the centre.
+            //   - Cream fill anchored at the CCW endpoint, swept CW
+            //     to the current IN-LUFS delta from TRGT. Reads as a
+            //     traditional level meter wrapped on the arc: walks
+            //     through the sage DBIAS zone as the signal rises,
+            //     lands on the coral TRGT zone at IN = TRGT, continues
+            //     past TRGT when IN exceeds it.
+            //
+            // Asymmetric scale: 90° per 7 LU (≈12.86°/LU). With TRGT
+            // anchored at +45° on a 270° rotary sweep, the low side
+            // gets the CCW half (≈14 LU before LOW fires) and the high
+            // side gets the CW half (≈7 LU before HOT fires). More
+            // resolution where the work happens — dialog lives below
+            // TRGT, music usually within a few LU of TRGT, and you're
+            // rarely 7 LU hot of target.
+            if (props.contains ("trimInLufsDelta"))
             {
-                constexpr float kEmaScaleDb = 6.0f;     // ±6 dB visible
-                constexpr float kWindowDb   = 3.0f;     // 0..+3 dB sage sweet spot
-                const float windowFrac = kWindowDb / kEmaScaleDb;
+                constexpr float kAnglePerLu      = juce::MathConstants<float>::halfPi / 7.0f;   // 90°/7 LU
+                constexpr float kTrgtAngleOffset = juce::MathConstants<float>::halfPi * 0.5f;   // +45° CW = 1:30
+                constexpr float kZoneLu          = 1.5f;     // ±1.5 LU coral / sage washes
+                constexpr float kLowThreshLu     = -14.0f;   // fill pegs at CCW endpoint here
+                constexpr float kHotThreshLu     = +7.0f;    // fill pegs at CW endpoint here
 
-                const float emaDb   = (float) (double) props["trimGrEma"];
-                const float emaNorm = juce::jlimit (-1.0f, 1.0f, emaDb / kEmaScaleDb);
+                const float deltaLu = (float) (double) props["trimInLufsDelta"];
+                const float dbiasLu = props.contains ("trimDbiasLu")
+                    ? (float) (double) props["trimDbiasLu"] : 0.0f;
 
                 const float ringCentreA = 0.5f * (ringStartA + ringEndA);
-                const float halfSweep   = 0.5f * (ringEndA   - ringStartA);
+                const float trgtA       = ringCentreA + kTrgtAngleOffset;
+
+                auto luToA = [&] (float lu)
+                {
+                    return juce::jlimit (ringStartA, ringEndA,
+                                         trgtA + lu * kAnglePerLu);
+                };
 
                 // Track behind the meter so the empty arc reads.
                 {
@@ -567,48 +593,62 @@ namespace
                                                                 juce::PathStrokeType::rounded));
                 }
 
-                // Sweet-spot wash — sage arc segment from 0 dB to +2 dB
-                // (positive GR = AGC cutting, i.e. input is hot enough
-                // that the leveler is bringing it down a touch). Drawn
-                // BEHIND the live cream fill so when the user lands in
-                // the sweet spot the cream sits on top of sage and the
-                // overlap reads as "you're in the green zone."
-                //
-                // Asymmetric on purpose — we want users to err loud
-                // rather than quiet. Quiet inputs leave the AGC
-                // reaching for boost it doesn't have; loud inputs land
-                // the leveler in its happy comfortable cut range.
+                // Cream fill — single sweep from the full-CCW endpoint
+                // (−kScaleLu) up to the current IN-LUFS delta. Reads as
+                // a traditional level meter wrapped on the arc: empty
+                // when input is far below TRGT, walks through the sage
+                // DBIAS zone as the signal rises, lands at noon when
+                // IN = TRGT, continues past noon when IN exceeds TRGT.
+                // Drawn before the target washes so the coral/sage
+                // zones sit on top of the fill — same layering as the
+                // ticks — and remain visible as the fill passes through.
+                if (deltaLu > kLowThreshLu + 0.05f)
                 {
-                    const float sweetStartA = ringCentreA;
-                    const float sweetEndA   = ringCentreA + windowFrac * halfSweep;
-                    juce::Path sweet;
-                    sweet.addCentredArc (cx, cy, ringR, ringR, 0.0f,
-                                         sweetStartA, sweetEndA, true);
-                    g.setColour (kCol_brandSage.withAlpha (0.45f));
-                    g.strokePath (sweet, juce::PathStrokeType (6.0f,
-                                                                juce::PathStrokeType::curved,
-                                                                juce::PathStrokeType::rounded));
-                }
-
-                // Cream fill arc from 12 o'clock to the EMA position.
-                if (std::abs (emaNorm) > 0.005f)
-                {
-                    const float emaA = ringCentreA + emaNorm * halfSweep;
+                    const float endA = luToA (deltaLu);
                     juce::Path fill;
-                    if (emaNorm >= 0.0f)
-                        fill.addCentredArc (cx, cy, ringR, ringR, 0.0f,
-                                            ringCentreA, emaA, true);
-                    else
-                        fill.addCentredArc (cx, cy, ringR, ringR, 0.0f,
-                                            emaA, ringCentreA, true);
+                    fill.addCentredArc (cx, cy, ringR, ringR, 0.0f,
+                                        ringStartA, endA, true);
                     g.setColour (kCol_brandCream.withAlpha (0.85f));
                     g.strokePath (fill, juce::PathStrokeType (4.0f,
                                                                juce::PathStrokeType::curved,
                                                                juce::PathStrokeType::rounded));
                 }
 
-                // Same geometry as the LUFS inner-ring tick helper so
-                // the marker weight reads consistently across knobs.
+                // Sage DBIAS wash — ±1.5 LU around (noon − DBIAS). Drawn
+                // before the coral wash so when the two collide at small
+                // DBIAS values, coral wins the Z order (TRGT is the
+                // primary anchor; DBIAS sits underneath). Negative LU
+                // values place the zone CCW of noon. Hidden only when
+                // DBIAS is essentially zero — matches the LUFS bar's
+                // own DBIAS-line threshold.
+                const bool showDbiasZone = dbiasLu > 0.1f;
+                if (showDbiasZone)
+                {
+                    juce::Path dbiasZone;
+                    dbiasZone.addCentredArc (cx, cy, ringR, ringR, 0.0f,
+                                             luToA (-(dbiasLu + kZoneLu)),
+                                             luToA (-(dbiasLu - kZoneLu)),
+                                             true);
+                    g.setColour (kCol_brandSage.withAlpha (0.55f));
+                    g.strokePath (dbiasZone, juce::PathStrokeType (6.0f,
+                                                                   juce::PathStrokeType::curved,
+                                                                   juce::PathStrokeType::rounded));
+                }
+
+                // Coral TRGT wash — ±1.5 LU around noon. Always on top.
+                {
+                    juce::Path trgtZone;
+                    trgtZone.addCentredArc (cx, cy, ringR, ringR, 0.0f,
+                                            luToA (-kZoneLu), luToA (+kZoneLu),
+                                            true);
+                    g.setColour (kCol_brandCoral.withAlpha (0.55f));
+                    g.strokePath (trgtZone, juce::PathStrokeType (6.0f,
+                                                                  juce::PathStrokeType::curved,
+                                                                  juce::PathStrokeType::rounded));
+                }
+
+                // Same tick geometry the other inner-ring meters use so
+                // marker weights read consistently across knobs.
                 constexpr float trimTickLen    = 7.0f;
                 constexpr float trimTickStroke = 2.0f;
                 auto drawTick = [&] (float angle, juce::Colour col)
@@ -621,13 +661,62 @@ namespace
                     g.drawLine (ax, ay, bx, by, trimTickStroke);
                 };
 
-                // Sweet-spot end caps: coral 0 dB tick (the floor of
-                // the sweet spot) and a sage +2 dB tick (its ceiling).
-                // Symmetric ±2 marks were retired with the asymmetric
-                // wash — the −2 side isn't a target anymore.
-                drawTick (ringCentreA + windowFrac * halfSweep,
-                          kCol_brandSage.withAlpha (0.9f));
-                drawTick (ringCentreA, kCol_brandCoral.withAlpha (0.9f));
+                drawTick (trgtA, kCol_brandCoral.withAlpha (0.95f));
+                if (showDbiasZone)
+                    drawTick (luToA (-dbiasLu), kCol_brandSage.withAlpha (0.95f));
+
+                // Off-scale callouts — when IN LUFS sits beyond the
+                // visible window the cream fill disappears entirely
+                // and the operator gets no feedback. Show a soft sage
+                // "LOW" glow (delta < kLowThreshLu) or coral "HOT"
+                // glow (delta > kHotThreshLu) in the centre disc,
+                // pulsing at 1.5 Hz so the user knows there's something
+                // to act on. Driven by two props set from the editor's
+                // timer:
+                //   trimOffScale     0 = normal, 1 = LOW, 2 = HOT
+                //   trimOffScaleFade 0..1 — fade-in/out envelope so
+                //                          the indicator doesn't pop
+                const int   offScale = props.contains ("trimOffScale")
+                    ? (int) props["trimOffScale"] : 0;
+                const float fade     = props.contains ("trimOffScaleFade")
+                    ? (float) (double) props["trimOffScaleFade"] : 0.0f;
+                if (offScale != 0 && fade > 0.01f)
+                {
+                    const auto baseCol = (offScale == 1) ? kCol_brandSage
+                                                         : kCol_brandCoral;
+                    const auto label   = (offScale == 1) ? "LOW" : "HOT";
+
+                    // 0.5 Hz sine pulse — 2 s period, slow breathe.
+                    const double ms    = (double) juce::Time::getMillisecondCounter();
+                    const float  pulse = 0.5f + 0.5f * (float) std::sin (
+                        ms * 0.5e-3 * juce::MathConstants<double>::twoPi);
+                    // Dimmer than the original 0.30..0.85 / 0.55..0.95
+                    // ranges — drops the peak by ~25 % so the glow sits
+                    // back into the centre disc instead of dominating.
+                    // Multiplied by the fade envelope so the indicator
+                    // ramps in/out rather than popping.
+                    const float glowA = (0.22f + 0.40f * pulse) * fade;
+                    const float textA = (0.48f + 0.32f * pulse) * fade;
+
+                    const float glowR = innerR * 0.95f;
+                    juce::ColourGradient grad (
+                        baseCol.withAlpha (glowA),
+                        cx, cy,
+                        baseCol.withAlpha (0.0f),
+                        cx + glowR, cy,
+                        true);
+                    g.setGradientFill (grad);
+                    g.fillEllipse (cx - glowR, cy - glowR, glowR * 2.0f, glowR * 2.0f);
+
+                    g.setColour (kCol_brandCream.withAlpha (textA));
+                    auto lf = sansFont (13.5f, true);
+                    lf.setExtraKerningFactor (0.12f);
+                    g.setFont (lf);
+                    g.drawText (label,
+                                juce::Rectangle<float> (cx - innerR, cy - 9.0f,
+                                                        innerR * 2.0f, 18.0f),
+                                juce::Justification::centred);
+                }
             }
 
             // Optional gate-active indicator — soft sage gradient in the
@@ -1338,10 +1427,9 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
 
     // ── LUFS bar + dB scale strip + GT/TG markers ─────────────────────────
     {
-        // "LUFS" header centered over the bar — the numeric readout itself
-        // lives in the hero callout below the meters. Drawn larger and
-        // brighter than the GR column labels so the LUFS column reads as
-        // the headline meter.
+        // "LUFS" header centered over the full bar. Numeric readout itself
+        // lives in the hero callout below the meters; this is just the
+        // column heading.
         {
             auto f = sansFont (16.8f, true);
             f.setExtraKerningFactor (0.10f);
@@ -1364,14 +1452,22 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
                         juce::Justification::centredRight);
         }
 
-        // Bar background + outline
+        // Bar background — single rounded rect across both halves so the
+        // outline reads as one meter. The IN/OUT split happens inside via
+        // the two cream fills and the center divider.
         const juce::Rectangle<float> lufsBar ((float) kLufsBarX, (float) kBarTopY,
                                               (float) kLufsBarW, (float) kBarH);
+        const float centerX = lufsBar.getX() + lufsBar.getWidth() * 0.5f;
+        const juce::Rectangle<float> inHalf  (lufsBar.getX(), lufsBar.getY(),
+                                              centerX - lufsBar.getX(), lufsBar.getHeight());
+        const juce::Rectangle<float> outHalf (centerX, lufsBar.getY(),
+                                              lufsBar.getRight() - centerX, lufsBar.getHeight());
 
         g.setColour (kCol_well);
         g.fillRoundedRectangle (lufsBar, 3.0f);
 
-        // Gate-active sage tint (under threshold)
+        // Gate-active sage tint spans both halves — the gate is an AGC
+        // condition that informs the whole picture, not one side.
         if (currentGateActive)
         {
             const float gy = lufsToY (currentGateLufs);
@@ -1383,23 +1479,28 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
             g.fillRect (lufsBar.withTop (gy));
         }
 
-        // Cream gradient fill from bottom to current LUFS
-        if (currentLufs > -90.0f)
+        // Cream gradient fills — IN side from currentInputLufs (post-trim,
+        // pre-AGC), OUT side from currentLufs (post-chain). Same gradient
+        // recipe and clip mask so both halves read as the same meter.
+        auto fillHalf = [&] (const juce::Rectangle<float>& half, float lufs)
         {
-            const float fillTop = lufsToY (currentLufs);
+            if (lufs <= -90.0f) return;
+            const float fillTop = lufsToY (lufs);
             juce::Graphics::ScopedSaveState s (g);
             juce::Path clip;
             clip.addRoundedRectangle (lufsBar, 3.0f);
             g.reduceClipRegion (clip);
 
-            juce::ColourGradient grad (kCol_brandCream.withAlpha (0.5f), lufsBar.getX(), fillTop,
-                                       kCol_brandCream,                  lufsBar.getX(), lufsBar.getBottom(),
+            juce::ColourGradient grad (kCol_brandCream.withAlpha (0.5f), half.getX(), fillTop,
+                                       kCol_brandCream,                  half.getX(), lufsBar.getBottom(),
                                        false);
             g.setGradientFill (grad);
-            g.fillRect (lufsBar.withTop (fillTop));
-        }
+            g.fillRect (half.withTop (fillTop));
+        };
+        fillHalf (inHalf,  currentInputLufs);
+        fillHalf (outHalf, currentLufs);
 
-        // Tick lines across bar
+        // Tick lines across both halves
         g.setColour (juce::Colour::fromFloatRGBA (1.0f, 1.0f, 1.0f, 0.06f));
         for (float lvl : { 0.0f, -10.0f, -20.0f, -30.0f, -40.0f, -50.0f })
         {
@@ -1410,6 +1511,35 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
         // Bar border
         g.setColour (kCol_border);
         g.drawRoundedRectangle (lufsBar, 3.0f, 1.0f);
+
+        // IN | OUT hairline divider — drawn after fills, before markers,
+        // so it shows at silence (where there's no fill cliff to imply the
+        // split) but doesn't break the visual continuity of TRGT/DBIAS
+        // lines when those paint over it. Slight cream tint so it reads
+        // against both the dark well and the cream fill.
+        g.setColour (kCol_brandCream.withAlpha (0.22f));
+        g.fillRect (juce::Rectangle<float> (centerX - 0.5f, lufsBar.getY(),
+                                            1.0f, lufsBar.getHeight()));
+
+        // IN / OUT sub-labels — sit in the row beneath the "LUFS" header,
+        // matching the y-band where other columns show their numeric
+        // readouts. Dim cream so they don't fight the main LUFS header
+        // for visual priority.
+        {
+            auto sf = sansFont (11.5f, true);
+            sf.setExtraKerningFactor (0.08f);
+            g.setFont (sf);
+            g.setColour (kCol_midText);
+            const int subY = kReadoutY + kLabelLineH + 3;
+            g.drawText ("IN",
+                        juce::Rectangle<int> ((int) inHalf.getX(), subY,
+                                              (int) inHalf.getWidth(), kReadoutH),
+                        juce::Justification::centred);
+            g.drawText ("OUT",
+                        juce::Rectangle<int> ((int) outHalf.getX(), subY,
+                                              (int) outHalf.getWidth(), kReadoutH),
+                        juce::Justification::centred);
+        }
 
         // GATE marker (sage) — line + "GATE" label to the LEFT
         {
@@ -2778,8 +2908,9 @@ void LivestreamLevelerEditor::timerCallback()
         }
     }
 
-    const float l   = proc.getShortTermLufs();    // smooth — drives bar + AGC center
-    const float lm  = proc.getMomentaryLufs();    // bouncy — drives the M hero readout
+    const float l   = proc.getShortTermLufs();      // smooth — drives OUT half + AGC center
+    const float li  = proc.getInputShortTermLufs(); // post-trim/pre-AGC — drives IN half
+    const float lm  = proc.getMomentaryLufs();      // bouncy — drives the M hero readout
     const float pk  = proc.getOutputPeakDb();
     const float lvl = proc.getLevelerGrDb();
     const float vb  = proc.getDialogBiasDb();
@@ -2822,40 +2953,100 @@ void LivestreamLevelerEditor::timerCallback()
     grHistory[grHistoryIdx] = lvl;
     grHistoryIdx = (grHistoryIdx + 1) % kGrHistorySize;
 
-    // Input Trim suggestion meter — slow EMA of the leveler's GR while
-    // the gate is open. lvl carries the AGC's signed GR ("+ = cut,
-    // − = boost"; see Range knob block below) which is exactly what
-    // we render: AGC effort. The LnF draws this on the inner ring as
-    // a bidirectional fill anchored at 12 o'clock — boost CW, cut
-    // CCW — with a ±2 dB sage window and a coral center tick. The
-    // user drags Input Trim until the fill shrinks toward center.
-    // Frozen during gate-active so silence doesn't pull the meter
-    // toward 0 and lie about the program.
+    // Input Trim meter — mirrors the LUFS bar's TRGT and DBIAS lines onto
+    // the knob's inner ring. Fill position is IN LUFS minus TRGT
+    // (post-trim, pre-AGC), so dialling Input Trim swings the fill
+    // directly through the coral TRGT zone (music landing) and the sage
+    // DBIAS zone (dialog landing). No extra smoothing — the input meter
+    // already feeds us a 3 s short-term value.
     {
-        constexpr float kEmaAlphaSlow = 1.0f / 90.0f;  // ~3s @ 30 Hz — steady program
-        constexpr float kEmaAlphaFast = 1.0f / 9.0f;   // ~0.3s @ 30 Hz — actively trimming
-
-        // When Input Trim moves, track fast for ~1s so the fill keeps up
-        // with the knob (and the AGC's GR settling behind it) as the user
-        // dials into the sage window. Steady program falls back to the
-        // slow 3s average so the fill doesn't jitter.
-        const float inTrimNow = proc.apvts.getRawParameterValue ("inTrim")->load();
-        if (std::abs (inTrimNow - prevInTrim) > 1.0e-4f)
-            trimAdjustTicks = 30;                      // ~1s @ 30 Hz
-        else if (trimAdjustTicks > 0)
-            --trimAdjustTicks;
-        prevInTrim = inTrimNow;
-
-        const float kEmaAlpha = (trimAdjustTicks > 0) ? kEmaAlphaFast
-                                                      : kEmaAlphaSlow;
-
-        if (! ga)
-            trimGrEma += kEmaAlpha * (lvl - trimGrEma);
-
-        if (std::abs (trimGrEma - currentTrimGrEmaDb) > 0.05f)
+        // First-tick seed: write properties off the left edge of the
+        // visible scale so the TRGT and DBIAS zones render from editor
+        // open, even before audio arrives. Without this the LnF skips
+        // the whole ring (no property → no render) and a freshly-
+        // booted plugin shows a bare knob.
+        if (currentTrimGrEmaDb < -900.0f)
         {
-            currentTrimGrEmaDb = trimGrEma;
-            inTrimKnob.getProperties().set ("trimGrEma", trimGrEma);
+            currentTrimGrEmaDb = -100.0f;
+            inTrimKnob.getProperties().set ("trimInLufsDelta", -100.0f);
+            inTrimKnob.getProperties().set ("trimDbiasLu",     dbk);
+            inTrimKnob.repaint();
+        }
+
+        // Fill and off-scale detection ignore the AGC gate — gate
+        // cycles during dialog pauses don't represent a change in the
+        // operator's program, and using gate-active to freeze/clear
+        // the LOW indicator caused it to flicker between every word.
+        // li > -90 is the only floor: true silence (no signal at all)
+        // still clears so a closed DAW doesn't pulse LOW forever.
+        int rawOffScale = 0;
+        if (li > -90.0f)
+        {
+            const float deltaLu = li - tg;
+            if (std::abs (deltaLu - currentTrimGrEmaDb) > 0.05f)
+            {
+                currentTrimGrEmaDb = deltaLu;
+                inTrimKnob.getProperties().set ("trimInLufsDelta", deltaLu);
+                inTrimKnob.repaint();
+            }
+
+            // Asymmetric ring thresholds — keep in sync with the LnF.
+            // Hysteresis: enter at the threshold, exit only after 1 LU
+            // back inside the visible range so a signal that hovers
+            // near the boundary doesn't flutter LOW on and off.
+            constexpr float kLowThreshLu  = -14.0f;
+            constexpr float kHotThreshLu  = +7.0f;
+            constexpr float kHysteresisLu = 1.0f;
+            if      (deltaLu < kLowThreshLu)                                          rawOffScale = 1;
+            else if (deltaLu > kHotThreshLu)                                          rawOffScale = 2;
+            else if (currentTrimOffScale == 1 && deltaLu < kLowThreshLu + kHysteresisLu) rawOffScale = 1;
+            else if (currentTrimOffScale == 2 && deltaLu > kHotThreshLu - kHysteresisLu) rawOffScale = 2;
+        }
+
+        // Fade envelope — 1 when the indicator should be visible,
+        // ramped at ~450 ms in / ~300 ms out so the user sees a soft
+        // bloom rather than a hard pop. Fade-out is slightly faster
+        // because relief from LOW/HOT shouldn't linger.
+        constexpr float kFadeIn  = 1.0f / 14.0f;   // ~470 ms @ 30 Hz
+        constexpr float kFadeOut = 1.0f / 9.0f;    // ~300 ms @ 30 Hz
+        const float fadeTarget = (rawOffScale != 0) ? 1.0f : 0.0f;
+        float       newFade    = currentTrimFadeNorm;
+        if      (fadeTarget > currentTrimFadeNorm) newFade = std::min (currentTrimFadeNorm + kFadeIn,  1.0f);
+        else if (fadeTarget < currentTrimFadeNorm) newFade = std::max (currentTrimFadeNorm - kFadeOut, 0.0f);
+
+        // Hold the last non-zero state during fade-out so the LnF keeps
+        // the correct colour (sage/coral) while the alpha ramps down.
+        // Only clear to 0 once the fade has fully completed.
+        int displayOffScale = currentTrimOffScale;
+        if      (rawOffScale != 0)   displayOffScale = rawOffScale;
+        else if (newFade <= 0.005f)  displayOffScale = 0;
+
+        const bool stateChanged = (displayOffScale != currentTrimOffScale);
+        const bool fadeChanged  = std::abs (newFade - currentTrimFadeNorm) > 0.001f;
+
+        if (stateChanged)
+        {
+            currentTrimOffScale = displayOffScale;
+            inTrimKnob.getProperties().set ("trimOffScale", displayOffScale);
+        }
+        if (fadeChanged)
+        {
+            currentTrimFadeNorm = newFade;
+            inTrimKnob.getProperties().set ("trimOffScaleFade", newFade);
+        }
+        // Repaint each tick while the indicator is visible so both the
+        // 1.5 Hz pulse and the fade envelope animate smoothly.
+        if (stateChanged || fadeChanged || currentTrimFadeNorm > 0.005f)
+        {
+            inTrimKnob.repaint();
+        }
+
+        // DBIAS is knob state, not audio — push whenever the user
+        // moves the DBIAS knob so the sage zone tracks even during
+        // silence.
+        if (std::abs (dbk - currentDialogBiasLu) > 0.01f)
+        {
+            inTrimKnob.getProperties().set ("trimDbiasLu", dbk);
             inTrimKnob.repaint();
         }
     }
@@ -3165,6 +3356,7 @@ void LivestreamLevelerEditor::timerCallback()
     }
 
     if (std::abs (l   - currentLufs)       > 0.05f
+     || std::abs (li  - currentInputLufs)  > 0.05f
      || std::abs (lm  - currentLufsM)      > 0.05f
      || std::abs (pk  - currentPeakDb)     > 0.05f
      || std::abs (lvl - currentLvlGr)      > 0.05f
@@ -3180,6 +3372,7 @@ void LivestreamLevelerEditor::timerCallback()
      || peakHoldTimer > 0.0f)
     {
         currentLufs       = l;
+        currentInputLufs  = li;
         currentLufsM      = lm;
         currentPeakDb     = pk;
         currentLvlGr      = lvl;

@@ -46,6 +46,11 @@ public:
 
     float getMomentaryLufs() const noexcept { return momentaryMeter.getMomentaryLufs(); }   // 400 ms (M)
     float getShortTermLufs() const noexcept { return shortTermMeter.getMomentaryLufs(); }   // 3 s (S)
+    // Short-term LUFS tapped post-input-trim, pre-AGC. Drives the IN half
+    // of the split LUFS bar so the operator can dial Input Trim to land
+    // the source at target before the AGC does its work. Same 3 s window
+    // as the OUT-side short-term so the two halves are directly comparable.
+    float getInputShortTermLufs() const noexcept { return inputShortTermMeter.getMomentaryLufs(); }
     float getLevelerGrDb()   const noexcept { return levelerGrDb.load (std::memory_order_relaxed); }
     float getDialogBiasDb()  const noexcept { return dialogBiasDb.load (std::memory_order_relaxed); }
     float getVariGrDb()      const noexcept { return variGrDb.load (std::memory_order_relaxed); }
@@ -126,8 +131,9 @@ private:
     mkc::dsp::VariComp        vari;          // single-path dual-detector + vari-mu RMS (v0.7.2)
     mkc::dsp::VariSaturator   variSat;
     mkc::dsp::TruePeakLimiter limiter;
-    mkc::dsp::LoudnessMeter   momentaryMeter;   // 400 ms — for the bouncing M readout
-    mkc::dsp::LoudnessMeter   shortTermMeter;   // 3 s   — for the smoother S readout (and the LUFS bar fill)
+    mkc::dsp::LoudnessMeter   momentaryMeter;        // 400 ms — for the bouncing M readout
+    mkc::dsp::LoudnessMeter   shortTermMeter;        // 3 s   — for the smoother S readout (drives OUT half of LUFS bar)
+    mkc::dsp::LoudnessMeter   inputShortTermMeter;   // 3 s, tapped post-trim/pre-AGC — drives IN half of LUFS bar
 
     std::atomic<float> levelerGrDb  {0.0f};
     std::atomic<float> dialogBiasDb {0.0f};

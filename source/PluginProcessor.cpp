@@ -451,8 +451,9 @@ void LivestreamLevelerProcessor::prepareToPlay (double sampleRate, int blockSize
     busCompLfState1     = 0.0f;
     busCompLfState2     = 0.0f;
     busCompLfBaselineDb = -50.0f;
-    momentaryMeter.prepare (sampleRate, 2, 0.4);
-    shortTermMeter.prepare (sampleRate, 2, 3.0);
+    momentaryMeter     .prepare (sampleRate, 2, 0.4);
+    shortTermMeter     .prepare (sampleRate, 2, 3.0);
+    inputShortTermMeter.prepare (sampleRate, 2, 3.0);
     heldPeakDb = -100.0f;
 
     dryDelayLength = std::max (1, limiter.getLatencySamples());
@@ -579,6 +580,15 @@ void LivestreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buff
     // only; the dry passthrough is captured pre-trim above.
     if (std::abs (inTrim) > 1.0e-6f)
         buffer.applyGain (std::exp (ln10over20 * inTrim));
+
+    // Input LUFS tap — post-trim, pre-AGC. Same point the AGC sees the
+    // signal, so the IN half of the LUFS bar moves directly with the
+    // Input Trim knob. Operator workflow: dial Trim until IN sits on
+    // TRGT during music; the AGC then has almost no work to do.
+    {
+        const float* inMet[2] = { buffer.getReadPointer (0), buffer.getReadPointer (1) };
+        inputShortTermMeter.process (inMet, numSamples);
+    }
 
     // Speed 0..10 → exponential map of slow-loop attack/release.
     //   0  : program-brick    (5 s attack / 8 s release)

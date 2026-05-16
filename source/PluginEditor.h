@@ -110,8 +110,9 @@ private:
     std::unique_ptr<BAttach> bypassAtt;
     std::unique_ptr<BAttach> vocalRiderAtt;
 
-    float currentLufs       {-100.0f};   // short-term (3 s) — drives bar fill + AGC reference
+    float currentLufs       {-100.0f};   // short-term (3 s) post-chain — drives OUT half of LUFS bar + AGC reference
     float currentLufsM      {-100.0f};   // momentary  (400 ms) — drives the M hero readout
+    float currentInputLufs  {-100.0f};   // short-term (3 s) post-trim/pre-AGC — drives IN half of LUFS bar
     float currentPeakDb     {-100.0f};
     float currentLvlGr      {0.0f};
     float currentBiasDb     {0.0f};
@@ -175,24 +176,29 @@ private:
     float currentVariSatGlowNorm {-1.0f};
     float currentVariSatGlowMix  {-1.0f};
 
-    // Input Trim suggestion meter state. EMA of the leveler's GR
-    // (signed: + = cut, − = boost), shown as a bidirectional fill on
-    // the Input Trim knob's inner ring centered at 12 o'clock with a
-    // ±2 dB sage "in window" zone and a coral center tick at 0 dB.
-    // Update only while the gate is open — long passages of silence
-    // would otherwise drag the EMA toward 0 and tell the user nothing
-    // useful. Sentinel for the cached property write is far out of
-    // range so the first valid tick always paints the meter.
-    float trimGrEma          { 0.0f };
-    float currentTrimGrEmaDb { -999.0f };
-    // Asymmetric tracking for the trim meter: when Input Trim is moving,
-    // the EMA runs fast (~0.3s) so the fill keeps up with the knob; on
-    // steady program it falls back to the slow ~3s average. prevInTrim
-    // detects the knob moving; trimAdjustTicks holds fast mode for ~1s
-    // after the last move so the meter also follows the AGC's GR
-    // settling behind the knob. Sentinel forces a first-tick refresh.
-    float prevInTrim         { -999.0f };
-    int   trimAdjustTicks    { 0 };
+    // Input Trim inner-ring meter — mirrors the LUFS bar's TRGT and
+    // DBIAS lines onto the knob. Fill position is IN LUFS minus TRGT,
+    // so the live arc walks through the coral TRGT zone when music
+    // lands at target and through the sage DBIAS zone when dialog
+    // drops in. Source value is already a 3 s short-term LUFS, so no
+    // extra smoothing here. Update gated by AGC gate so silence doesn't
+    // drag the fill toward TRGT and lie about the program. Sentinel
+    // forces a first-tick property write.
+    float currentTrimGrEmaDb { -999.0f };   // cached IN-LUFS delta from TRGT (LU)
+    // Off-scale state for the Input Trim ring. 0 = normal (fill is on
+    // the visible scale), 1 = LOW (delta < kLowThreshLu, sage "LOW"
+    // pulses), 2 = HOT (delta > kHotThreshLu, coral "HOT" pulses).
+    // Held with hysteresis: enters at the threshold, exits only after
+    // 1 LU of headroom back inside the visible range, so the indicator
+    // doesn't flutter at the boundary. During fade-out the value
+    // sticks at its last non-zero state until the fade reaches 0, so
+    // the LnF keeps the right colour while the alpha ramps down.
+    int   currentTrimOffScale  { 0 };
+    // Fade envelope 0..1 — fades in over ~450 ms when the off-scale
+    // state turns on and out over ~300 ms when it clears. Drives a
+    // forced-repaint each tick while non-zero so both the pulse and
+    // the fade animate smoothly.
+    float currentTrimFadeNorm  { 0.0f };
 
     // Speed knob inner-disc state. Live AGC motion: a fast EMA of
     // |d(GR)/dt|, mapped 0..1 and rendered as a coral radial gradient
