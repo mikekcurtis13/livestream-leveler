@@ -150,11 +150,21 @@ namespace
     }
 
     // ── Embedded font typefaces ────────────────────────────────────────────
-    // Loaded once from BinaryData on first editor construction. Static so any
-    // subsequent editor instance reuses the same Typeface (cheap to share).
-    juce::Typeface::Ptr g_sansReg, g_sansMed, g_sansBold;
-    juce::Typeface::Ptr g_monoReg, g_monoMed;
-    juce::Typeface::Ptr g_serif;
+    // Loaded once from BinaryData on first editor construction and shared by
+    // every subsequent editor instance.
+    //
+    // Why the heap-leaked references: on macOS, destroying a CoreText-backed
+    // juce::Typeface during __cxa_finalize_ranges (after JUCE and CoreText have
+    // already torn down) throws inside ~CoreTextTypeface and trips
+    // std::terminate. By holding each Ptr in heap memory that nothing ever
+    // frees, the destructor never runs at process exit. The OS reclaims the
+    // memory either way.
+    juce::Typeface::Ptr& g_sansReg  = *new juce::Typeface::Ptr();
+    juce::Typeface::Ptr& g_sansMed  = *new juce::Typeface::Ptr();
+    juce::Typeface::Ptr& g_sansBold = *new juce::Typeface::Ptr();
+    juce::Typeface::Ptr& g_monoReg  = *new juce::Typeface::Ptr();
+    juce::Typeface::Ptr& g_monoMed  = *new juce::Typeface::Ptr();
+    juce::Typeface::Ptr& g_serif    = *new juce::Typeface::Ptr();
 
     void ensureFontsLoaded()
     {
