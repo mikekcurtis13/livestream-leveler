@@ -6,6 +6,7 @@
 #include "LicenseGate.h"
 #include "dsp/AgcLoop.h"
 #include "dsp/VariComp.h"
+#include "dsp/EqMaster.h"
 #include "dsp/LoudnessMeter.h"
 #include "dsp/VariSaturator.h"
 #include "dsp/TruePeakLimiter.h"
@@ -128,6 +129,7 @@ private:
     std::unique_ptr<mkc::OscBridge> oscBridge;
 
     mkc::dsp::AgcLoop         leveler;
+    mkc::dsp::EqMaster        eq;            // 3-band master EQ, after AGC / before Vari Comp
     mkc::dsp::VariComp        vari;          // single-path dual-detector + vari-mu RMS (v0.7.2)
     mkc::dsp::VariSaturator   variSat;
     mkc::dsp::TruePeakLimiter limiter;

@@ -5,6 +5,7 @@
 #include <array>
 
 #include "BetaOverlay.h"
+#include "EqModePill.h"
 #include "PluginProcessor.h"
 #include "PresetBar.h"
 #include "PresetManager.h"
@@ -38,6 +39,17 @@ private:
     juce::Label  inTrimLbl,  targetLbl,  rangeLbl, glueLbl;
     juce::Label  dialogBiasLbl, speedLbl, depthLbl, gateLbl, ceilingLbl;
     juce::Label  variSatLbl;
+
+    // Master EQ drawer — low shelf · parametric mid · high shelf. Each
+    // band is a ±6 dB gain knob (tan, the active tonal control) plus a
+    // 4-position frequency selector (sage, a setpoint/landmark). Lives in
+    // a collapsible drawer below the main panel; see applyEqExpanded().
+    juce::Slider eqLowGainKnob,  eqMidGainKnob,  eqHighGainKnob;
+    juce::Slider eqLowFreqKnob,  eqMidFreqKnob,  eqHighFreqKnob;
+    juce::Label  eqLowLbl,       eqMidLbl,       eqHighLbl;
+    // Band mode pills, between each band's gain + freq knobs. Low/High =
+    // shelf↔peak; Mid = wide↔narrow Q. Styled like the AUTO / VOX pills.
+    EqModePill eqLowModeBtn, eqHighModeBtn, eqMidQBtn;
     juce::ToggleButton bypassButton { "Bypass" };
 
     // Hover tooltips for every knob and header pill. JUCE pulls tooltip
@@ -107,8 +119,31 @@ private:
     std::unique_ptr<SAttach> inTrimAtt, targetAtt, rangeAtt, glueAtt;
     std::unique_ptr<SAttach> dialogBiasAtt, speedAtt, depthAtt, gateAtt, ceilingAtt;
     std::unique_ptr<SAttach> variSatAtt;
+    std::unique_ptr<SAttach> eqLowGainAtt, eqMidGainAtt, eqHighGainAtt;
+    std::unique_ptr<SAttach> eqLowFreqAtt, eqMidFreqAtt, eqHighFreqAtt;
+    std::unique_ptr<BAttach> eqLowModeAtt, eqHighModeAtt, eqMidQAtt;
     std::unique_ptr<BAttach> bypassAtt;
     std::unique_ptr<BAttach> vocalRiderAtt;
+
+    // Master EQ drawer state. Editor-local view toggle (like the Lock
+    // pill, not an APVTS param) so it doesn't litter host automation
+    // lanes — the band gains/frequencies themselves are real params and
+    // persist. eqExpanded drives the window height + control visibility.
+    // Collapsed by default; the tab shows a sage dot when any band is
+    // non-flat so the user knows the EQ is doing something while closed.
+    bool eqExpanded { false };
+    void applyEqExpanded (bool expanded);
+    void refreshEqVisibility();
+    void updateWindowHeight();
+    bool anyEqBandActive() const;
+
+    // Gain-ring colour follows each band's mode (shelf/wide = sage,
+    // peak/narrow = coral). Synced from the mode params in timerCallback;
+    // -1 sentinels force the first apply. Mirrors the mode pill's text colour.
+    void updateEqGainColours();
+    int  currentEqLowMode  { -1 };
+    int  currentEqHighMode { -1 };
+    int  currentEqMidQ     { -1 };
 
     float currentLufs       {-100.0f};   // short-term (3 s) post-chain — drives OUT half of LUFS bar + AGC reference
     float currentLufsM      {-100.0f};   // momentary  (400 ms) — drives the M hero readout

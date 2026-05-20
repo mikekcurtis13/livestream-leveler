@@ -23,7 +23,7 @@ namespace mkc {
 //                         single transient peak doesn't trip it.
 //   /ll/1/knob/<name>     float (real param value, not 0..1)       on-change
 //     names: inTrim, target, range, pull, speed,
-//            dialogBias, gate, variComp, variSat, truePeak
+//            dialogBias, floor, variComp, variSat, truePeak
 //
 // Inbound (UDP 9000):
 //   /ll/1/bypass          int (0|1) or float (0.0..1.0)
