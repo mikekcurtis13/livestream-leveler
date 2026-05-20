@@ -107,7 +107,7 @@ Livestream Leveler is bumper bowling — it keeps things from going off the edge
 
 ## The Interface (Full Editor)
 
-![Livestream Leveler plugin interface — header bar with preset selector and One Knob / Lock / Bypass pills, meters panel on the left showing IN/OUT LUFS and AGC/DBIAS/LIM/PEAK columns, AGC knob row (Input Trim, Target LUFS, Range, Pull, Speed) with VOX pill, Dialog Bias and Floor beneath, and Vari Vibe & Limiter panel with Vari Comp, Vari Sat, and True Peak.](screenshots/main-ui.jpg)
+The full editor reads left to right: the meter panel (IN/OUT LUFS bar plus the AGC, DBIAS, LIM, and PEAK columns), the AGC knob rows, the Vari Vibe & Limiter panel, and the collapsible Master EQ drawer along the bottom. Every control is detailed in the sections below.
 
 ---
 
