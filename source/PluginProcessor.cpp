@@ -38,19 +38,6 @@ namespace
     // forced into Dialog mode regardless of the tandemMode param. The
     // user's Speed and Vari Mode settings are untouched while engaged.
     constexpr auto pVocalRider = "vocalRider";
-
-    // Master EQ (3-band, after AGC / before Vari Comp). Per band: a ±6 dB
-    // gain and a continuous, log-swept frequency. Low and high flip between
-    // shelf and peak; the mid bell has a wide/narrow Q switch.
-    constexpr auto pEqLowGain  = "eqLowGain";
-    constexpr auto pEqLowFreq  = "eqLowFreq";
-    constexpr auto pEqLowMode  = "eqLowMode";    // false = shelf, true = peak
-    constexpr auto pEqMidGain  = "eqMidGain";
-    constexpr auto pEqMidFreq  = "eqMidFreq";
-    constexpr auto pEqMidQ     = "eqMidQ";       // false = wide, true = narrow
-    constexpr auto pEqHighGain = "eqHighGain";
-    constexpr auto pEqHighFreq = "eqHighFreq";
-    constexpr auto pEqHighMode = "eqHighMode";   // false = shelf, true = peak
 }
 
 LivestreamLevelerProcessor::LivestreamLevelerProcessor()
@@ -449,63 +436,12 @@ LivestreamLevelerProcessor::createLayout()
         juce::ParameterID { pVariMode, 1 }, "Vari Mode",
         juce::StringArray { "Auto", "Dialog", "Music" }, 0));
 
-    // Master EQ — low · parametric mid · high. Each band: ±6 dB gain plus a
-    // continuous, log-swept frequency. Low/high flip shelf↔peak; the mid has
-    // a wide/narrow Q switch.
-    const auto gainAttr = juce::AudioParameterFloatAttributes()
-        .withStringFromValueFunction ([] (float v, int) {
-            return juce::String (v, 1) + " dB";
-        });
-
-    // Frequency display: Hz below 1 kHz, kHz above, so a swept knob always
-    // reads in sensible units.
-    const auto freqAttr = juce::AudioParameterFloatAttributes()
-        .withStringFromValueFunction ([] (float hz, int) {
-            return hz < 1000.0f ? juce::String (juce::roundToInt (hz)) + " Hz"
-                                : juce::String (hz / 1000.0f, hz < 10000.0f ? 2 : 1) + " kHz";
-        });
-
-    auto logFreqRange = [] (float lo, float hi)
-    {
-        juce::NormalisableRange<float> r (lo, hi, 0.0f, 1.0f);
-        r.setSkewForCentre (std::sqrt (lo * hi));   // log taper across the sweep
-        return r;
-    };
-
-    layout.add (std::make_unique<FParam>(
-        juce::ParameterID { pEqLowGain, 1 }, "EQ Low",
-        juce::NormalisableRange<float>(-6.0f, 6.0f, 0.1f), 0.0f, gainAttr));
-    layout.add (std::make_unique<FParam>(
-        juce::ParameterID { pEqLowFreq, 1 }, "EQ Low Freq",
-        logFreqRange (30.0f, 1000.0f), 80.0f, freqAttr));
-    layout.add (std::make_unique<BParam>(
-        juce::ParameterID { pEqLowMode, 1 }, "EQ Low Peak", false));
-
-    layout.add (std::make_unique<FParam>(
-        juce::ParameterID { pEqMidGain, 1 }, "EQ Mid",
-        juce::NormalisableRange<float>(-6.0f, 6.0f, 0.1f), 0.0f, gainAttr));
-    layout.add (std::make_unique<FParam>(
-        juce::ParameterID { pEqMidFreq, 1 }, "EQ Mid Freq",
-        logFreqRange (100.0f, 10000.0f), 400.0f, freqAttr));
-    layout.add (std::make_unique<BParam>(
-        juce::ParameterID { pEqMidQ, 1 }, "EQ Mid Narrow", false));
-
-    layout.add (std::make_unique<FParam>(
-        juce::ParameterID { pEqHighGain, 1 }, "EQ High",
-        juce::NormalisableRange<float>(-6.0f, 6.0f, 0.1f), 0.0f, gainAttr));
-    layout.add (std::make_unique<FParam>(
-        juce::ParameterID { pEqHighFreq, 1 }, "EQ High Freq",
-        logFreqRange (500.0f, 16000.0f), 8000.0f, freqAttr));
-    layout.add (std::make_unique<BParam>(
-        juce::ParameterID { pEqHighMode, 1 }, "EQ High Peak", false));
-
     return layout;
 }
 
 void LivestreamLevelerProcessor::prepareToPlay (double sampleRate, int blockSize)
 {
     leveler.prepare (sampleRate, 2);
-    eq     .prepare (sampleRate, 2);
     vari   .prepare (sampleRate, 2);
     variSat.prepare (sampleRate, 2);
     limiter.prepare (sampleRate, 2, blockSize);
@@ -825,24 +761,6 @@ void LivestreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buff
     if      (dmDelta >  rampStep) variDialogMixState += rampStep;
     else if (dmDelta < -rampStep) variDialogMixState -= rampStep;
     else                          variDialogMixState  = dbiasNormTarget;
-
-    // Master EQ — low shelf · parametric mid · high shelf. Sits after the
-    // AGC and the surge/dialog analysis above, before Vari Comp, so tone
-    // moves feed the comp/sat/limiter (EQ-into-dynamics order) without
-    // coloring the loudness detector or the kick-walk-on safety net. Zero
-    // latency, so the bypass dry-delay alignment is unaffected.
-    mkc::dsp::EqMaster::Params eqp;
-    eqp.lowGainDb   = apvts.getRawParameterValue (pEqLowGain )->load();
-    eqp.midGainDb   = apvts.getRawParameterValue (pEqMidGain )->load();
-    eqp.highGainDb  = apvts.getRawParameterValue (pEqHighGain)->load();
-    eqp.lowFreqHz   = apvts.getRawParameterValue (pEqLowFreq )->load();
-    eqp.midFreqHz   = apvts.getRawParameterValue (pEqMidFreq )->load();
-    eqp.highFreqHz  = apvts.getRawParameterValue (pEqHighFreq)->load();
-    eqp.lowPeak     = apvts.getRawParameterValue (pEqLowMode )->load() > 0.5f;
-    eqp.highPeak    = apvts.getRawParameterValue (pEqHighMode)->load() > 0.5f;
-    eqp.midNarrow   = apvts.getRawParameterValue (pEqMidQ    )->load() > 0.5f;
-    eq.setParams (eqp);
-    eq.process (io, numSamples);
 
     // Configure and run the Vari Comp.
     mkc::dsp::VariComp::Params tp;

@@ -39,9 +39,9 @@ namespace mkc::dsp
 //
 // The "amount" knob (0..1) drives threshold downward (heavier amounts
 // engage compression deeper into the program). Makeup is GR-tracking —
-// a slow EMA of the actual GR plus a small fixed +1.5 dB "Glue
-// character" lift — so net output loudness stays approximately constant
-// across the knob's range regardless of program density.
+// a slow EMA of the actual GR — so net output loudness stays
+// approximately constant across the knob's range regardless of program
+// density.
 //   0.00 : threshold above program, GR ≈ 0 — bypass-equivalent
 //   0.30 : Glue=3 default — ~2.5 dB GR on dense program
 //   0.50 : Glue=5 — ~4 dB GR on dense program
@@ -156,9 +156,6 @@ public:
         // architecture is different.
         const float thrOffsetDb = 12.0f - 19.0f * params.amount;
         const float thrDb       = params.targetLufs + thrOffsetDb;
-
-        // Baseline lift: the "Glue character" — same as v0.6.
-        const float baselineLiftDb = 1.5f * std::min (1.0f, params.amount * 4.0f);
 
         // Snapshot modulated coefs (recomputed in setParams each block).
         const float hpCoefLocal       = hpCoef;
@@ -302,7 +299,7 @@ public:
             if (knobJumpSamps > 0) --knobJumpSamps;
             grAvgDb = trkCoef * grAvgDb + (1.0f - trkCoef) * finalGrDb;
 
-            const float makeupDb  = baselineLiftDb + grAvgDb;
+            const float makeupDb  = grAvgDb;
             const float makeupLin = std::exp (ln10over20 * makeupDb);
             const float gainLin   = std::exp (-ln10over20 * finalGrDb) * makeupLin;
             for (int ch = 0; ch < nch; ++ch)

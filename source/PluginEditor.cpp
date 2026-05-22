@@ -31,21 +31,12 @@ namespace
     constexpr float kLufsBottom = -60.0f;
 
     // ── Layout constants ──────────────────────────────────────────────────
-    constexpr int kWinW = 1060;   // widened from 980 to fit the EQ band trios
+    // Fixed window size for the life of the editor — we never call setSize()
+    // after construction. Some hosts (notably Waves SuperRack Performer) are
+    // unstable when a hosted plugin resizes its editor at runtime, so the
+    // editor stays one size in every mode.
+    constexpr int kWinW = 1060;
     constexpr int kWinH = 580;
-
-    // Master EQ drawer. The main editor stays pinned to kWinH; the drawer
-    // lives in window space *below* it. A slim always-present tab (the
-    // collapse/expand handle) sits at [kWinH .. kWinH+kEqTabH]; the band
-    // controls occupy the body below it, shown only when expanded. So the
-    // window has three heights: One-Knob (no drawer), collapsed (tab only),
-    // and expanded (tab + body).
-    constexpr int kEqTabH        = 28;    // matches the section banners (kHeaderBarH)
-    constexpr int kEqBodyH       = 172;   // fits full-size knobs (kSliderH) + band label
-    constexpr int kEqTabY        = kWinH;                       // 580
-    constexpr int kEqBodyY       = kWinH + kEqTabH;             // 608
-    constexpr int kWinHCollapsed = kWinH + kEqTabH;             // 608 — tab only
-    constexpr int kWinHExpanded  = kWinH + kEqTabH + kEqBodyH;  // 780 — tab + body
 
     constexpr int kHeaderH      = 64;
     constexpr int kPadX         = 22;
@@ -1178,74 +1169,6 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     addAndMakeVisible (presetBar);
     refreshPresetBar();
 
-    // ── Master EQ drawer controls ─────────────────────────────────────────
-    // Gain rings track the band's mode — sage for shelf / wide, coral for
-    // peak / narrow — driven by updateEqGainColours(). Frequency rings are
-    // tan, matching the Vari Comp / Vari Sat / True Peak knobs. Frequencies
-    // are continuous and log-swept; the text-box reads in Hz / kHz.
-    styleKnob (eqLowGainKnob,  kCol_brandSage);
-    styleKnob (eqMidGainKnob,  kCol_brandSage);
-    styleKnob (eqHighGainKnob, kCol_brandSage);
-    styleKnob (eqLowFreqKnob,  kCol_brandTan);
-    styleKnob (eqMidFreqKnob,  kCol_brandTan);
-    styleKnob (eqHighFreqKnob, kCol_brandTan);
-
-    auto styleFreqKnob = [] (juce::Slider& s)
-    {
-        // Read-only text-box: the value comes from the host param's display
-        // string (Hz / kHz), so we mirror that formatting here.
-        s.setTextBoxStyle (juce::Slider::TextBoxBelow, true, 100, 26);
-        s.textFromValueFunction = [] (double hz)
-        {
-            return hz < 1000.0 ? juce::String (juce::roundToInt (hz)) + " Hz"
-                               : juce::String (hz / 1000.0, hz < 10000.0 ? 2 : 1) + " kHz";
-        };
-    };
-    styleFreqKnob (eqLowFreqKnob);
-    styleFreqKnob (eqMidFreqKnob);
-    styleFreqKnob (eqHighFreqKnob);
-
-    eqLowGainKnob .setTooltip (juce::String (juce::CharPointer_UTF8 (
-                               "EQ Low — ±6 dB. Low shelf, or a peaking bell when "
-                               "LOW PEAK is lit. Sweepable 30 Hz – 1 kHz.")));
-    eqMidGainKnob .setTooltip (juce::String (juce::CharPointer_UTF8 (
-                               "EQ Mid — ±6 dB parametric bell. Sweepable 100 Hz – "
-                               "10 kHz; NARROW tightens the Q.")));
-    eqHighGainKnob.setTooltip (juce::String (juce::CharPointer_UTF8 (
-                               "EQ High — ±6 dB. High shelf, or a peaking bell when "
-                               "HIGH PEAK is lit. Sweepable 500 Hz – 16 kHz.")));
-    eqLowFreqKnob .setTooltip (juce::String (juce::CharPointer_UTF8 (
-                               "Low band frequency — 30 Hz to 1 kHz, log sweep.")));
-    eqMidFreqKnob .setTooltip (juce::String (juce::CharPointer_UTF8 (
-                               "Mid bell centre frequency — 100 Hz to 10 kHz, log sweep.")));
-    eqHighFreqKnob.setTooltip (juce::String (juce::CharPointer_UTF8 (
-                               "High band frequency — 500 Hz to 16 kHz, log sweep.")));
-
-    for (auto* s : { &eqLowGainKnob, &eqMidGainKnob, &eqHighGainKnob,
-                     &eqLowFreqKnob, &eqMidFreqKnob, &eqHighFreqKnob })
-        addAndMakeVisible (*s);
-
-    // Band mode pills — between each band's gain and frequency knobs, styled
-    // as siblings of the AUTO / VOX pills. They show the live mode: Low/High
-    // read SHELF (default) ↔ PEAK; Mid reads WIDE (default) ↔ NARROW.
-    auto styleModePill = [this] (EqModePill& b, const juce::String& offText,
-                                 const juce::String& onText, const juce::String& tip)
-    {
-        b.configure (offText, onText, kCol_brandSage, kCol_brandCoral, kCol_brandCream, kCol_well);
-        b.setClickingTogglesState (true);
-        b.setTooltip (tip);
-        addAndMakeVisible (b);
-    };
-    styleModePill (eqLowModeBtn, "SHELF", "PEAK",
-                   juce::String (juce::CharPointer_UTF8 (
-                       "Low band shape — SHELF or PEAK (a bell). Click to switch.")));
-    styleModePill (eqHighModeBtn, "SHELF", "PEAK",
-                   juce::String (juce::CharPointer_UTF8 (
-                       "High band shape — SHELF or PEAK (a bell). Click to switch.")));
-    styleModePill (eqMidQBtn, "WIDE", "NARROW",
-                   juce::String (juce::CharPointer_UTF8 (
-                       "Mid bell width — WIDE or NARROW Q. Click to switch.")));
-
     // Labels — positioned manually in resized() so they sit below value text.
     styleLabel (inTrimLbl,    "Input Trim");
     styleLabel (targetLbl,    "Target LUFS");
@@ -1263,12 +1186,6 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
                      &dialogBiasLbl, &depthLbl, &glueLbl, &variSatLbl, &ceilingLbl })
         addAndMakeVisible (*l);
 
-    styleLabel (eqLowLbl,  "Low");
-    styleLabel (eqMidLbl,  "Mid");
-    styleLabel (eqHighLbl, "High");
-    for (auto* l : { &eqLowLbl, &eqMidLbl, &eqHighLbl })
-        addAndMakeVisible (*l);
-
     // APVTS attachments — preserve existing parameter IDs for state compat.
     inTrimAtt    = std::make_unique<SAttach>(p.apvts, "inTrim",    inTrimKnob);
     targetAtt    = std::make_unique<SAttach>(p.apvts, "target",    targetKnob);
@@ -1281,16 +1198,6 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     gateAtt      = std::make_unique<SAttach>(p.apvts, "gate",      gateKnob);
     ceilingAtt   = std::make_unique<SAttach>(p.apvts, "ceiling",   ceilingKnob);
     variSatAtt   = std::make_unique<SAttach>(p.apvts, "pop",       variSatKnob);
-
-    eqLowGainAtt  = std::make_unique<SAttach>(p.apvts, "eqLowGain",  eqLowGainKnob);
-    eqMidGainAtt  = std::make_unique<SAttach>(p.apvts, "eqMidGain",  eqMidGainKnob);
-    eqHighGainAtt = std::make_unique<SAttach>(p.apvts, "eqHighGain", eqHighGainKnob);
-    eqLowFreqAtt  = std::make_unique<SAttach>(p.apvts, "eqLowFreq",  eqLowFreqKnob);
-    eqMidFreqAtt  = std::make_unique<SAttach>(p.apvts, "eqMidFreq",  eqMidFreqKnob);
-    eqHighFreqAtt = std::make_unique<SAttach>(p.apvts, "eqHighFreq", eqHighFreqKnob);
-    eqLowModeAtt  = std::make_unique<BAttach>(p.apvts, "eqLowMode",  eqLowModeBtn);
-    eqHighModeAtt = std::make_unique<BAttach>(p.apvts, "eqHighMode", eqHighModeBtn);
-    eqMidQAtt     = std::make_unique<BAttach>(p.apvts, "eqMidQ",     eqMidQBtn);
 
     bypassAtt    = std::make_unique<BAttach>(p.apvts, "bypass",    bypassButton);
     vocalRiderAtt = std::make_unique<BAttach>(p.apvts, "vocalRider", *vocalRiderButton);
@@ -1346,9 +1253,6 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     // with knobs hidden / Detail toggle dim. The timerCallback keeps
     // it in sync if the param changes later.
     applyOneKnobMode (proc.apvts.getRawParameterValue ("oneKnobMode")->load() > 0.5f);
-
-    // Match each EQ gain ring to its band's restored mode before first paint.
-    updateEqGainColours();
 
     startTimerHz (30);
 }
@@ -2359,85 +2263,6 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
                                             bodyH - 20.0f));
     }
 
-    // ── Master EQ drawer ──────────────────────────────────────────────────
-    // Hidden entirely in One-Knob mode (the drawer's whole point is manual
-    // tone shaping). The tab is a banner-style handle; the body appears
-    // below it when expanded.
-    if (! currentOneKnobMode)
-    {
-        const juce::Rectangle<float> tab (0.0f, (float) kEqTabY,
-                                          (float) kWinW, (float) kEqTabH);
-
-        juce::Path tabPath;
-        tabPath.addRoundedRectangle (tab.getX(), tab.getY(),
-                                     tab.getWidth(), tab.getHeight(),
-                                     3.0f, 3.0f, true, true, false, false);
-        g.setColour (kCol_brandTeal);
-        g.fillPath (tabPath);
-
-        g.setColour (kCol_brandSage);
-        g.fillRect (juce::Rectangle<float> (tab.getX() + 16.0f, tab.getY() + 7.0f,
-                                            3.0f, tab.getHeight() - 14.0f));
-
-        auto tf = sansFont (19.36f, true);   // matches the section banners
-        tf.setExtraKerningFactor (0.16f);
-        g.setColour (kCol_brandCream);
-        g.setFont (tf);
-        g.drawText ("MASTER EQ",
-                    juce::Rectangle<int> ((int) tab.getX() + 28, (int) tab.getY(),
-                                          200, (int) tab.getHeight()),
-                    juce::Justification::centredLeft);
-
-        // Sage "active" dot just right of the title when any band is non-flat,
-        // so a collapsed drawer still signals that the EQ is doing something.
-        if (anyEqBandActive())
-        {
-            const int titleW = tf.getStringWidth ("MASTER EQ");
-            g.setColour (kCol_brandSage);
-            g.fillEllipse (tab.getX() + 28.0f + (float) titleW + 9.0f,
-                           tab.getCentreY() - 3.0f, 6.0f, 6.0f);
-        }
-
-        // Chevron — points down when collapsed (opens downward), up when open.
-        {
-            const float cx = tab.getRight() - 26.0f;
-            const float cy = tab.getCentreY();
-            juce::Path chev;
-            if (eqExpanded)
-            {
-                chev.startNewSubPath (cx - 5.0f, cy + 3.0f);
-                chev.lineTo          (cx,         cy - 3.0f);
-                chev.lineTo          (cx + 5.0f, cy + 3.0f);
-            }
-            else
-            {
-                chev.startNewSubPath (cx - 5.0f, cy - 3.0f);
-                chev.lineTo          (cx,         cy + 3.0f);
-                chev.lineTo          (cx + 5.0f, cy - 3.0f);
-            }
-            g.setColour (kCol_brandCream.withAlpha (0.80f));
-            g.strokePath (chev, juce::PathStrokeType (1.6f));
-        }
-
-        if (eqExpanded)
-        {
-            const juce::Rectangle<float> body (0.0f, (float) kEqBodyY,
-                                               (float) kWinW, (float) kEqBodyH);
-            g.setColour (kCol_well);
-            g.fillRect (body);
-            g.setColour (kCol_brandCream.withAlpha (0.28f));
-            g.drawRect (body, 1.5f);
-
-            const int eqCellW = (kWinW - 2 * kPadX) / 3;
-            g.setColour (kCol_brandCream.withAlpha (0.10f));
-            for (int i = 1; i < 3; ++i)
-            {
-                const float dx = (float) (kPadX + i * eqCellW);
-                g.fillRect (juce::Rectangle<float> (dx - 0.5f, body.getY() + 12.0f,
-                                                    1.0f, body.getHeight() - 24.0f));
-            }
-        }
-    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2639,47 +2464,7 @@ void LivestreamLevelerEditor::resized()
     if (activatePillBtn != nullptr)
         activatePillBtn->setBounds (pillX, pillY, kPillW, kPillH);
 
-    // ── Master EQ drawer: three bands across the body region ──────────────
-    // Knobs match the main panel's size (kSliderW × kSliderH). Each band is a
-    // gain knob + a mode pill + a frequency knob, sharing one band label.
-    {
-        constexpr int kEqKnobW = 130;   // == kSliderW
-        constexpr int kEqKnobH = 132;   // == kSliderH (arc + 26 px text-box)
-        constexpr int kEqLblH  = 22;
-        constexpr int kPillW   = 62;    // fits "NARROW"
-        constexpr int kPillH   = 22;
-        constexpr int kSideGap = 6;     // knob ↔ pill
-
-        const int eqCellW = (kWinW - 2 * kPadX) / 3;
-        const int lblY    = kEqBodyY + 8;
-        const int knobY   = kEqBodyY + 30;
-        // Pill sits low, centred on the knobs' text-box row (the bottom 26 px
-        // of each knob) so it reads as sitting between the dB and Hz readouts.
-        constexpr int kTextBoxH = 26;
-        const int pillY   = knobY + (kEqKnobH - kTextBoxH) + (kTextBoxH - kPillH) / 2;
-        const int rowW    = 2 * kEqKnobW + 2 * kSideGap + kPillW;
-
-        juce::Slider* gains[3] = { &eqLowGainKnob, &eqMidGainKnob, &eqHighGainKnob };
-        juce::Slider* freqs[3] = { &eqLowFreqKnob, &eqMidFreqKnob, &eqHighFreqKnob };
-        juce::Label*  lbls [3] = { &eqLowLbl,      &eqMidLbl,      &eqHighLbl      };
-        EqModePill*   pills[3] = { &eqLowModeBtn,  &eqMidQBtn,     &eqHighModeBtn  };
-
-        for (int i = 0; i < 3; ++i)
-        {
-            const int cellX = kPadX + i * eqCellW;
-            lbls[i]->setBounds (cellX, lblY, eqCellW, kEqLblH);
-
-            const int gainX = cellX + (eqCellW - rowW) / 2;
-            const int pillX = gainX + kEqKnobW + kSideGap;
-            const int freqX = pillX + kPillW + kSideGap;
-            gains[i]->setBounds (gainX, knobY, kEqKnobW, kEqKnobH);
-            pills[i]->setBounds (pillX, pillY, kPillW, kPillH);
-            freqs[i]->setBounds (freqX, knobY, kEqKnobW, kEqKnobH);
-        }
-    }
-
-    // Overlay (licensing gate) covers the whole current window, drawer
-    // included, so the EQ is gated behind activation just like the rest.
+    // Overlay (licensing gate) covers the whole window.
     overlay.setBounds (0, 0, getWidth(), getHeight());
 }
 
@@ -2697,13 +2482,8 @@ void LivestreamLevelerEditor::applyShowModeLock()
     };
 
     for (auto* s : { &inTrimKnob, &targetKnob, &rangeKnob, &speedKnob, &gateKnob,
-                     &dialogBiasKnob, &depthKnob, &glueKnob, &variSatKnob, &ceilingKnob,
-                     &eqLowGainKnob, &eqMidGainKnob, &eqHighGainKnob,
-                     &eqLowFreqKnob, &eqMidFreqKnob, &eqHighFreqKnob })
+                     &dialogBiasKnob, &depthKnob, &glueKnob, &variSatKnob, &ceilingKnob })
         guard (*s);
-
-    for (auto* b : { &eqLowModeBtn, &eqHighModeBtn, &eqMidQBtn })
-        guard (*b);
 
     guard (bypassButton);
     guard (presetBar);
@@ -2728,9 +2508,31 @@ void LivestreamLevelerEditor::applyOneKnobMode (bool oneKnob)
     // means one-knob mode is active.
     detailButton.setToggleState (oneKnob, juce::dontSendNotification);
 
-    // Knobs / labels / mode pills — everything except Input Trim is
-    // hidden when one-knob mode is on.
-    const bool showAll = ! oneKnob;
+    // Everything except Input Trim is hidden in One-Knob mode. The window is
+    // a fixed size in both modes — no resize, so no host-resize hazard.
+    setTopPanelVisible (! oneKnob);
+
+    // Preset bar stays visible in both modes, but is greyed out and
+    // non-clickable in One Knob mode — the mode's promise is "factory
+    // defaults under the hood," so letting a tester swap presets there
+    // would change those defaults out from under them. Showing the bar
+    // dimmed signals "you're at the default preset" without offering a
+    // change.
+    presetBar.setVisible (true);
+    presetBar.setAlpha (oneKnob ? 0.45f : 1.0f);
+    presetBar.setInterceptsMouseClicks (! oneKnob, ! oneKnob);
+
+    // Input Trim and its label stay visible in both modes.
+    inTrimKnob.setVisible (true);
+    inTrimLbl .setVisible (true);
+
+    repaint();
+}
+
+// Top-panel knobs / labels / pills — everything except Input Trim, which
+// stays visible in both modes. Hidden in One-Knob mode.
+void LivestreamLevelerEditor::setTopPanelVisible (bool showAll)
+{
     targetKnob   .setVisible (showAll);
     rangeKnob    .setVisible (showAll);
     speedKnob    .setVisible (showAll);
@@ -2753,95 +2555,6 @@ void LivestreamLevelerEditor::applyOneKnobMode (bool oneKnob)
 
     if (variModeButton)   variModeButton  ->setVisible (showAll);
     if (vocalRiderButton) vocalRiderButton->setVisible (showAll);
-
-    // Preset bar stays visible in both modes, but is greyed out and
-    // non-clickable in One Knob mode — the mode's promise is "factory
-    // defaults under the hood," so letting a tester swap presets there
-    // would change those defaults out from under them. Showing the bar
-    // dimmed signals "you're at the default preset" without offering a
-    // change.
-    presetBar.setVisible (true);
-    presetBar.setAlpha (oneKnob ? 0.45f : 1.0f);
-    presetBar.setInterceptsMouseClicks (! oneKnob, ! oneKnob);
-
-    // Input Trim and its label stay visible in both modes.
-    inTrimKnob.setVisible (true);
-    inTrimLbl .setVisible (true);
-
-    // One-knob mode promises "factory defaults under the hood", so the EQ
-    // drawer is force-collapsed and its tab hidden — same intent as hiding
-    // the other knobs. refreshEqVisibility() (and the window-height update
-    // it triggers) reads currentOneKnobMode, just set above.
-    if (oneKnob)
-        eqExpanded = false;
-    refreshEqVisibility();
-
-    repaint();
-}
-
-// ─── Master EQ drawer ──────────────────────────────────────────────────────
-
-void LivestreamLevelerEditor::applyEqExpanded (bool expanded)
-{
-    eqExpanded = expanded;
-    refreshEqVisibility();
-    repaint();
-}
-
-void LivestreamLevelerEditor::refreshEqVisibility()
-{
-    // Band controls show only when the drawer is open and we're not in
-    // One-Knob mode. The tab itself is painted (not a component); its
-    // visibility is gated on currentOneKnobMode inside paint()/mouseDown().
-    const bool showBody = eqExpanded && ! currentOneKnobMode;
-    for (auto* s : { &eqLowGainKnob, &eqMidGainKnob, &eqHighGainKnob,
-                     &eqLowFreqKnob, &eqMidFreqKnob, &eqHighFreqKnob })
-        s->setVisible (showBody);
-    for (auto* l : { &eqLowLbl, &eqMidLbl, &eqHighLbl })
-        l->setVisible (showBody);
-    for (auto* b : { &eqLowModeBtn, &eqHighModeBtn, &eqMidQBtn })
-        b->setVisible (showBody);
-
-    updateWindowHeight();
-}
-
-void LivestreamLevelerEditor::updateWindowHeight()
-{
-    const int h = currentOneKnobMode ? kWinH
-                : eqExpanded          ? kWinHExpanded
-                                      : kWinHCollapsed;
-    if (getHeight() != h)
-        setSize (kWinW, h);
-}
-
-bool LivestreamLevelerEditor::anyEqBandActive() const
-{
-    auto on = [this] (const char* id)
-    {
-        return std::abs (proc.apvts.getRawParameterValue (id)->load()) > 0.05f;
-    };
-    return on ("eqLowGain") || on ("eqMidGain") || on ("eqHighGain");
-}
-
-void LivestreamLevelerEditor::updateEqGainColours()
-{
-    auto mode = [this] (const char* id)
-    {
-        return proc.apvts.getRawParameterValue (id)->load() > 0.5f ? 1 : 0;
-    };
-
-    auto apply = [] (juce::Slider& knob, int m, int& cached)
-    {
-        if (m == cached) return;
-        cached = m;
-        knob.setColour (juce::Slider::rotarySliderFillColourId,
-                        m ? kCol_brandCoral : kCol_brandSage);
-        knob.repaint();
-    };
-
-    apply (eqLowGainKnob,  mode ("eqLowMode"),  currentEqLowMode);
-    apply (eqHighGainKnob, mode ("eqHighMode"), currentEqHighMode);
-    apply (eqMidGainKnob,  mode ("eqMidQ"),     currentEqMidQ);
 }
 
 void LivestreamLevelerEditor::resetParamsToDefaults()
@@ -3101,13 +2814,6 @@ void LivestreamLevelerEditor::mouseMove (const juce::MouseEvent& e)
 
     const auto p = e.position;
 
-    // EQ drawer tab — pointing-hand hint over the collapse/expand handle.
-    if (p.y >= (float) kEqTabY && p.y < (float) (kEqTabY + kEqTabH))
-    {
-        setMouseCursor (juce::MouseCursor::PointingHandCursor);
-        return;
-    }
-
     const auto tArea = markerHitArea ((float) kTargetMarkerCx, lufsToY (currentTargetLufs));
     const auto gArea = markerHitArea ((float) kGateMarkerCx,   lufsToY (currentGateLufs));
 
@@ -3127,16 +2833,6 @@ void LivestreamLevelerEditor::mouseDown (const juce::MouseEvent& e)
     // the only thing a one-knob user can change is the Input Trim
     // knob itself.
     if (currentOneKnobMode) return;
-
-    // Master EQ drawer tab — toggles expand/collapse. The tab spans the
-    // full width below the main panel; only active when not locked / not
-    // one-knob (both handled by the early returns above).
-    if (e.position.y >= (float) kEqTabY
-     && e.position.y <  (float) (kEqTabY + kEqTabH))
-    {
-        applyEqExpanded (! eqExpanded);
-        return;
-    }
 
     const auto p = e.position;
     const float ty = lufsToY (currentTargetLufs);
@@ -3212,10 +2908,6 @@ void LivestreamLevelerEditor::timerCallback()
     const bool oneKnobNow = proc.apvts.getRawParameterValue ("oneKnobMode")->load() > 0.5f;
     if (oneKnobNow != currentOneKnobMode)
         applyOneKnobMode (oneKnobNow);
-
-    // EQ gain-ring colour follows each band's shelf/peak (and wide/narrow)
-    // mode; cheap change-detected sync so host/preset changes are reflected.
-    updateEqGainColours();
 
     // Repaint the demo countdown badge once a second while unlicensed.
     // Cheap repaint — just the 14 px strip below the title.
