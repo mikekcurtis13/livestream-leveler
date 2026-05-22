@@ -40,10 +40,6 @@ While you mix FOH, Livestream Leveler helps you wrangle:
   - [Vari Comp](#vari-comp)
   - [Vari Sat](#vari-sat)
   - [True Peak](#true-peak)
-- [Master EQ](#master-eq)
-  - [Low](#low)
-  - [Mid](#mid)
-  - [High](#high)
 - [Reading the meters](#reading-the-meters)
 - [Header buttons](#header-buttons)
 - [Presets](#presets)
@@ -107,7 +103,7 @@ Livestream Leveler is bumper bowling — it keeps things from going off the edge
 
 ## The Interface (Full Editor)
 
-The full editor reads left to right: the meter panel (IN/OUT LUFS bar plus the AGC, DBIAS, LIM, and PEAK columns), the AGC knob rows, the Vari Vibe & Limiter panel, and the collapsible Master EQ drawer along the bottom. Every control is detailed in the sections below.
+The full editor reads left to right: the meter panel (IN/OUT LUFS bar plus the AGC, DBIAS, LIM, and PEAK columns), the AGC knob rows, and the Vari Vibe & Limiter panel. Every control is detailed in the sections below.
 
 ---
 
@@ -194,7 +190,7 @@ The tonal half of the chain. The Vari Mode pill — sitting between Vari Comp an
 
 *Range: 0 to 10 · default 5.0*
 
-A single dual-detector compressor with a target-relative threshold. Inside, a peak detector and an RMS detector run in parallel on a sidechain HPF'd at 60 Hz (music) or 250 Hz (dialog); their envelopes blend based on the program's running crest factor (sparse → peak-led, dense → RMS-led). The result feeds a soft-knee gain computer with GR-tracking auto-makeup and a +1.5 dB baseline lift.
+A single dual-detector compressor with a target-relative threshold. Inside, a peak detector and an RMS detector run in parallel on a sidechain HPF'd at 60 Hz (music) or 250 Hz (dialog); their envelopes blend based on the program's running crest factor (sparse → peak-led, dense → RMS-led). The result feeds a soft-knee gain computer with GR-tracking auto-makeup, so the comp holds output loudness steady instead of pushing it up.
 
 What the leveler's voice detector controls isn't a crossfade between two comps — it's a coordinated modulation of the single comp's detector parameters. As dialog confidence rises, the HPF corner climbs from 60 → 250 Hz, peak attack tightens from 6 → 1 ms, RMS release shortens from 400 → 180 ms, and the blend gets pulled RMS-ward. The transition is smooth — there's no audio-level crossfade artifact.
 
@@ -227,36 +223,6 @@ Saturation drive scales inversely with Target LUFS, so the relative shaping stay
 *Range: −6 to −0.5 dB · default −1*
 
 Brickwall ceiling. Output never exceeds this — measured in true-peak (per ITU-R BS.1770-4 Annex 2 inter-sample peak detection), not just sample peak. `−1.0 dBTP` is a safe default for most streaming destinations.
-
----
-
-## Master EQ
-
-A clean three-band EQ in a collapsible drawer below the main panel. Click the **MASTER EQ** tab to pop it open; click it again to close. Collapsed, the tab shows a sage dot whenever any band is non-flat — so you know the EQ is doing something without opening it.
-
-In the chain it sits **after the AGC, before Vari Comp** — so it shapes tone going into the dynamics and the limiter, the way an EQ feeds a compressor on a console. It deliberately stays clear of the loudness detector, so EQ moves never fight the leveler.
-
-This is a transparent EQ — RBJ biquads, no saturation or "analog" color. At 0 dB every band is a true bypass. Coefficients glide on a ~20 ms smoother, so you can ride a band live mid-show with zero zipper.
-
-Each band has a **gain** knob (±6 dB — coral in peak/narrow mode, sage in shelf/wide), a continuous log-swept **frequency** knob (tan, matching the Vari knobs), and a **mode pill** between the two readouts.
-
-### Low
-
-*Gain ±6 dB · frequency 30 Hz – 1 kHz · default 80 Hz*
-
-Low shelf by default. The **SHELF / PEAK** pill flips it to a peaking bell (Q 0.7) for tighter low-end work. Sub-warmth to mud control, depending on where you park the frequency.
-
-### Mid
-
-*Gain ±6 dB · frequency 100 Hz – 10 kHz · default 400 Hz*
-
-Parametric bell, always. The **WIDE / NARROW** pill sets the Q — wide (0.7) for broad tone shaping, narrow (2.0) for tighter problem-solving. Boxiness through presence and intelligibility.
-
-### High
-
-*Gain ±6 dB · frequency 500 Hz – 16 kHz · default 8 kHz*
-
-High shelf by default. The **SHELF / PEAK** pill flips it to a peaking bell (Q 0.7). Air and sheen — or a focused presence lift in peak mode.
 
 ---
 

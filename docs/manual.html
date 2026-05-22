@@ -374,13 +374,6 @@
         <li><a href="#true-peak">True Peak</a></li>
       </ul>
     </li>
-    <li><a href="#master-eq">Master EQ</a>
-      <ul>
-        <li><a href="#low">Low</a></li>
-        <li><a href="#mid">Mid</a></li>
-        <li><a href="#high">High</a></li>
-      </ul>
-    </li>
     <li><a href="#meters">Reading the meters</a></li>
     <li><a href="#header">Header buttons</a></li>
     <li><a href="#presets">Presets</a></li>
@@ -449,7 +442,7 @@
 
 <h2 class="section" id="interface"><span class="accent"></span>The interface</h2>
 
-<p>The full editor reads left to right: the meter panel (IN/OUT LUFS bar plus the AGC, DBIAS, LIM, and PEAK columns), the AGC knob rows, the Vari Vibe &amp; Limiter panel, and the collapsible Master EQ drawer along the bottom. Every control is detailed in the sections below.</p>
+<p>The full editor reads left to right: the meter panel (IN/OUT LUFS bar plus the AGC, DBIAS, LIM, and PEAK columns), the AGC knob rows, and the Vari Vibe &amp; Limiter panel. Every control is detailed in the sections below.</p>
 
 <h2 class="section" id="agc"><span class="accent"></span>Automatic Gain Control</h2>
 
@@ -553,7 +546,7 @@
     <div class="range">0 to 10 · default 5.0</div>
   </div>
   <div class="body">
-    <p>A single dual-detector compressor with a target-relative threshold. Inside, a peak detector and an RMS detector run in parallel on a sidechain HPF'd at 60 Hz (music) or 250 Hz (dialog); their envelopes blend based on the program's running crest factor (sparse → peak-led, dense → RMS-led). The result feeds a soft-knee gain computer with GR-tracking auto-makeup and a +1.5 dB baseline lift.</p>
+    <p>A single dual-detector compressor with a target-relative threshold. Inside, a peak detector and an RMS detector run in parallel on a sidechain HPF'd at 60 Hz (music) or 250 Hz (dialog); their envelopes blend based on the program's running crest factor (sparse → peak-led, dense → RMS-led). The result feeds a soft-knee gain computer with GR-tracking auto-makeup, so the comp holds output loudness steady instead of pushing it up.</p>
     <p>What the leveler's voice detector controls isn't a crossfade between two comps — it's a coordinated modulation of the single comp's detector parameters. As dialog confidence rises, the HPF corner climbs from 60 → 250 Hz, peak attack tightens from 6 → 1 ms, RMS release shortens from 400 → 180 ms, and the blend gets pulled RMS-ward. The transition is smooth — there's no audio-level crossfade artifact.</p>
     <p>The threshold scales with Target LUFS, so the comp's engagement character stays consistent regardless of which loudness target you've picked. A low-frequency surge detector (kick / sub above −15 dBFS, LF / wideband peak ratio &gt; 0.35) snaps the comp back to music character in 10 ms — so a presenter intro followed immediately by a hard-hitting walk-on track lands on music tuning regardless of bias state.</p>
     <p><strong>Peak-hold trail.</strong> The inner-ring GR meter leaves a Kotelnikov-style lighter trail above the live fill: instant attack on a higher GR, 0.5 s hold, 1.5 dB/s decay. The fill itself shows live GR; the trail shows where it just was.</p>
@@ -584,46 +577,6 @@
   </div>
   <div class="body">
     <p>Brickwall ceiling. Output never exceeds this — measured in true-peak (per ITU-R BS.1770-4 Annex 2 inter-sample peak detection), not just sample peak. <code>−1.0 dBTP</code> is a safe default for most streaming destinations.</p>
-  </div>
-</div>
-
-<h2 class="section tweaks" id="master-eq"><span class="accent"></span>Master EQ</h2>
-
-<p>A clean three-band EQ in a collapsible drawer below the main panel. Click the <strong>MASTER EQ</strong> tab to pop it open; click it again to close. Collapsed, the tab shows a sage dot whenever any band is non-flat — so you know the EQ is doing something without opening it.</p>
-
-<p>In the chain it sits <strong>after the AGC, before Vari Comp</strong> — so it shapes tone going into the dynamics and the limiter, the way an EQ feeds a compressor on a console. It deliberately stays clear of the loudness detector, so EQ moves never fight the leveler.</p>
-
-<p>This is a transparent EQ — RBJ biquads, no saturation or "analog" color. At 0 dB every band is a true bypass. Coefficients glide on a ~20 ms smoother, so you can ride a band live mid-show with zero zipper.</p>
-
-<p>Each band has a <strong>gain</strong> knob (±6 dB — coral in peak/narrow mode, sage in shelf/wide), a continuous log-swept <strong>frequency</strong> knob (tan, matching the Vari knobs), and a <strong>mode pill</strong> between the two readouts.</p>
-
-<div class="control coral" id="low">
-  <div class="label">
-    <div class="name">Low</div>
-    <div class="range">±6 dB · 30 Hz – 1 kHz · default 80 Hz</div>
-  </div>
-  <div class="body">
-    <p>Low shelf by default. The <strong>SHELF / PEAK</strong> pill flips it to a peaking bell (Q 0.7) for tighter low-end work. Sub-warmth to mud control, depending on where you park the frequency.</p>
-  </div>
-</div>
-
-<div class="control coral" id="mid">
-  <div class="label">
-    <div class="name">Mid</div>
-    <div class="range">±6 dB · 100 Hz – 10 kHz · default 400 Hz</div>
-  </div>
-  <div class="body">
-    <p>Parametric bell, always. The <strong>WIDE / NARROW</strong> pill sets the Q — wide (0.7) for broad tone shaping, narrow (2.0) for tighter problem-solving. Boxiness through presence and intelligibility.</p>
-  </div>
-</div>
-
-<div class="control coral" id="high">
-  <div class="label">
-    <div class="name">High</div>
-    <div class="range">±6 dB · 500 Hz – 16 kHz · default 8 kHz</div>
-  </div>
-  <div class="body">
-    <p>High shelf by default. The <strong>SHELF / PEAK</strong> pill flips it to a peaking bell (Q 0.7). Air and sheen — or a focused presence lift in peak mode.</p>
   </div>
 </div>
 
