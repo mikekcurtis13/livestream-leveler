@@ -3,26 +3,28 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex">
-<title>Livestream Leveler — Beta documentation</title>
+<title>Livestream Leveler — loudness that holds, for live stream feeds</title>
+<meta name="description" content="Bumper-bowling for stream feeds. Livestream Leveler holds your loudness target through music, dialog, and unpredictable transitions — without squashing the life out of your mix. AU, VST3, and Standalone for macOS and Windows.">
 <style>
   :root {
     --bg:        #080e10;
-    --panel:    #050b0d;
+    --panel:     #050b0d;
     --panel2:    #0a141a;
     --teal:      #01414c;
     --teal-mid:  #0f6878;
     --teal-bri:  #2aabbd;
-    --coral:    #e55a53;
+    --coral:     #e55a53;
     --sage:      #83ada3;
-    --tan:        #a18d6c;
-    --cream:    #ece3d2;
+    --tan:       #a18d6c;
+    --cream:     #ece3d2;
     --border:    rgba(236, 227, 210, 0.15);
-    --dim:        rgba(236, 227, 210, 0.42);
-    --mid:        rgba(236, 227, 210, 0.65);
+    --dim:       rgba(236, 227, 210, 0.42);
+    --mid:       rgba(236, 227, 210, 0.65);
   }
 
   * { box-sizing: border-box; }
+
+  html { scroll-behavior: smooth; }
 
   html, body {
     margin: 0; padding: 0;
@@ -30,608 +32,442 @@
     color: var(--cream);
     font-family: -apple-system, "Helvetica Neue", "Segoe UI", system-ui, sans-serif;
     font-size: 16px;
-    line-height: 1.55;
+    line-height: 1.6;
     -webkit-font-smoothing: antialiased;
   }
-
-  main {
-    max-width: 880px;
-    margin: 0 auto;
-    padding: 56px 28px 96px;
-  }
-
-  header {
-    border-bottom: 1px solid var(--border);
-    padding-bottom: 28px;
-    margin-bottom: 40px;
-  }
-
-  h1 {
-    font-size: 42px;
-    font-weight: 500;
-    margin: 0 0 8px;
-    letter-spacing: -0.01em;
-  }
-
-  h1 .tag {
-    display: inline-block;
-    margin-left: 12px;
-    padding: 4px 10px;
-    border: 1px solid var(--coral);
-    border-radius: 999px;
-    font-size: 13px;
-    font-weight: 600;
-    letter-spacing: 0.10em;
-    color: var(--coral);
-    vertical-align: 6px;
-  }
-
-  header p {
-    color: var(--mid);
-    margin: 0;
-    font-size: 17px;
-  }
-
-  h2 {
-    font-size: 24px;
-    font-weight: 600;
-    margin: 56px 0 20px;
-    padding-bottom: 8px;
-    border-bottom: 1px solid var(--border);
-    letter-spacing: -0.005em;
-  }
-
-  h2 .accent {
-    display: inline-block;
-    width: 4px; height: 18px;
-    background: var(--coral);
-    margin-right: 12px;
-    vertical-align: -2px;
-    border-radius: 1px;
-  }
-  h2.tweaks .accent { background: var(--sage); }
-  h2.meters .accent { background: var(--tan); }
-  h2.start  .accent { background: var(--teal-bri); }
-
-  h3 {
-    font-size: 17px;
-    margin: 24px 0 6px;
-    color: var(--cream);
-    font-weight: 600;
-    letter-spacing: 0.005em;
-  }
-
-  p { margin: 0 0 14px; color: var(--mid); }
-  p strong { color: var(--cream); font-weight: 600; }
-
-  code {
-    font-family: "SF Mono", Menlo, Consolas, monospace;
-    font-size: 0.92em;
-    background: var(--panel);
-    border: 1px solid var(--border);
-    padding: 1px 6px;
-    border-radius: 3px;
-    color: var(--cream);
-  }
-
-  pre {
-    background: var(--panel);
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    padding: 14px 16px;
-    overflow-x: auto;
-    margin: 16px 0;
-  }
-  pre code {
-    background: none;
-    border: none;
-    padding: 0;
-    font-size: 13.5px;
-  }
-
-  ol, ul { color: var(--mid); padding-left: 24px; }
-  li { margin-bottom: 6px; }
 
   a { color: var(--teal-bri); text-decoration: none; }
   a:hover { text-decoration: underline; }
 
-  /* Control entries */
-  .control {
-    display: grid;
-    grid-template-columns: 160px 1fr;
-    gap: 24px;
-    padding: 20px 0;
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 28px; }
+
+  .eyebrow {
+    color: var(--teal-bri);
+    font-size: 12.5px;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    font-weight: 600;
+    margin: 0 0 14px;
+  }
+
+  /* ---------- Top nav ---------- */
+  nav.top {
+    position: sticky; top: 0; z-index: 50;
+    background: rgba(8, 14, 16, 0.82);
+    backdrop-filter: saturate(140%) blur(12px);
+    -webkit-backdrop-filter: saturate(140%) blur(12px);
     border-bottom: 1px solid var(--border);
   }
-  .control:last-child { border-bottom: none; }
-
-  .control .label {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
+  nav.top .wrap {
+    display: flex; align-items: center; gap: 28px;
+    height: 62px;
   }
-  .control .name {
-    font-weight: 600;
-    color: var(--cream);
-    font-size: 16px;
+  nav.top .brand {
+    font-weight: 600; font-size: 16px; color: var(--cream);
+    letter-spacing: 0.01em; margin-right: auto;
+  }
+  nav.top .brand .mkc { color: var(--coral); font-weight: 700; }
+  nav.top a.link {
+    color: var(--mid); font-size: 14px; font-weight: 500;
+  }
+  nav.top a.link:hover { color: var(--cream); text-decoration: none; }
+  @media (max-width: 760px) { nav.top a.link { display: none; } }
+
+  .btn {
+    display: inline-block;
+    font-size: 14.5px; font-weight: 600;
+    padding: 11px 20px; border-radius: 999px;
+    border: 1px solid transparent; cursor: pointer;
+    transition: transform 0.08s ease, background 0.15s ease, border-color 0.15s ease;
     letter-spacing: 0.01em;
   }
-  .control .name::before {
-    content: "";
-    display: inline-block;
-    width: 10px; height: 10px;
-    border-radius: 50%;
-    margin-right: 8px;
-    vertical-align: 1px;
+  .btn:hover { text-decoration: none; transform: translateY(-1px); }
+  .btn-primary { background: var(--coral); color: #120605; border-color: var(--coral); }
+  .btn-primary:hover { background: #f06a62; }
+  .btn-ghost { background: transparent; color: var(--cream); border-color: var(--border); }
+  .btn-ghost:hover { border-color: var(--teal-bri); color: var(--teal-bri); }
+  .btn-sm { padding: 8px 16px; font-size: 13.5px; }
+
+  /* ---------- Hero ---------- */
+  header.hero { padding: 92px 0 64px; border-bottom: 1px solid var(--border); }
+  header.hero h1 {
+    font-size: 60px; font-weight: 500; line-height: 1.04;
+    letter-spacing: -0.02em; margin: 0 0 22px; max-width: 16ch;
   }
-  .control.coral .name::before { background: var(--coral); }
-  .control.sage  .name::before { background: var(--sage); }
-  .control.tan    .name::before { background: var(--tan); }
-  .control.teal  .name::before { background: var(--teal-bri); }
-
-  .control .range {
-    color: var(--dim);
-    font-family: "SF Mono", Menlo, monospace;
-    font-size: 12.5px;
-    letter-spacing: 0.02em;
+  header.hero h1 .accent { color: var(--coral); }
+  header.hero .lede {
+    font-size: 20px; color: var(--mid); max-width: 56ch; margin: 0 0 32px;
   }
-
-  .control .body p { margin: 0 0 8px; }
-  .control .body p:last-child { margin: 0; }
-
-  /* Callout boxes */
-  .callout {
-    background: var(--panel);
-    border: 1px solid var(--border);
-    border-left: 3px solid var(--coral);
-    border-radius: 0 4px 4px 0;
-    padding: 16px 20px;
-    margin: 20px 0;
+  header.hero .lede strong { color: var(--cream); font-weight: 600; }
+  .cta-row { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
+  .microcopy { color: var(--dim); font-size: 13.5px; margin: 18px 0 0; }
+  .microcopy .badge {
+    font-family: "SF Mono", Menlo, monospace; font-size: 12px;
+    color: var(--sage); border: 1px solid var(--border); border-radius: 4px;
+    padding: 2px 7px; margin-right: 8px;
   }
-  .callout.sage { border-left-color: var(--sage); }
-  .callout.tan    { border-left-color: var(--tan); }
-  .callout.teal  { border-left-color: var(--teal-bri); }
-  .callout p:last-child { margin-bottom: 0; }
-  .callout strong { color: var(--cream); }
-
-  footer {
-    margin-top: 80px;
-    padding-top: 24px;
-    border-top: 1px solid var(--border);
-    color: var(--dim);
-    font-size: 13.5px;
+  .hero-shot {
+    margin-top: 54px; border: 1px solid var(--border); border-radius: 10px;
+    overflow: hidden; box-shadow: 0 30px 80px rgba(0,0,0,0.55);
+    line-height: 0;
   }
-  footer p { color: var(--dim); margin: 0 0 4px; }
-
-  @media (max-width: 640px) {
-    main { padding: 36px 20px 64px; }
-    h1 { font-size: 32px; }
-    h1 .tag { display: block; margin: 10px 0 0; }
-    .control { grid-template-columns: 1fr; gap: 8px; }
+  .hero-shot img { width: 100%; height: auto; display: block; }
+  @media (max-width: 760px) {
+    header.hero { padding: 56px 0 44px; }
+    header.hero h1 { font-size: 38px; }
+    header.hero .lede { font-size: 17px; }
   }
 
-  /* PDF / print: white background, near-black text, slightly darker
-     accents so the brand colors still read on paper. Screen view is
-     unchanged. Most PDF tools (Chrome "Save as PDF", weasyprint, etc.)
-     respect @media print. */
-  @media print {
-    :root {
-      --bg:       #ffffff;
-      --panel:    #f6f4ef;
-      --panel2:   #ffffff;
-      --teal:     #01414c;
-      --teal-mid: #0f6878;
-      --teal-bri: #0f6878;
-      --coral:    #b8453f;
-      --sage:     #5a7d75;
-      --tan:      #7a684a;
-      --cream:    #161616;
-      --border:   rgba(0, 0, 0, 0.18);
-      --dim:      rgba(0, 0, 0, 0.55);
-      --mid:      rgba(0, 0, 0, 0.78);
-    }
-    html, body {
-      background: #ffffff;
-      color: #161616;
-      -webkit-print-color-adjust: exact;
-      print-color-adjust: exact;
-    }
-    main { padding: 24px; max-width: none; }
-    h1, h2, h3 { color: #161616; }
-    p, li { color: #2a2a2a; }
-    p strong, .callout strong { color: #000000; }
-    a { color: var(--teal-mid); }
-    code, pre {
-      background: #f6f4ef;
-      border-color: rgba(0, 0, 0, 0.15);
-      color: #161616;
-    }
-    .callout { background: #f9f6ef; }
-    .control { page-break-inside: avoid; break-inside: avoid; }
-    h2 { page-break-after: avoid; break-after: avoid; }
-    header { page-break-after: avoid; break-after: avoid; }
-    /* Drop the colored pill outline weight a touch so it doesn't dominate */
-    h1 .tag { color: var(--coral); border-color: var(--coral); }
+  /* ---------- Section scaffolding ---------- */
+  section { padding: 78px 0; border-bottom: 1px solid var(--border); }
+  .sec-num {
+    font-family: "SF Mono", Menlo, monospace; color: var(--teal-bri);
+    font-size: 13px; letter-spacing: 0.1em; margin: 0 0 10px;
   }
+  h2 {
+    font-size: 34px; font-weight: 500; letter-spacing: -0.015em;
+    margin: 0 0 18px; line-height: 1.12; max-width: 22ch;
+  }
+  .sec-lede { font-size: 18px; color: var(--mid); max-width: 60ch; margin: 0 0 8px; }
+  .sec-lede strong { color: var(--cream); font-weight: 600; }
+  p { color: var(--mid); }
+  em { color: var(--cream); font-style: italic; }
+
+  /* contrast list (the "while you mix FOH" triad) */
+  .swap { list-style: none; padding: 0; margin: 26px 0 0; display: grid; gap: 12px; max-width: 60ch; }
+  .swap li {
+    display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 16px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+    padding: 14px 18px; color: var(--cream); font-size: 15px;
+  }
+  .swap .arrow { color: var(--coral); font-family: "SF Mono", monospace; }
+  @media (max-width: 600px) { .swap li { grid-template-columns: 1fr; gap: 4px; text-align: left; } .swap .arrow { display: none; } }
+
+  /* signal flow */
+  .flow {
+    background: var(--panel); border: 1px solid var(--border);
+    border-left: 3px solid var(--teal-bri); border-radius: 0 6px 6px 0;
+    padding: 18px 22px; margin: 26px 0; font-family: "SF Mono", Menlo, monospace;
+    font-size: 14.5px; color: var(--cream); overflow-x: auto;
+  }
+  .flow .stage { color: var(--tan); }
+  .flow .arrow { color: var(--dim); margin: 0 8px; }
+
+  /* chain list */
+  .chain { list-style: none; padding: 0; margin: 22px 0 0; max-width: 64ch; }
+  .chain li { color: var(--mid); font-size: 16px; padding: 12px 0; border-top: 1px solid var(--border); }
+  .chain li:first-child { border-top: none; }
+  .chain b { color: var(--cream); font-weight: 600; }
+
+  /* feature grid */
+  .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 1px; background: var(--border);
+    border: 1px solid var(--border); border-radius: 10px; overflow: hidden; margin-top: 36px; }
+  .grid .cell { background: var(--bg); padding: 28px 26px; }
+  .grid .cell h3 {
+    font-size: 17px; font-weight: 600; color: var(--cream); margin: 0 0 8px;
+    display: flex; align-items: center; gap: 10px;
+  }
+  .grid .cell h3::before {
+    content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--tan); flex: none;
+  }
+  .grid .cell.coral h3::before { background: var(--coral); }
+  .grid .cell.sage  h3::before { background: var(--sage); }
+  .grid .cell.teal  h3::before { background: var(--teal-bri); }
+  .grid .cell p { margin: 0; font-size: 15px; }
+  .grid .cell .q { color: var(--cream); font-size: 16px; line-height: 1.55; }
+  .grid .cell .who { color: var(--dim); font-size: 14px; margin: 16px 0 0; }
+  .grid .cell .who b { color: var(--sage); font-weight: 600; }
+  @media (max-width: 640px) { .grid { grid-template-columns: 1fr; } }
+
+  /* use-case chips */
+  .cases { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 30px; }
+  .cases .chip {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 999px;
+    padding: 10px 18px; font-size: 15px; color: var(--cream);
+  }
+  .cases .chip span { color: var(--teal-bri); margin-right: 8px; }
+
+  /* origin */
+  .origin { display: grid; grid-template-columns: 1fr; gap: 4px; }
+  .origin p { font-size: 17px; max-width: 64ch; }
+  .origin .sig { color: var(--coral); font-weight: 700; margin-top: 8px; font-size: 17px; }
+
+  /* pricing */
+  .price-card {
+    max-width: 460px; margin: 36px auto 0; background: var(--panel);
+    border: 1px solid var(--border); border-radius: 14px; padding: 36px 34px; text-align: center;
+  }
+  .price-card .name { font-size: 18px; font-weight: 600; color: var(--cream); }
+  .price-card .price { font-size: 52px; font-weight: 500; letter-spacing: -0.02em; margin: 14px 0 4px; }
+  .price-card .price .unit { font-size: 16px; color: var(--dim); font-weight: 400; }
+  .price-card .note { color: var(--dim); font-size: 13.5px; margin: 0 0 24px; }
+  .price-card ul { list-style: none; padding: 0; margin: 0 0 28px; text-align: left; }
+  .price-card li { color: var(--mid); font-size: 15px; padding: 8px 0 8px 28px; position: relative; border-top: 1px solid var(--border); }
+  .price-card li:first-child { border-top: none; }
+  .price-card li::before { content: "›"; position: absolute; left: 6px; color: var(--sage); }
+  .price-card .btn { width: 100%; }
+
+  /* final CTA */
+  section.final { text-align: center; border-bottom: none; }
+  section.final h2 { margin: 0 auto 16px; max-width: 18ch; }
+  section.final .sec-lede { margin: 0 auto 30px; }
+
+  /* footer */
+  footer { background: var(--panel); border-top: 1px solid var(--border); padding: 56px 0 40px; }
+  .foot-grid { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap: 32px; }
+  footer .brand { font-weight: 600; color: var(--cream); margin: 0 0 8px; }
+  footer .brand .mkc { color: var(--coral); }
+  footer p.small { color: var(--dim); font-size: 14px; max-width: 36ch; }
+  footer h4 { font-size: 12px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--teal-bri); margin: 0 0 14px; font-weight: 700; }
+  footer ul { list-style: none; padding: 0; margin: 0; }
+  footer li { margin-bottom: 10px; }
+  footer li a { color: var(--mid); font-size: 14.5px; }
+  footer li a:hover { color: var(--cream); text-decoration: none; }
+  .foot-legal { margin-top: 44px; padding-top: 24px; border-top: 1px solid var(--border); color: var(--dim); font-size: 13px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+  @media (max-width: 760px) { .foot-grid { grid-template-columns: 1fr 1fr; } }
 </style>
 </head>
 <body>
-<main>
 
-<header>
-  <h1>Livestream Leveler<span class="tag">BETA · v0.7.13</span></h1>
-  <p>Bumper-bowling for stream feeds. Holds the loudness target without mangling tone.</p>
-  <p style="margin-top:10px;font-size:15px;">Built for live stream feeds across the spectrum — church services, corporate keynotes and conferences, sports broadcasts, and large-format productions like the Sphere. Anywhere a single bus has to balance presenters, music, and unpredictable transitions for a stream listener who isn't in the room.</p>
-  <p style="margin-top:10px;font-size:15px;">AGC catches long-term drift. Vari Vibe is a coupled comp + saturator pair whose detector parameters and harmonic palette modulate together between a music character and a dialog character based on what the leveler hears. The true-peak limiter catches whatever slips past. <strong>Four stages, one signal chain.</strong></p>
+<nav class="top">
+  <div class="wrap">
+    <div class="brand">Livestream Leveler <span class="mkc">· mkc</span></div>
+    <a class="link" href="#how">How it works</a>
+    <a class="link" href="#features">Features</a>
+    <a class="link" href="#pricing">Pricing</a>
+    <a class="link" href="manual.html">Manual</a>
+    <a class="btn btn-primary btn-sm" href="#pricing">Get the demo</a>
+  </div>
+</nav>
+
+<!-- ============================ HERO ============================ -->
+<header class="hero">
+  <div class="wrap">
+    <p class="eyebrow">AU · VST3 · Standalone — macOS &amp; Windows</p>
+    <h1>The stream feed holds. <span class="accent">No matter what the room does.</span></h1>
+    <p class="lede">Consistent audio for your livestream listeners no matter what's happening in the room — <strong>without squashing the life out of your mix</strong>. With one knob. You mix FOH; the Leveler rides the stream feed.</p>
+    <div class="cta-row">
+      <a class="btn btn-primary" href="#pricing">Get the demo</a>
+      <a class="btn btn-ghost" href="manual.html">Read the manual</a>
+    </div>
+    <p class="microcopy"><span class="badge">FREE</span>30-minute demo per session, no key required. Runs in your DAW or standalone.</p>
+    <div class="hero-shot">
+      <img src="screenshots/main-ui.jpg" alt="Livestream Leveler plugin interface — meters panel on the left showing IN/OUT LUFS with AGC, DBIAS, LIM and PEAK columns; the Automatic Gain Control row with Input Trim, Target LUFS, Range, Pull and Speed knobs; and the Vari Vibe & Limiter panel with Vari Comp, Vari Sat and True Peak.">
+    </div>
+  </div>
 </header>
 
-<div class="callout teal">
-  <p><strong>Signal flow.</strong></p>
-  <pre style="margin:8px 0 0;font-size:14px;line-height:1.6;color:var(--cream);"><code>Input Trim &rarr; AGC &rarr; Vari Comp &rarr; Vari Sat &rarr; True Peak Limiter</code></pre>
-  <p style="margin-top:10px;">Read it left to right and that's the order each sample sees. Input Trim is a static landing gain; the AGC drives long-term loudness; Vari Comp does the dynamics side of the vari-mu story; Vari Sat does the harmonic side. As of v0.7.5 the same dialog-bias signal drives <em>both</em> Vari Comp and Vari Sat — the comp's detector parameters lerp between music and dialog tunings, and the saturator's input spectrum tilts toward the upper mids on dialog so the harmonics it generates fall in the vocal-presence band. The True Peak limiter is the brickwall.</p>
-</div>
-
-<h2 class="start"><span class="accent"></span>Quick start</h2>
-
-<ol>
-  <li>Open the <strong>.dmg</strong> I sent you and run the installer inside. It puts AU and VST3 in the standard system locations and (optionally) a Standalone app in <code>/Applications</code>.</li>
-  <li>Restart your DAW or rescan plugins. Livestream Leveler shows up under <strong>Michael Curtis</strong>.</li>
-  <li>On first launch you'll see an activation overlay — paste your tester key (<code>SLVL-…</code>) and hit Enter. Activation sticks per machine across every plugin instance and project.</li>
-  <li><strong>New in v0.7.6:</strong> the plugin boots in <strong>One Knob mode</strong> — only Input Trim is shown, every other knob is parked at factory defaults under the hood, and the right side is a big <em>Gain Activity</em> spark trace so you can see what the AGC is doing. The defaults sound great on most program; if you want to tweak, toggle the <strong>ONE KNOB</strong> pill in the header to reveal the full control set.</li>
-</ol>
-
-<div class="callout teal">
-  <p>The header tag <strong>BETA / YOURNAME</strong> appears once activated. That's how I know which build is running where — please don't share builds outside the beta group.</p>
-</div>
-
-<div class="callout sage">
-  <p><strong>What's new in v0.7.14.</strong></p>
-  <ul style="margin-top:6px;">
-    <li><strong>LUFS bar splits into IN | OUT halves.</strong> The big LUFS meter is now two channels on the same scale: the left half reads <strong>IN</strong> (post-Input-Trim, pre-AGC) and the right half reads <strong>OUT</strong> (post-chain). Dial Input Trim while music plays until the IN half lands on the coral TRGT line — that's calibration. The OUT half tells you what the AGC is actually doing: if it's sitting near TRGT with the IN half also near TRGT, the AGC is barely working and the chain is happy. If OUT is on TRGT but IN is well below it, the AGC is doing the work you should have done with Input Trim.</li>
-    <li><strong>Input Trim ring is now a TRGT/DBIAS mirror.</strong> The inner ring on Input Trim shows the IN-side LUFS as a single sweep — empty at the CCW endpoint, filling clockwise as level rises. Coral wash at 1:30 marks TRGT (±1.5 LU sweet spot). Sage wash at 10:30 marks the DBIAS line where dialog should land (±1.5 LU, position follows the DBIAS knob). Land the fill on coral while music plays; the dialog send from the desk should land the fill on sage when the presenter speaks. The scale is asymmetric — 90° per 7 LU — so the low side (where dialog and quiet program live) has twice the angular resolution of the high side. If the input is more than 14 LU below TRGT, a sage <strong>LOW</strong> pulses in the centre disc; more than 7 LU hot and a coral <strong>HOT</strong> pulses.</li>
-    <li><strong>Vari Comp detector lets more low end through (v0.7.13).</strong> The sidechain high-pass corner dropped from 100 Hz to 60 Hz on music content — the comp still ignores kick/bass rumble enough not to pump, but it now responds to more of the low end instead of filtering it out of the detector. Dialog still pulls the corner up to 250 Hz to keep proximity rumble out.</li>
-    <li><strong>Vari Sat pulled back 20% (v0.7.13).</strong> The whole saturation range now runs at 80% of its previous drive — knob at 10 lands where roughly 8 used to. The knob feel and the 0 = bypass behavior are unchanged; the ceiling is just lower.</li>
-    <li><strong>Vari Sat won't distort on voice (v0.7.12).</strong> Running in dialog mode at quiet targets — −16 LUFS and below — big peaks could hit the saturator's internal clip ceiling and distort. The shaper input is now hard-capped well below that ceiling on dialog, so voice gets subtle harmonic warming and nothing else. Music is untouched — it keeps the full bass-pop voicing.</li>
-    <li><strong>The Input Trim meter keeps up with the knob (v0.7.12).</strong> The suggestion fill ran on a slow 3-second average — fine for reading steady program, but it lagged when you were actively dialing trim into the sage window. It now tracks fast while the knob is moving and for a beat after, then settles back to the slow average.</li>
-    <li><strong>Tighter pull on controlled dialog (v0.7.11).</strong> The comfort band — where the AGC eases off so already-in-range dialog keeps its natural dynamics — now engages within 10 dB of target instead of 15. Dialog that's already close gets nudged a hair more firmly toward target.</li>
-    <li><strong>More lift on intimate, quiet dialog (v0.7.11).</strong> The sparseness detector recognizes hushed, close dialog sitting below the recent program baseline and backs off the Dialog Bias knob — it doesn't want the same aggressive lift a loud host gets. It was backing off by up to 70%; now it's capped at 55%, so quiet prayer and intimate moments keep more of the lift you dialed in.</li>
-    <li><strong>Dialog Bias responds sooner (v0.7.11).</strong> DBIAS now ramps in over ~1.3 s once dialog is clearly present, down from 1.5 s — it starts shaping the target a touch sooner when someone starts talking, without grabbing at vocal-forward choruses on the way.</li>
-    <li><strong>The Rider pill is now VOX (v0.7.10).</strong> Same control — it swaps Speed for a fast vocal attack/release pair and forces Vari Comp into Dialog — but the label now tells you what it does. Beta feedback: "Rider" didn't land unless you already knew Waves Vocal Rider.</li>
-    <li><strong>Tooltip dashes render correctly (v0.7.10).</strong> Em-dashes were showing as mojibake on release builds. Fixed across every knob and pill tooltip.</li>
-    <li><strong>Vari Comp tooltip names the GR scale (v0.7.10).</strong> The inner ring meters gain reduction — full ring is -6 dB, halfway is -3 dB — and auto makeup gain is always on. The DBIAS marker on the LUFS meter also stops clipping its label.</li>
-    <li><strong>New preset: Safe Corporate Records (v0.7.10).</strong> A conservative archival capture — Range and Pull pulled back so the AGC stays gentle on a recording nobody's riding live. The factory list is reordered: Start Here, Broadcast -24 Dialnorm, Safe Corporate Records, LOUD AND PROUD, Andy's Dialog Bus.</li>
-    <li><strong>Fresh instances load Start Here explicitly (v0.7.10)</strong> instead of just displaying the name — the selected preset and the chain now always agree from the first launch.</li>
-    <li><strong>ACTIVATE pill pulses during demo (v0.7.9).</strong> The cream/coral pill that rides the right edge of the AGC / Gain Activity banner now flips fill and text once per second so it reads as a call-to-action instead of a static label. Beta feedback — testers were missing the resting pill. Click it any time during the 30-minute demo window to jump straight to the activation overlay instead of waiting for the timer to expire.</li>
-    <li><strong>Dismissable activation overlay (v0.7.8).</strong> Opening the overlay early via the ACTIVATE pill gives you a Cancel button, so you can audition the activation flow and back out. After the demo expires the overlay is mandatory and Cancel is hidden — passthrough audio still flows so a live feed never goes silent.</li>
-    <li><strong>Persistent seat info (v0.7.8).</strong> The seat-count readout in the LICENSED tag (e.g. "3 of 5") now survives a cold DAW launch with no network. Previously it took a round-trip to the keyserver to populate, which was annoying when reopening a project offline.</li>
-    <li><strong>Middle-dot rendering fix (v0.7.8)</strong> on the LICENSED tag's separator. Was showing as mojibake on some macOS combinations.</li>
-    <li><strong>Hover tooltips on every knob and pill (v0.7.7).</strong> Plain-English one-liner per control — orient without leaving the editor. Hover ~0.6 s.</li>
-  </ul>
-</div>
-
-<div class="callout sage">
-  <p><strong>Color story.</strong> <span style="color:var(--tan)">Tan</span> = the framing colour for almost every knob (Input Trim, Target LUFS, Range, Pull, Speed, Vari Comp, Vari Sat, True Peak). The outer arc is neutral; live data lives on the inner ring. <span style="color:var(--sage)">Sage</span> = thresholds, landmarks, and dialog-side activity (Gate outer arc and dialog-bias marker, Dialog Bias outer arc, DBIAS wash on the Input Trim ring, LOW callout, "boost" half of the AGC fill). <span style="color:var(--coral)">Coral</span> = live effort, "cut" activity, and the TRGT landmark (motion glows on Speed and Pull while the AGC is cutting, the Vari Sat saturation glow when in music mode, TRGT wash on the Input Trim ring, HOT callout, peak indicators). Inner discs do most of the storytelling: bidirectional GR fills on Range and Pull, peak-hold trails on Vari Comp, motion glows on Speed, dialog spectrum tilt on Vari Sat, TRGT/DBIAS zones on Input Trim. Watch the inner discs — they tell you what the plugin is actually doing right now.</p>
-</div>
-
-<h2><span class="accent"></span>One Knob mode</h2>
-
-<p>New in v0.7.6. The plugin boots with the <strong>ONE KNOB</strong> pill engaged in the header — every parameter except Input Trim is parked at the factory defaults and hidden, and the right side of the editor becomes a single large <em>Gain Activity</em> spark trace showing what the AGC has been doing over the last 8 seconds.</p>
-
-<p>This is the recommended starting place. The defaults are tuned to sound great on most live program; for the majority of broadcasts the only adjustment that matters is the one anchor — landing Input Trim so the AGC has the right range to work in. Watch the Gain Activity panel: short coral excursions = the AGC catching loud moments, brief sage excursions = the AGC lifting quiet ones, a long flat line = the trim is right and the chain is happy.</p>
-
-<p>Toggle the <strong>ONE KNOB</strong> pill off to reveal the full editor — all nine knobs and the Vari Mode / Vocal Rider pills come back. Toggling it back on prompts before resetting every parameter to factory defaults, because the promise of One Knob mode is "the defaults are what's under the hood." The preset bar stays visible in One Knob mode but reads <code>Start Here</code> and is non-interactive, so the on-screen state always agrees with what the chain is doing.</p>
-
-<div class="callout sage">
-  <p><strong>What's still adjustable in One Knob mode:</strong> Input Trim (the one knob), Bypass, and the Show-mode Lock. The Target and Gate markers on the LUFS bar are locked down so the underlying defaults stay defaults. Audio device settings still live in the standalone wrapper's Options menu.</p>
-</div>
-
-<h2><span class="accent"></span>Set the plugin up to succeed</h2>
-
-<p>Most testers won't need to leave One Knob mode. If you do — toggle the pill off and the rest of this guide is your map.</p>
-
-<p>Livestream Leveler is bumper bowling — it keeps things from going off the edges, but it's not a fix-everything. The engineer's job is to deliver a stream-ready feed; the plugin's job is to catch the edges. Two anchors get you there:</p>
-
-<ol>
-  <li><strong>Anchor on the loudest sustained content at show level.</strong> While the program is playing its loudest, most spectrally complete moment — a full-energy chorus, a hyped crowd swell at a sporting event, the climax of a keynote video, a peak musical cue at the Sphere — adjust <strong>Input Trim</strong> until the <strong>IN half of the LUFS bar</strong> sits on the coral TRGT line. The same value lights up at higher resolution on the Input Trim ring: land the cream fill in the <strong>coral wash at 1:30</strong> (the ±1.5 LU TRGT zone). If that's where it lands, the AGC has almost no work to do — the OUT half of the bar should agree with TRGT and the right side of the chain rides easy.</li>
-  <li><strong>Place dialog with the desk's variable mix send.</strong> When the presenter speaks — pastor, host, MC, broadcaster, keynote speaker — use the variable send that drives their mic into the stream bus to land dialog at the sage <strong>DBIAS</strong> line on the LUFS meter (sitting <code>Target − Dialog Bias</code> LU below Target — at the defaults that's <code>−21 LUFS</code>). On the Input Trim ring this is the <strong>sage wash at 10:30</strong> — the cream fill walks CCW from TRGT through that zone as dialog drops in. This is the stream listener's perceptual home for spoken word.</li>
-</ol>
-
-<div class="callout sage">
-  <p><strong>Why two anchors instead of one knob.</strong> The loud anchor pins the ceiling; the dialog placement pins the conversational floor. Between them the AGC has a sane working range and dialog vs program sits where listeners expect on a stream feed. A common practice that helps: send the presenter's mic ~+10 dB hotter to the stream bus than to the house. Stream listeners don't have the room context that fills out perception live, so dialog has to carry harder — that pre-boost at the desk is the kind of macro perceptual placement an experienced engineer does anyway. The leveler then picks up the micro: catching deviations, applying the dialog floor on soft passages, smoothing through sparse cadence.</p>
-</div>
-
-<h2><span class="accent"></span>Automatic Gain Control</h2>
-
-<p>Everything that shapes how the AGC behaves: where to land it, how far it's allowed to swing, how fast it chases, when it should stop chasing, and how voice-aware it gets.</p>
-
-<div class="control tan">
-  <div class="label">
-    <div class="name">Input Trim</div>
-    <div class="range">−24 to +24 dB · default 0</div>
-  </div>
-  <div class="body">
-    <p>Static gain at the front of the chain. Lands the program in the AGC's working range before fine-tuning takes over.</p>
-    <p><strong>Inner-ring meter.</strong> Mirrors the LUFS bar's TRGT and DBIAS lines at higher resolution — fill starts empty at the CCW endpoint and sweeps clockwise as IN-side LUFS rises. Coral wash at <strong>1:30</strong> is the TRGT zone (±1.5 LU); sage wash at <strong>10:30</strong> (at default DBIAS) is the dialog landing zone. Land the fill in coral while music plays; the dialog send should bring the fill to sage when the presenter speaks. Asymmetric scale — 90° per 7 LU on both sides, with TRGT anchored at 1:30 so the low side gets twice the arc of the high side. Sage <strong>LOW</strong> pulses below −14 LU off target, coral <strong>HOT</strong> above +7 LU. See the <em>Reading the meters → Input Trim ring</em> section for the full reference.</p>
-  </div>
-</div>
-
-<div class="control tan">
-  <div class="label">
-    <div class="name">Target LUFS</div>
-    <div class="range">−32 to −8 LUFS · default −14</div>
-  </div>
-  <div class="body">
-    <p>The loudness the AGC drives toward — the "where I want this to land" knob. The coral <strong>TRGT</strong> line on the LUFS meter shows where it sits. <code>−14 LUFS</code> is a common streaming target.</p>
-    <p>Drag the TRGT line directly on the meter for a faster setup.</p>
-  </div>
-</div>
-
-<div class="control tan">
-  <div class="label">
-    <div class="name">Range</div>
-    <div class="range">0 to 10 · default 10</div>
-  </div>
-  <div class="body">
-    <p>How far the AGC is allowed to move. Single magnitude knob that scales boost authority and cut authority together — boost tops out at +12 dB, cut at −24 dB (cut is given more depth on purpose, since amplifying a noise floor while chasing target is worse than ducking a loud one).</p>
-    <p>The inner ring is a bidirectional live-GR meter — sage clockwise = boost, coral counter-clockwise = cut. White ticks mark the user's current cap (Range × the AGC's full authority); fill rises to meet the tick when the AGC is using everything Range allows. Faint ghost arcs underneath the solid fill show what the AGC <em>would have</em> applied if Pull were 10 — the visible gap is the throttle Pull is currently holding back.</p>
-    <p><strong>10</strong> (default) is full broadcast authority — what most program wants. <strong>5</strong> halves it (+6 / −12). <strong>0</strong> freezes the AGC entirely, useful for A/B-ing the rest of the chain. The boost / cut zones around the LUFS target line on the meter expand and contract as you move this knob.</p>
-  </div>
-</div>
-
-<div class="control tan">
-  <div class="label">
-    <div class="name">Pull</div>
-    <div class="range">0 to 10 · default 7</div>
-  </div>
-  <div class="body">
-    <p>How forcefully the AGC pulls toward the target. Range is <em>how far</em> it can move; Pull is <em>how hard</em>. <strong>0</strong> floats freely; <strong>10</strong> locks tight. Default 7 (70%) handles most material — pull it down on dynamic music, push it up on conference / podcast feeds.</p>
-    <p><strong>Activity glow (new in v0.7.5).</strong> The inner disc lights up with a soft radial gradient proportional to <code>|GR|</code> — bright when the AGC is applying a meaningful correction, dim when the gain is steady. The colour is sign-aware: coral while the AGC is cutting, sage while boosting, so you can read "which direction is the leveler leaning right now" from across the room.</p>
-  </div>
-</div>
-
-<div class="control tan">
-  <div class="label">
-    <div class="name">Speed</div>
-    <div class="range">0 to 10 · default 5</div>
-  </div>
-  <div class="body">
-    <p>Maps to the AGC's attack and release.</p>
-    <ul>
-      <li><strong>0</strong> — program-brick: 5 s attack, 8 s release.</li>
-      <li><strong>10</strong> — responsive: 200 ms attack, 700 ms release.</li>
-    </ul>
-    <p>Higher chases faster, lower is smoother. 5 is a good neutral.</p>
-    <p><strong>Motion glow (new in v0.7.5).</strong> The inner disc brightens as the AGC's gain is changing fast — a coral / sage radial gradient driven by <code>|d(GR)/dt|</code>. Same sign-aware colouring as Pull. Speed shows <em>rate</em> of correction; Pull shows <em>depth</em>. Together the two glows give you a live read on the AGC's activity at a glance.</p>
-    <p><strong>Vocal Rider pill (new in v0.7.5).</strong> Below the Speed knob's value text. Click <code>RIDER</code> and the processor swaps Speed's mapping for a fixed fast pair (80 ms attack, 250 ms release — meaningfully quicker than Speed = 10) and forces Vari Comp into Dialog mode regardless of the AUTO / MUSIC / DIALOG selector. The Speed outer arc dims to show its value isn't currently driving anything; your knob position and Vari Mode setting are non-destructively overridden and snap back when you click off. Use it for vocal-up moments where the AGC needs to ride a phrase tightly without you committing the whole session to fast speeds.</p>
-  </div>
-</div>
-
-<div class="control sage">
-  <div class="label">
-    <div class="name">Gate</div>
-    <div class="range">−60 to −20 LUFS · default −55</div>
-  </div>
-  <div class="body">
-    <p>LUFS threshold below which the AGC stops chasing. Prevents the leveler from boosting silence and noise floors. The sage tint in the LUFS bar shows when the gate is active; drag the <strong>GATE</strong> marker to set it directly on the meter.</p>
-    <p style="font-size:14px;color:var(--dim);margin-top:8px;"><em>This is a safety net for silence, not a noise gate in the dynamics sense.</em> On most live program the input never gets quiet enough to trip it, so the gate sits idle by design. It only fires during dead silence between sets, comms drops, or pre-show — when you don't want the AGC pulling +12 dB on a noise floor.</p>
-  </div>
-</div>
-
-<div class="control sage">
-  <div class="label">
-    <div class="name">Dialog Bias</div>
-    <div class="range">0 to 10 LU · default 7</div>
-  </div>
-  <div class="body">
-    <p>When the detector hears spoken dialog, this lowers the effective LUFS target by up to N LU. Keeps a presenter from perceptually punching over the music or crowd bed at the same measured loudness. Same signal also drives Vari Comp's detector lerp and Vari Sat's spectrum tilt — when this engages, the whole vari section shifts toward dialog tuning together.</p>
-    <p>The dashed sage <strong>DBIAS</strong> line on the LUFS meter shows where dialog is being steered. The <strong>DBIAS</strong> column meter shows the live amount of bias actually being applied.</p>
-  </div>
-</div>
-
-<h2 class="tweaks"><span class="accent"></span>Vari Vibe &amp; Limiter</h2>
-
-<p>The tonal half of the chain. As of v0.7.5 the Vari Mode pill (sitting between Vari Comp and Vari Sat) controls both knobs in lockstep — comp character and saturator spectrum shift together so dialog and music get coherent treatment instead of one piece of the chain dragging behind.</p>
-
-<div class="callout sage">
-  <p><strong>Vari Mode pill — AUTO · MUSIC · DIALOG.</strong> Click to cycle. <strong>AUTO</strong> (bicolour A/U coral, T/O sage) lets the leveler's voice detector decide how much to bias toward dialog. <strong>MUSIC</strong> (coral) forces the music endpoint regardless of detection. <strong>DIALOG</strong> (sage) forces the dialog endpoint. Vocal Rider engages DIALOG automatically while it's on. The pill colour-codes the GR meter on Vari Comp and the saturation glow on Vari Sat — both flip together as the system shifts.</p>
-</div>
-
-<div class="control tan">
-  <div class="label">
-    <div class="name">Vari Comp</div>
-    <div class="range">0 to 10 · default 5.0</div>
-  </div>
-  <div class="body">
-    <p>A single dual-detector compressor with a target-relative threshold. Inside, a peak detector and an RMS detector run in parallel on a 100 Hz HPF'd sidechain; their envelopes blend based on the program's running crest factor (sparse → peak-led, dense → RMS-led). The result feeds a soft-knee gain computer with GR-tracking auto-makeup and a +1.5 dB baseline lift.</p>
-    <p>What the leveler's voice detector controls isn't a crossfade between two comps — it's a coordinated modulation of the single comp's detector parameters. As dialog confidence rises, the HPF corner climbs from 100 → 250 Hz (excludes voice fundamentals from detection), peak attack tightens from 6 → 1 ms, RMS release shortens from 400 → 180 ms, and the blend gets pulled RMS-ward. The transition is smooth — there's no audio-level crossfade artifact.</p>
-    <p>The threshold scales with Target LUFS, so the comp's engagement character stays consistent regardless of which loudness target you've picked. A low-frequency surge detector (kick / sub above −15 dBFS, LF / wideband peak ratio &gt; 0.35) snaps the comp back to music character in 10 ms — so a presenter intro followed immediately by a hard-hitting walk-on track lands on music tuning regardless of bias state.</p>
-    <p><strong>Peak-hold trail (new in v0.7.5).</strong> The inner-ring GR meter now leaves a Kotelnikov-style lighter trail above the live fill: instant attack on a higher GR, 0.5 s hold, 1.5 dB/s decay. The fill itself shows live GR; the trail shows where it just was. Long enough to read the impact, quick enough to stay current.</p>
-    <p>The knob's outer arc stays tan; the inner ring's colour lerps coral → sage tracking how much dialog modulation is currently active.</p>
-    <p><strong>0</strong> is effectively bypass. <strong>5</strong> (default) is moderate program-dependent leveling. <strong>10</strong> is aggressive broadcast squish.</p>
-  </div>
-</div>
-
-<div class="control tan">
-  <div class="label">
-    <div class="name">Vari Sat</div>
-    <div class="range">0 to 10 · default 3.0</div>
-  </div>
-  <div class="body">
-    <p>Asymmetric saturator after Vari Comp. Adds 2nd harmonic so the perceived bass survives translation to phones, laptops, and car dashboards that can't reproduce the fundamental — same psychoacoustic mechanism behind RBass / Maxx Bass / Renaissance Bass. The downstream limiter catches anything that overshoots, so this stage doesn't need its own peak ceiling.</p>
-    <p><strong>Dialog spectrum tilt (new in v0.7.5).</strong> The same dialog-bias signal that retunes Vari Comp now also tilts the saturator's input spectrum. As the system leans toward dialog, a low-shelf cut (up to −6 dB below ~1.5 kHz) is applied to the shaper's input — drive itself stays at full strength either way, but the harmonics get weighted toward the upper mids. Net: low-end thickening backs off on voice content, vocal presence comes up. On music passages the cut returns to zero and the saturator runs as before.</p>
-    <p>The inner-disc saturation glow is sign-aware now too: coral while the system is in music tuning, sage while in dialog. Brightness scales with the residue magnitude — bright on heavy program, near-dark on transparent settings.</p>
-    <p><strong>0</strong> is fully bypassed. <strong>3</strong> (default) is a gentle 2nd-harmonic add that's transparent on voice. <strong>10</strong> is the maximum asymmetric shape.</p>
-    <p style="font-size:14px;color:var(--dim);margin-top:8px;"><em>Vari Sat is by design a tonal enhancement, not a transparent stage like the rest of the chain.</em> The 2nd harmonic of a 60–80 Hz fundamental lands at 120–160 Hz, which can mask the natural low-mid character of dense instruments. If you hear the low mids feel weaker than expected, drop Vari Sat to 1–2 or 0 — the rest of the chain is unchanged.</p>
-    <p style="font-size:14px;color:var(--dim);margin-top:6px;">Saturation drive scales inversely with Target LUFS, so the relative shaping stays consistent regardless of where you've set the loudness target.</p>
-  </div>
-</div>
-
-<div class="control tan">
-  <div class="label">
-    <div class="name">True Peak</div>
-    <div class="range">−6 to −0.5 dB · default −1</div>
-  </div>
-  <div class="body">
-    <p>Brickwall ceiling. Output never exceeds this — measured in true-peak (per ITU-R BS.1770-4 Annex 2 inter-sample peak detection), not just sample peak. <code>−1.0 dBTP</code> is a safe default for most streaming destinations.</p>
-  </div>
-</div>
-
-<h2 class="meters"><span class="accent"></span>Reading the meters</h2>
-
-<div class="control">
-  <div class="label">
-    <div class="name">LUFS bar</div>
-    <div class="range">cream fill, −60 to 0, split IN | OUT</div>
-  </div>
-  <div class="body">
-    <p>Short-term loudness (3 s integration), split into two halves on the same scale:</p>
-    <ul>
-      <li><strong>IN</strong> (left half) — post-Input-Trim, pre-AGC. What you're feeding the chain. Adjust Input Trim to land this on TRGT.</li>
-      <li><strong>OUT</strong> (right half) — post-chain. What's leaving the plugin. With Input Trim set right and DBIAS doing its job, OUT sits near TRGT regardless of what IN is doing.</li>
-    </ul>
-    <p>Three markers span both halves so the eye can trace each line across:</p>
-    <ul>
-      <li><strong>TRGT</strong> (coral) — where you want the loudness to land. Drag to set.</li>
-      <li><strong>GATE</strong> (sage) — gate threshold; brightens when active. Drag to set.</li>
-      <li><strong>DBIAS</strong> (dashed sage) — where dialog is steered (target − Dialog Bias).</li>
+<!-- ============================ VALUE PROP ============================ -->
+<section id="how">
+  <div class="wrap">
+    <p class="sec-num">— The job</p>
+    <h2>Set it before the show starts</h2>
+    <p class="sec-lede">Think bumper bowling. The Leveler keeps your feed off the edges — it's not a fix-everything, but it catches what you can't ride by hand. Play your loudest cue at show level, land Input Trim in the coral zone, and you're set. <strong>That's the whole setup.</strong></p>
+    <p style="max-width:60ch;">Your listener at home isn't in the room — they don't get the low end you feel in your chest or the reverb tail that fills the space, so the feed has to carry on its own and keep carrying when the show lurches from one extreme to the next. No riding a fader on the stream bus. No watching it clip the second you look away. While you mix FOH, the Leveler wrangles:</p>
+    <ul class="swap">
+      <li><span>Get Turnt Church Music</span><span class="arrow">→</span><span>quiet pastoral prayer</span></li>
+      <li><span>Corporate keynote pin-drop</span><span class="arrow">→</span><span>Enter Sandman walk-on stinger</span></li>
+      <li><span>WAY TOO EXCITED ANNOUNCEMENT GIRL</span><span class="arrow">→</span><span>way too many charts guy</span></li>
     </ul>
   </div>
-</div>
+</section>
 
-<div class="control tan">
-  <div class="label">
-    <div class="name">Input Trim ring</div>
-    <div class="range">cream fill on tan knob, ±14 LU low / ±7 LU high</div>
-  </div>
-  <div class="body">
-    <p>A higher-resolution mirror of the LUFS bar's TRGT and DBIAS lines, mapped onto the Input Trim knob's inner ring. Cream fill walks clockwise from the CCW endpoint as IN-side LUFS rises.</p>
-    <ul>
-      <li><strong>Coral wash at 1:30</strong> — TRGT zone (±1.5 LU). Land the fill here while music plays at show level.</li>
-      <li><strong>Sage wash at 10:30</strong> (at default DBIAS) — DBIAS zone (±1.5 LU). The wash moves with the DBIAS knob; at DBIAS=7 it sits 90° CCW of TRGT.</li>
-      <li><strong>LOW</strong> (sage glow + pulse) — fires when IN is more than 14 LU below TRGT. The fill is empty and you need more level.</li>
-      <li><strong>HOT</strong> (coral glow + pulse) — fires when IN is more than 7 LU above TRGT. The fill is pegged and the chain is being asked to cut hard.</li>
+<!-- ============================ UNDER THE HOOD ============================ -->
+<section>
+  <div class="wrap">
+    <p class="sec-num">— No black box</p>
+    <h2>What's actually under the hood</h2>
+    <p class="sec-lede"><strong>Five stages, one signal chain.</strong> Not a magic button, not a model trained on a million imaginary mixes. Real DSP you can read left to right.</p>
+    <div class="flow">
+      <span class="stage">Input Trim</span><span class="arrow">→</span><span class="stage">AGC</span><span class="arrow">→</span><span class="stage">Vari Comp</span><span class="arrow">→</span><span class="stage">Vari Sat</span><span class="arrow">→</span><span class="stage">True Peak Limiter</span>
+    </div>
+    <ul class="chain">
+      <li><b>Input Trim</b> gets your levels in the ballpark and sets the plugin up to succeed.</li>
+      <li><b>The AGC</b> drives long-term loudness and absorbs erratic swings like a champ — and it tells dialog from music, so a presenter sits where listeners expect instead of punching over the bed (that's the Dialog Bias knob).</li>
+      <li><b>Vari Comp</b> adapts on the fly to keep the punch while it smooths the mix, vari-mu style.</li>
+      <li><b>Vari Sat</b> blends in subtle tube saturation so the low end still pops on phones, laptops, and car dashboards.</li>
+      <li><b>The true-peak limiter</b> is the black knight at the end. Loud snare hits, presenters clapping into their lavs, dropped mics — no clip shall pass.</li>
     </ul>
-    <p>Asymmetric on purpose: the low side has twice the angular resolution of the high side, because that's where the work happens.</p>
+    <p style="max-width:62ch;">Loudness measured to <em>ITU-R BS.1770-4</em>. True-peak caught with <em>Annex 2 inter-sample detection</em>. Real standards, not vibes.</p>
   </div>
-</div>
+</section>
 
-<div class="control teal">
-  <div class="label">
-    <div class="name">AGC</div>
-    <div class="range">teal up / coral down</div>
+<!-- ============================ WHERE IT FITS ============================ -->
+<section>
+  <div class="wrap">
+    <p class="sec-num">— Where it fits</p>
+    <h2>One bus, every kind of show</h2>
+    <p class="sec-lede">Anywhere a single stream bus has to balance presenters, music, and unpredictable transitions for a listener who isn't in the room.</p>
+    <div class="cases">
+      <div class="chip"><span>◆</span>Church services</div>
+      <div class="chip"><span>◆</span>Corporate keynotes &amp; conferences</div>
+      <div class="chip"><span>◆</span>Sports broadcasts</div>
+      <div class="chip"><span>◆</span>Large-format productions</div>
+      <div class="chip"><span>◆</span>Festival &amp; concert streams</div>
+      <div class="chip"><span>◆</span>Podcast &amp; sermon dialog buses</div>
+    </div>
   </div>
-  <div class="body">
-    <p>Live loudness gain. Boost zone (above target) and cut zone (below target) are outlined; fill grows toward the actual amount being applied.</p>
+</section>
+
+<!-- ============================ FEATURES [01] ============================ -->
+<section id="features">
+  <div class="wrap">
+    <p class="sec-num">[ 01 ] &nbsp; Features</p>
+    <h2>Built to disappear</h2>
+    <p class="sec-lede">Every control earns its place. Open it, set one knob, and let it work — or open the hood and tune all five stages.</p>
+    <div class="grid">
+      <div class="cell teal">
+        <h3>One Knob mode</h3>
+        <p>Boots with everything but Input Trim parked at factory defaults and hidden, and the right side becomes a live Gain Activity trace. Short coral dips = the AGC catching loud moments, brief sage lifts = it pulling up quiet ones, a long flat line = the trim's right and the chain is happy. Land the one knob and walk away.</p>
+      </div>
+      <div class="cell sage">
+        <h3>Dialog Bias</h3>
+        <p>The detector hears spoken word and lowers the effective target so a presenter sits where listeners expect — usually ~7 LU under a full chorus or a big video roll — instead of perceptually shouting over the bed.</p>
+      </div>
+      <div class="cell coral">
+        <h3>Vari Vibe</h3>
+        <p>A coupled compressor and saturator that shift together between a music character and a dialog character based on what the leveler hears. Punch on the chorus, presence on the voice.</p>
+      </div>
+      <div class="cell coral">
+        <h3>True-peak safety</h3>
+        <p>A brickwall ceiling measured in true peak, not just sample peak. Whatever the chain doesn't catch, this does — your stream never clips.</p>
+      </div>
+      <div class="cell tan">
+        <h3>Presets that mean something</h3>
+        <p>Start Here, Broadcast −24 Dialnorm, Safe Corporate Records, LOUD AND PROUD, and Andy's Dialog Bus. Real starting points for real shows, plus your own saved as plain shareable files.</p>
+      </div>
+      <div class="cell teal">
+        <h3>Show-mode Lock</h3>
+        <p>One click freezes every control so a bumped knob can't take down a live feed. Unlock when the show's over. Bypass is bit-perfect dry, and an expired build always passes audio through — the stream never goes silent.</p>
+      </div>
+    </div>
   </div>
-</div>
+</section>
 
-<div class="control teal">
-  <div class="label">
-    <div class="name">DBIAS</div>
-    <div class="range">0 to 10 LU</div>
+<!-- ============================ ORIGIN [02] ============================ -->
+<section>
+  <div class="wrap">
+    <p class="sec-num">[ 02 ] &nbsp; Where it started</p>
+    <h2>Eight years on the desk, one recurring problem</h2>
+    <div class="origin">
+      <p>I'm a live audio engineer. I mix corporate shows, design systems for churches and theaters, and teach the craft on YouTube. And for years the same thing nagged me: the mix in the room sounded great, and the stream feed was an afterthought riding on hope.</p>
+      <p>The listener at home isn't in the room. They don't feel the sub or hear the space. Dialog gets lost under the music, the music clips when the band kicks in, and you can't ride the stream bus by hand because you're busy mixing the actual show. I wanted a tool that does what an experienced engineer would do to that feed — automatically, transparently, all night.</p>
+      <p>So I built one. Bumper-bowling for the feed: it keeps things off the edges without taking the life out of your mix. That's Livestream Leveler.</p>
+      <p class="sig">— mkc</p>
+    </div>
   </div>
-  <div class="body">
-    <p>Current dialog-bias amount. Stays at 0 on music, rises into dialog content.</p>
+</section>
+
+<!-- ============================ TESTIMONIALS [03] ============================
+     PLACEHOLDER COPY (lorem ipsum). Swap in real beta-tester quotes before launch. -->
+<section>
+  <div class="wrap">
+    <p class="sec-num">[ 03 ] &nbsp; What engineers are saying</p>
+    <h2>From the beta desk</h2>
+    <p class="sec-lede">Placeholder quotes — real beta feedback drops in here before launch.</p>
+    <div class="grid">
+      <div class="cell">
+        <p class="q">"Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua."</p>
+        <p class="who">— <b>Lorem Ipsum</b>, FOH Engineer</p>
+      </div>
+      <div class="cell">
+        <p class="q">"Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat."</p>
+        <p class="who">— <b>Dolor Sit</b>, Broadcast Mixer</p>
+      </div>
+      <div class="cell">
+        <p class="q">"Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur."</p>
+        <p class="who">— <b>Amet Consectetur</b>, Worship Tech Director</p>
+      </div>
+      <div class="cell">
+        <p class="q">"Excepteur sint occaecat cupidatat non proident, sunt in culpa qui officia deserunt mollit anim id est laborum."</p>
+        <p class="who">— <b>Adipiscing Elit</b>, Production Manager</p>
+      </div>
+      <div class="cell">
+        <p class="q">"Sed ut perspiciatis unde omnis iste natus error sit voluptatem accusantium doloremque laudantium, totam rem aperiam."</p>
+        <p class="who">— <b>Tempor Labore</b>, A1 Mixer</p>
+      </div>
+      <div class="cell">
+        <p class="q">"Nemo enim ipsam voluptatem quia voluptas sit aspernatur aut odit aut fugit, sed quia consequuntur magni dolores."</p>
+        <p class="who">— <b>Magna Aliqua</b>, Streaming Engineer</p>
+      </div>
+    </div>
   </div>
-</div>
+</section>
 
-<div class="control coral">
-  <div class="label">
-    <div class="name">LIM</div>
-    <div class="range">0 to 12 dB</div>
+<!-- ============================ PRICING [04] ============================ -->
+<section id="pricing">
+  <div class="wrap" style="text-align:center;">
+    <p class="sec-num">[ 04 ] &nbsp; Pricing</p>
+    <h2 style="margin-left:auto;margin-right:auto;">Try it free, license it once</h2>
+    <p class="sec-lede" style="margin-left:auto;margin-right:auto;">Open the plugin and run the full chain for 30 minutes per session — no key, no card. License when you're ready; the key is yours to keep.</p>
+    <div class="price-card">
+      <div class="name">Livestream Leveler</div>
+      <div class="price">$147<span class="unit"> one-time</span></div>
+      <p class="note">Perpetual license · free updates · two machines</p>
+      <ul>
+        <li>AU, VST3 &amp; Standalone — macOS &amp; Windows</li>
+        <li>Two machine activations, offline supported</li>
+        <li>Factory presets + unlimited user presets</li>
+        <li>One Knob mode &amp; full editor</li>
+        <li>True-peak limiting to BS.1770-4</li>
+        <li>No subscription, no expiration</li>
+      </ul>
+      <a class="btn btn-primary" href="mailto:michael@producedbymkc.com?subject=Livestream%20Leveler">Get Livestream Leveler</a>
+    </div>
   </div>
-  <div class="body">
-    <p>True-peak limiter gain reduction. If this is constantly active, lower Target LUFS, pull Vari Comp down, or raise the True Peak ceiling — whichever fits the source.</p>
+</section>
+
+<!-- ============================ FINAL CTA ============================ -->
+<section class="final">
+  <div class="wrap">
+    <h2>Put it on your stream bus</h2>
+    <p class="sec-lede">Set one knob, lock the panel, and go mix the show. The feed takes care of itself.</p>
+    <div class="cta-row" style="justify-content:center;">
+      <a class="btn btn-primary" href="#pricing">Get the demo</a>
+      <a class="btn btn-ghost" href="manual.html">Read the manual</a>
+    </div>
   </div>
-</div>
+</section>
 
-<div class="control tan">
-  <div class="label">
-    <div class="name">PEAK</div>
-    <div class="range">−24 to 0 dBFS</div>
-  </div>
-  <div class="body">
-    <p>Output sample peak with hold. Coral if it crosses 0 dBFS — should never happen since the limiter sits in front, but worth watching.</p>
-  </div>
-</div>
-
-<div class="control">
-  <div class="label">
-    <div class="name">M / S readouts</div>
-    <div class="range">−inf to 0 LUFS</div>
-  </div>
-  <div class="body">
-    <p>The two big numbers below the meters. <strong>MOMENTARY</strong> is 400 ms — fast, for catching how loud a moment feels. <strong>SHORT TERM</strong> is 3 s — operator reference, what the LUFS bar is showing.</p>
-  </div>
-</div>
-
-<div class="control">
-  <div class="label">
-    <div class="name">AGC sparkline</div>
-    <div class="range">8 s of history</div>
-  </div>
-  <div class="body">
-    <p>The horizontal chart in the AGC panel's empty area shows the last 8 s of leveler GR — coral columns descending below the centre line for cut moments, sage columns rising above for boost. End caps frame the full GR range. Quick visual answer to "what has the AGC been doing for the last few seconds."</p>
-  </div>
-</div>
-
-<h2><span class="accent"></span>Header buttons</h2>
-
-<div class="control coral">
-  <div class="label">
-    <div class="name">BYPASS</div>
-  </div>
-  <div class="body">
-    <p>Toggles processing. The chain keeps running internally so detectors stay warm and the bypass crossfade doesn't pop on toggle. Output is bit-perfect dry when bypassed.</p>
-  </div>
-</div>
-
-<div class="control teal">
-  <div class="label">
-    <div class="name">LOCK / Show Mode</div>
-  </div>
-  <div class="body">
-    <p>New in v0.7.5. Click to lock every interactive control on the panel — knobs, both pills, Bypass, the preset selector. Engaged state shows a teal-filled <code>LOCKED</code> pill; controls dim to ~55 % alpha and stop responding to mouse. Marker drags on the LUFS meter (TRGT, GATE) are gated too.</p>
-    <p>Use it during a live show to prevent accidental bumps. Click again to release. State is editor-local and resets when you reopen the plugin — start each session unlocked, re-engage when the show goes live.</p>
-  </div>
-</div>
-
-<div class="control">
-  <div class="label">
-    <div class="name">Preset selector</div>
-  </div>
-  <div class="body">
-    <p>Dropdown anchored just left of the mkc logo in the header. <em>New in v0.7.6:</em> the real factory bank ships — <code>Start Here</code>, <code>Andy's Dialog Bus</code>, <code>Broadcast -24 Dialnorm</code>, and <code>LOUD AND PROUD</code>. The menu also exposes <strong>Save As…</strong>, <strong>Rename…</strong>, and <strong>Delete</strong> for user presets, plus a <em>Reveal User Presets Folder</em> shortcut. User presets live at <code>~/Library/Audio/Presets/Michael Curtis/Livestream Leveler/</code> as plain <code>.preset</code> XML files (so you can share them with colleagues by attaching the file to an email).</p>
-    <p><em>Updated in v0.7.7:</em> the bar is now visible in One Knob mode too, but greyed out and non-clickable — it reads <code>Start Here</code> to confirm "you're on factory defaults" without offering a swap that would break the mode's promise. Toggle One Knob off to switch presets.</p>
-  </div>
-</div>
-
-<h2><span class="accent"></span>Activation, expiration, and reporting bugs</h2>
-
-<p><strong>Activation is per machine.</strong> Once you enter your key, every plugin instance and every project picks it up automatically — stored at <code>~/Library/Application Support/StreamLeveler/license.key</code>. Your existing <code>SLVL-…</code> beta keys keep working in v0.7.13.</p>
-
-<p><strong>Beta builds expire.</strong> When the deadline passes you'll see an "expired" overlay and audio will pass through unprocessed — the plugin will never go silent on a live stream feed. I'll send a new build before each expiry.</p>
-
-<p><strong>Demo mode (new in v0.7.6, refined in v0.7.8–9).</strong> If the plugin is opened without a key, it runs the full chain for 30 minutes per session (a coral <code>DEMO / MM:SS REMAINING</code> readout appears under the title), then reverts to passthrough until activated. Inside that window a pulsing <strong>ACTIVATE</strong> pill rides the AGC banner — click it any time to jump to the activation overlay early. Live feeds stay alive either way; unactivated demo users just stop getting the leveler's processing after the timer expires.</p>
-
-<p><strong>About v1.0 licensing.</strong> A second key format (<code>MKCL-…</code>, asymmetric RSA-signed, no expiration) is staged in this build for the public launch. It doesn't affect beta testers — keep using your <code>SLVL-…</code> key. The paid-key plumbing is sitting dormant until launch.</p>
-
-<p><strong>Found something weird?</strong> Email <a href="mailto:michael@producedbymkc.com">michael@producedbymkc.com</a> with:</p>
-<ul>
-  <li>Host (DAW + version + macOS version)</li>
-  <li>What the chain looked like before / after</li>
-  <li>A short audio example if you can capture one</li>
-</ul>
-
-<h2><span class="accent"></span>Acknowledgments</h2>
-
-<p>Vari Comp's envelope smoothing and vari-mu release behaviour, and Vari Sat's oversampled saturation skeleton and asymmetric shaper, are adapted from Chris Johnson's <a href="https://github.com/airwindows/airwindows">Airwindows</a> plugin collection — specifically <em>ButterComp2</em>, <em>Pressure6</em>, <em>Density2</em>, and <em>Tube2</em>. Chris open-sources decades of DSP work under the MIT License; if you mix audio for a living and you've benefited from his code or his videos, <strong><a href="https://www.patreon.com/airwindows">support him on Patreon</a></strong>. Full attribution lives in the plugin's <code>LICENSE</code> file.</p>
-
+<!-- ============================ FOOTER ============================ -->
 <footer>
-  <p>Livestream Leveler — closed beta. Don't share builds or keys outside the beta group.</p>
-  <p>© 2026 Michael Curtis · <a href="https://producedbymkc.com">producedbymkc.com</a></p>
+  <div class="wrap">
+    <div class="foot-grid">
+      <div>
+        <p class="brand">Livestream Leveler <span class="mkc">· mkc</span></p>
+        <p class="small">Bumper-bowling for stream feeds. Built by a working live audio engineer.</p>
+      </div>
+      <div>
+        <h4>Product</h4>
+        <ul>
+          <li><a href="#features">Features</a></li>
+          <li><a href="#how">How it works</a></li>
+          <li><a href="#pricing">Pricing</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Docs</h4>
+        <ul>
+          <li><a href="manual.html">Manual</a></li>
+          <li><a href="manual.html#install">Install &amp; activate</a></li>
+          <li><a href="manual.html#specifications">Specifications</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>More</h4>
+        <ul>
+          <li><a href="https://producedbymkc.com">producedbymkc.com</a></li>
+          <li><a href="https://www.youtube.com/channel/UCrJ_l4YMvsCXGkAwhOjLZdQ">YouTube</a></li>
+          <li><a href="mailto:michael@producedbymkc.com">Support</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="foot-legal">
+      <span>© 2026 Michael Curtis. All rights reserved.</span>
+      <span>Made for engineers who'd rather mix the room.</span>
+    </div>
+  </div>
 </footer>
 
-</main>
 </body>
 </html>
