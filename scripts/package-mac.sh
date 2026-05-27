@@ -274,4 +274,6 @@ echo "Output:"
 echo "  $FINAL_PKG"
 [[ "$MAKE_DMG" == "1" ]] && echo "  $FINAL_DMG"
 echo
-[[ -z "$DEVELOPER_ID_APP" ]] && echo "  (ad-hoc signed — for local testing only)"
+if [[ -z "$DEVELOPER_ID_APP" ]]; then
+    echo "  (ad-hoc signed — for local testing only)"
+fi
