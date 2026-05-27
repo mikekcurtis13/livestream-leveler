@@ -68,7 +68,7 @@ While you mix FOH, Livestream Leveler helps you wrangle:
 
 ## Install & activate
 
-1. Run the installer from the `.dmg` (macOS) or `.exe` (Windows). AU and VST3 land in the standard system locations; a Standalone app installs to `/Applications` (or `Program Files`).
+1. Run the installer from the `.dmg` (macOS) — AU and VST3 land in the standard system locations and the Standalone app installs to `/Applications`. On Windows, drop the `.vst3` into your VST3 folder.
 2. Restart your DAW or rescan plugins. Livestream Leveler shows up under **Michael Curtis**.
 3. On first launch, an activation overlay appears. Paste the license key from your purchase email (`MKCL-…`) and hit Enter. Activation sticks per machine across every plugin instance and project.
 4. The plugin boots in **One Knob mode** — only Input Trim is shown, every other knob is parked at factory defaults under the hood, and the right side is a big Gain Activity spark trace so you can see what the AGC is doing. Toggle the **ONE KNOB** pill in the header any time to reveal the full control set.
