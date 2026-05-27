@@ -665,7 +665,29 @@ public:
                                             * std::max ({ 1.0f - scoreEnv,
                                                           1.0f - centerGate,
                                                           1.0f - crestFactor });
-                const float effDepth      = params.depth * (1.0f - 0.95f * bedness);
+
+                // Dialog ride: in a confirmed dialog section with voice
+                // sounding right now, pull at FULL depth toward effTarget
+                // regardless of Pull. Pull governs the band/music ride; dialog
+                // adherence to its target (already lowered by DBIAS, and by
+                // the sparseness handling for intimate content) must not be
+                // throttled by it — at Pull < 1 a board-level pastor or prayer
+                // otherwise undershoots its own target by the Pull deficit
+                // (e.g. 30 % short at Pull 0.7). Gated identically to the
+                // dialog floor below, so music — which never enters a dialog
+                // section — keeps the user's Pull setting and its dynamics.
+                const bool  dialogRide    = (dialogSectionActive && scoreEnv >= sectionVoiceActive);
+                const float rideDepth     = dialogRide ? 1.0f : params.depth;
+                // On confirmed dialog, ease the bedness throttle to ~half
+                // (0.50 vs the 0.95 music keeps). Voice over a music bed (a
+                // prayer with pads) reads low-crest, so bedness would otherwise
+                // hold its ride back and the intimate prayer lands ~2 LU under
+                // the projected dialog. Partial relief lifts it a hair (~1 LU)
+                // without the full bypass, which slammed it into the boost
+                // ceiling. Tuned on the Mosaic FOH-offset render. Music keeps
+                // full bedness — it never enters a dialog section.
+                const float bednessCoef   = dialogRide ? 0.50f : 0.95f;
+                const float effDepth      = rideDepth * (1.0f - bednessCoef * bedness);
 
                 // Comfort-band depth reduction (v0.5.4, scoreEnv-gated in
                 // v0.5.5): when program sits within ~10 dB of effTarget in
