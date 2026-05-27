@@ -409,6 +409,13 @@ public:
                 // median 0.27, p75 0.34. So mod is the only lever, and the
                 // floor must sit above music p75. Dry voice mod p25 ≈ 0.40,
                 // median ≈ 0.50, so we still saturate on real dialog.
+                // Speech-band fraction of the in-band + out-of-band energy.
+                // Voice ~0.85+; a music bed pulls it down (vocal-forward music
+                // ~0.6-0.75). Computed here, ahead of its use as the score's
+                // music gate below, because the section transition timing now
+                // keys off whether a music bed is actually present right now.
+                const float speechFrac = bpMs / std::max (bpMs + subMs + hiMs, 1.0e-12f);
+
                 // Update "recent program is music" memory: audio present
                 // (above silence gate) AND mod sits at music levels (< 0.20).
                 // EMA grows during music, decays during voice or silence.
@@ -425,7 +432,17 @@ public:
                 constexpr float modEngage  = 0.35f;
                 constexpr float modRelease = 0.28f;
                 constexpr float modHigh    = 0.45f;
-                const float engageHoldSec  = 0.5f + 12.0f * musicCtx;
+                // The long, music-context-scaled hold stops a song's vocal
+                // drop from masquerading as dialog — but it only matters while
+                // a music bed is actually present. At a real song→speech
+                // handoff the band stops (speechFrac jumps to 0.88+), so there
+                // is no music to mistake the voice for: collapse the hold to
+                // the fast base and engage promptly. Without this, post-song
+                // announcements sat ~12 s too quiet before being recognized as
+                // dialog. A solo-vocal song intro keeps a bed (speechFrac
+                // ~0.80, acoustic/pad out-of-band) so it stays on the slow hold.
+                const float bedPresent     = std::clamp ((0.88f - speechFrac) / (0.88f - 0.78f), 0.0f, 1.0f);
+                const float engageHoldSec  = 0.5f + 12.0f * musicCtx * bedPresent;
                 const int   engageHoldSamps = (int) (sr * engageHoldSec);
                 if (modActive)
                 {
@@ -455,7 +472,6 @@ public:
                 // out-of-band sum. Voice ~0.85+; vocal-forward music ~0.70.
                 constexpr float speechFracLow  = 0.55f;
                 constexpr float speechFracHigh = 0.75f;
-                const float speechFrac = bpMs / std::max (bpMs + subMs + hiMs, 1.0e-12f);
                 const float musicGate  = std::clamp ((speechFrac - speechFracLow)
                                                       / (speechFracHigh - speechFracLow), 0.0f, 1.0f);
 
@@ -523,12 +539,23 @@ public:
                 const int sectionReleaseHoldSamps = (int)(sr * 20.0);  // 20 s without voice → exit
                 if (dialogSectionActive)
                 {
-                    if (scoreEnv >= sectionReleaseScore)
+                    // Band-onset early release: a loud, music-spectral passage
+                    // (speechFrac collapsed below dialog levels, well above the
+                    // silence floor) means the band has come back in. End the
+                    // section in ~0.75 s instead of coasting the 20 s release
+                    // over a song start — that long hold froze the AGC at the
+                    // prior speech's boost and over-lifted the song's quiet
+                    // opening (the prechorus inversion). A prayer pause is quiet
+                    // pads (lufs low), so the loudness guard keeps it holding.
+                    const bool bandOnset   = (speechFrac < 0.78f) && (lufs > -25.0f);
+                    const int  releaseHold = bandOnset ? (int) (sr * 0.75)
+                                                       : sectionReleaseHoldSamps;
+                    if (scoreEnv >= sectionReleaseScore && ! bandOnset)
                         sectionDecaySamps = 0;
                     else
                     {
                         ++sectionDecaySamps;
-                        if (sectionDecaySamps >= sectionReleaseHoldSamps)
+                        if (sectionDecaySamps >= releaseHold)
                         {
                             dialogSectionActive = false;
                             sectionDecaySamps   = 0;

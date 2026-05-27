@@ -208,10 +208,12 @@ def main():
             if sFr[i] > 0.75: collapsed = True
 
         if not gated and not collapsed:
+            speechFrac = bpD[i] / max(bpD[i] + subD[i] + hiD[i], 1e-12)
             looksMusic = mAvg[i] < 0.20
             musicCtx = musicCtxCoefS * musicCtx + (1 - musicCtxCoefS) * (1.0 if looksMusic else 0.0)
 
-            engageHoldSteps = int((0.5 + 12.0 * musicCtx) / step_s)
+            bedPresent = np.clip((0.88 - speechFrac) / (0.88 - 0.78), 0.0, 1.0)
+            engageHoldSteps = int((0.5 + 12.0 * musicCtx * bedPresent) / step_s)
             if modActive:
                 if mAvg[i] < 0.28: modActive = False; modAboveSteps = 0
             else:
@@ -224,7 +226,6 @@ def main():
             modFloor = 0.28 if modActive else 0.35
             modNorm = np.clip((mAvg[i] - modFloor) / (0.45 - modFloor), 0.0, 1.0) if modActive else 0.0
 
-            speechFrac = bpD[i] / max(bpD[i] + subD[i] + hiD[i], 1e-12)
             musicGate = np.clip((speechFrac - 0.55) / (0.75 - 0.55), 0.0, 1.0)
             centerDom = MbpD[i] / max(MbpD[i] + SbpD[i], 1e-12)
             centerGate = np.clip((centerDom - 0.85) / (0.95 - 0.85), 0.0, 1.0)
@@ -239,10 +240,12 @@ def main():
             else: scoreEnv = scoreRelCoefS * scoreEnv + (1 - scoreRelCoefS) * rawScore
 
             if section:
-                if scoreEnv >= 0.25: secDecay = 0
+                bandOnset = (speechFrac < 0.78) and (luD[i] > -25.0)
+                relHold = int(0.75 / step_s) if bandOnset else secReleaseSteps
+                if scoreEnv >= 0.25 and not bandOnset: secDecay = 0
                 else:
                     secDecay += 1
-                    if secDecay >= secReleaseSteps: section = False; secDecay = 0
+                    if secDecay >= relHold: section = False; secDecay = 0
             else:
                 if scoreEnv >= 0.55:
                     secEngage += 1
