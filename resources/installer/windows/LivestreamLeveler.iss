@@ -1,0 +1,59 @@
+#define MyAppName "Livestream Leveler"
+
+#ifndef MyAppVersion
+#define MyAppVersion "0.0.0"
+#endif
+
+#ifndef SourceStandaloneExe
+#define SourceStandaloneExe "..\..\..\stage-standalone\Livestream Leveler.exe"
+#endif
+
+#ifndef SourceVst3Dir
+#define SourceVst3Dir "..\..\..\stage\Livestream Leveler.vst3"
+#endif
+
+#ifndef OutputDir
+#define OutputDir "..\..\..\installer-output"
+#endif
+
+[Setup]
+AppId={{F66A1AFF-A52B-4905-B6DB-D4AE5B5AFDAE}
+AppName={#MyAppName}
+AppVersion={#MyAppVersion}
+AppPublisher=Michael Curtis
+AppPublisherURL=https://michaelcurtis.pro
+AppSupportURL=https://michaelcurtis.pro
+AppUpdatesURL=https://michaelcurtis.pro
+DefaultDirName={autopf}\Livestream Leveler
+DefaultGroupName=Livestream Leveler
+DisableProgramGroupPage=yes
+LicenseFile=..\LICENSE.txt
+OutputDir={#OutputDir}
+OutputBaseFilename=LivestreamLeveler-{#MyAppVersion}-windows-setup
+Compression=lzma
+SolidCompression=yes
+WizardStyle=modern
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+PrivilegesRequired=admin
+UninstallDisplayIcon={app}\Livestream Leveler.exe
+
+[Languages]
+Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+
+[InstallDelete]
+Type: filesandordirs; Name: "{commoncf}\VST3\Livestream Leveler.vst3"
+
+[Files]
+Source: "{#SourceStandaloneExe}"; DestDir: "{app}"; DestName: "Livestream Leveler.exe"; Flags: ignoreversion
+Source: "{#SourceVst3Dir}\*"; DestDir: "{commoncf}\VST3\Livestream Leveler.vst3"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[Icons]
+Name: "{group}\Livestream Leveler"; Filename: "{app}\Livestream Leveler.exe"
+Name: "{autodesktop}\Livestream Leveler"; Filename: "{app}\Livestream Leveler.exe"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\Livestream Leveler.exe"; Description: "{cm:LaunchProgram,Livestream Leveler}"; Flags: nowait postinstall skipifsilent

@@ -348,10 +348,11 @@ A later cleanup removed the remaining app-source JUCE deprecation warnings:
 1. **Windows standalone `.exe` investigation**
 
    Current CMake already requests `VST3 Standalone` on non-Apple platforms, and
-   the Windows workflow now builds/uploads the standalone `.exe` beside the VST3
-   and attaches both zips to tagged releases. Download the artifact from a
-   Windows run and verify the `.exe` launches, activates, and sees audio
-   devices. Longer-term question: zipped `.exe` vs installer/signing path.
+   the Windows workflow now builds/uploads the standalone `.exe` beside the VST3.
+   The standalone has launched successfully on Windows. The workflow now also
+   builds an unsigned Inno Setup installer that installs both the standalone app
+   and VST3 bundle; next verification is to run that installer on Windows and
+   confirm activation plus audio-device behavior.
 
 2. **Vari Sat program-dependent drive**
 

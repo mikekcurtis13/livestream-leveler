@@ -53,10 +53,12 @@ standalone support, but the release flow only packages macOS bundles
 and the prior Windows beta appears to have shipped VST3-only.
 
 **Status:** CI now builds `StreamLeveler_Standalone`, uploads a
-`windows-standalone` artifact, and attaches a standalone zip to tagged
-GitHub Releases alongside the VST3 zip. Next check is to download the
-artifact from a Windows run and verify the `.exe` launches, activates,
-and sees audio devices.
+`windows-standalone` artifact, builds a combined Windows installer, and
+attaches the installer plus standalone/VST3 zips to tagged GitHub
+Releases. The standalone `.exe` has launched successfully on a Windows
+machine. Next check is to verify the installer writes both the app and
+VST3 bundle to the expected Windows locations, then test activation and
+audio-device behavior from the installed app.
 
 **Questions to answer later:**
 - Do we need a Windows-specific icon/resource path beyond
@@ -64,13 +66,14 @@ and sees audio devices.
 - Where should user-facing activation/license state live on Windows,
   and does the current JUCE `userApplicationDataDirectory` path match
   the manual?
-- Is zipped `.exe` good enough for beta testers, or should the next
-  release grow an installer/signing path?
+- Confirm whether the installer should be the primary beta handoff, with
+  the raw standalone/VST3 zips kept as fallback artifacts.
+- Add Windows code-signing once the unsigned installer flow is proven.
 - Should cross-compiling from macOS be avoided in favor of a native
   Windows or CI build machine?
 
-**Fix size:** CI build/upload path added; packaging/signing remains
-future work if needed.
+**Fix size:** CI build/upload path and unsigned installer added; signing
+remains future work.
 
 ## 3. Vari Sat — make saturation drive program-dependent
 

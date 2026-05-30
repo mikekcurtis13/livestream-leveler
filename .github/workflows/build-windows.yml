@@ -95,13 +95,75 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Ensure Inno Setup
+        shell: pwsh
+        run: |
+          if (Get-Command ISCC.exe -ErrorAction SilentlyContinue) {
+            Write-Host "Inno Setup compiler already available."
+            exit 0
+          }
+
+          choco install innosetup --no-progress -y
+
+          $candidatePaths = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6",
+            "${env:ProgramFiles}\Inno Setup 6"
+          )
+
+          foreach ($path in $candidatePaths) {
+            $compiler = Join-Path $path "ISCC.exe"
+            if (Test-Path $compiler) {
+              Add-Content -Path $env:GITHUB_PATH -Value $path
+              $env:PATH = "$path;$env:PATH"
+              Write-Host "Found Inno Setup compiler: $compiler"
+              break
+            }
+          }
+
+          if (-not (Get-Command ISCC.exe -ErrorAction SilentlyContinue)) {
+            throw "Inno Setup compiler was not found after installation."
+          }
+
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path installer-output -Force | Out-Null
+
+          $version = "${{ steps.version.outputs.version }}"
+          $standalone = (Resolve-Path "stage-standalone/Livestream Leveler.exe").Path
+          $vst3 = (Resolve-Path "stage/Livestream Leveler.vst3").Path
+          $output = (Resolve-Path "installer-output").Path
+
+          ISCC.exe "resources\installer\windows\LivestreamLeveler.iss" `
+            "/DMyAppVersion=$version" `
+            "/DSourceStandaloneExe=$standalone" `
+            "/DSourceVst3Dir=$vst3" `
+            "/DOutputDir=$output"
+
+          $installer = "installer-output/LivestreamLeveler-$version-windows-setup.exe"
+          if (-not (Test-Path $installer)) {
+            Get-ChildItem -Path installer-output -Recurse | Select-Object FullName, Length
+            throw "Installer not found at $installer"
+          }
+
+          Get-ChildItem -Path installer-output -Recurse | Select-Object FullName, Length
+          Get-FileHash -Algorithm SHA256 $installer | Format-List
+
+      - name: Upload Installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LivestreamLeveler-${{ steps.version.outputs.version }}-windows-installer
+          path: installer-output/*.exe
+          if-no-files-found: error
+          retention-days: 30
+
       # ── Release flow (tag pushes only) ─────────────────────────────
       # On any v* tag we zip the Windows VST3 and Standalone artifacts
-      # and attach them to a GitHub Release named after the tag, marked
-      # as prerelease while the product is in beta. Auto-generates
-      # release notes from commits since the previous tag. Testers get
-      # stable download URLs instead of having to dig through Actions
-      # run artifacts.
+      # and attach them, plus the combined Windows installer, to a
+      # GitHub Release named after the tag, marked as prerelease while
+      # the product is in beta. Auto-generates release notes from commits
+      # since the previous tag. Testers get stable download URLs instead
+      # of having to dig through Actions run artifacts.
 
       - name: Zip VST3 bundle for release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -127,6 +189,7 @@ jobs:
           files: |
             LivestreamLeveler-${{ steps.version.outputs.version }}-windows-vst3.zip
             LivestreamLeveler-${{ steps.version.outputs.version }}-windows-standalone.zip
+            installer-output/LivestreamLeveler-${{ steps.version.outputs.version }}-windows-setup.exe
           draft: false
           prerelease: true
           generate_release_notes: true
