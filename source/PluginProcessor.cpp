@@ -442,6 +442,7 @@ LivestreamLevelerProcessor::createLayout()
 void LivestreamLevelerProcessor::prepareToPlay (double sampleRate, int blockSize)
 {
     leveler.prepare (sampleRate, 2);
+    flatness.prepare (sampleRate);
     vari   .prepare (sampleRate, 2);
     variSat.prepare (sampleRate, 2);
     limiter.prepare (sampleRate, 2, blockSize);
@@ -657,6 +658,9 @@ void LivestreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buff
     // Long-term loudness AGC drives toward the LUFS target. Dialog Bias inside
     // the AGC lowers the effective target on high-crest content (voice) so the
     // pastor doesn't perceptually punch above the band at the same LUFS.
+    // Feed the AGC its harmonicity gate first: spectral flatness of the same
+    // pre-gain input, so a solo tonal instrument (flute) doesn't read as voice.
+    leveler.setSpectralFlatness (flatness.process (io, numSamples));
     const float lvlGr = leveler.process (io, numSamples);
     levelerGrDb.store (lvlGr, std::memory_order_relaxed);
     dialogBiasDb.store (leveler.getLastBiasDb(), std::memory_order_relaxed);

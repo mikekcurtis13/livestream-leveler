@@ -111,6 +111,8 @@ def main():
     modVarCoef  = np.exp(-1.0 / (sr * 0.250))
     modAvgCoef  = np.exp(-1.0 / (sr * 0.300))
     subFracSlowCoef = np.exp(-1.0 / (sr * 1.5))
+    hfCrestRelCoef  = np.exp(-1.0 / (sr * 1.0))   # >4k peak release (~1 s)
+    hfMeanCoef      = np.exp(-1.0 / (sr * 1.0))   # >4k mean (~1 s)
 
     # --- K-weighting per channel ---
     sos = kweight_sos(sr)
@@ -155,6 +157,22 @@ def main():
     subMs = ema(subMsInst, bandMsCoef)
     hiMs  = ema(hiMsInst,  bandMsCoef)
 
+    # --- harmonicity gate inputs (v0.8.5) ---
+    # HF (>4 kHz) consonant-burst crest: fast env of |sum hf|, then a 1 s mean.
+    # (Instant-attack/1 s-release peak runs sequentially in the loop below.)
+    hfAbs = np.zeros(len(x))
+    for c in range(nch):
+        hfAbs += np.abs(onepole_hp(x[:, c], hfHpCoef))
+    hfEnvFast = ema(hfAbs, envFastCoef)
+    hfMeanEnv = ema(hfEnvFast, hfMeanCoef)
+    # Spectral flatness (500-4k), per STFT frame, EMA ~1.5 s, mapped to samples.
+    # Matches source/dsp/SpectralFlatness.h (2048 Hann, 50% overlap).
+    fF, tF, ZF = signal.stft(x.mean(axis=1), fs=sr, nperseg=2048, noverlap=1024)
+    PbF = np.abs(ZF[(fF >= 500) & (fF <= 4000), :]) ** 2 + 1e-20
+    flatFrame = np.exp(np.mean(np.log(PbF), axis=0)) / np.mean(PbF, axis=0)
+    flatEma   = ema(flatFrame, np.exp(-(1024.0 / sr) / 1.5))
+    flatness  = np.interp(np.arange(len(x)) / sr, tF, flatEma)
+
     subFracInst = subMs / np.maximum(subMs + bpMs + hiMs, 1e-12)
     subFracSlow = ema(subFracInst, subFracSlowCoef)
 
@@ -172,9 +190,12 @@ def main():
     bpD, subD, hiD = bpMs[idx], subMs[idx], hiMs[idx]
     MbpD, SbpD = MbpMs[idx], SbpMs[idx]
     luD = lufs[idx]
+    flatD, hfEnvD, hfMeanD = flatness[idx], hfEnvFast[idx], hfMeanEnv[idx]
 
     musicCtxCoefS  = np.exp(-step_s / 30.0)
     scoreRelCoefS  = np.exp(-step_s / 1.5)
+    hfPeakRelS     = np.exp(-step_s / 1.0)
+    harmGateCoefS  = np.exp(-step_s / 0.4)
 
     GATE_LUFS, GATE_HYST = -45.0, 3.0
     holdSteps = int(0.250 / step_s)
@@ -187,14 +208,19 @@ def main():
     modActive = False; modAboveSteps = 0
     scoreEnv = 0.0
     section = False; secEngage = 0; secDecay = 0
+    hfPeak = 1e-6; harmGate = 1.0
 
     n = len(idx)
     out_section = np.zeros(n, bool)
     out_score   = np.zeros(n)
     out_sf      = np.zeros(n)
     out_cd      = np.zeros(n)
+    out_gate    = np.zeros(n)
 
     for i in range(n):
+        # HF peak follower (instant attack, ~1 s release) — runs every sample
+        # in the plugin, independent of the gate, so the crest stays warm.
+        hfPeak = hfEnvD[i] if hfEnvD[i] > hfPeak else hfPeakRelS * hfPeak
         gl = gL[i]
         if gated:
             if gatedSteps < holdSteps: gatedSteps += 1
@@ -231,7 +257,14 @@ def main():
             centerGate = np.clip((centerDom - 0.85) / (0.95 - 0.85), 0.0, 1.0)
             centerWeight = 0.5 + 0.5 * centerGate
 
-            rawScore = modNorm * musicGate * centerWeight
+            # Harmonicity gate (v0.8.5): flatness + HF-crest, max() so each
+            # covers the other's blind spot; suppresses solo tonal instruments.
+            hfCrest   = hfPeak / max(hfMeanD[i], 1e-12)
+            flatGate  = np.clip((flatD[i] - 0.025) / (0.050 - 0.025), 0.0, 1.0)
+            crestGate = np.clip((hfCrest - 1.8) / (2.8 - 1.8), 0.0, 1.0)
+            harmGate  = harmGateCoefS * harmGate + (1 - harmGateCoefS) * max(flatGate, crestGate)
+
+            rawScore = modNorm * musicGate * centerWeight * harmGate
             hiFrac = hiD[i] / max(bpD[i] + subD[i] + hiD[i], 1e-12)
             applauseLike = (speechFrac < 0.45) and (hiFrac > 0.30)
 
@@ -258,6 +291,7 @@ def main():
 
         out_section[i] = section
         out_score[i] = scoreEnv
+        out_gate[i] = harmGate
 
     # --- report window ---
     t = t_off + idx / sr
@@ -286,12 +320,15 @@ def main():
               f"(centerGate 0.85->0.95)")
     print(f"modAvg: median={np.median(maw):.3f}  max={np.max(maw):.3f}  "
           f"(engage 0.35, music ceiling ~0.18)")
+    gw = out_gate[w]; flw = flatness[idx][w]
+    print(f"harmGate: median={np.median(gw):.3f}  min={np.min(gw):.3f}  "
+          f"(flatness median={np.median(flw):.4f}; gate 0 = tonal-instrument suppressed)")
 
-    print("\n timeline (5 s):  t(min)  section  score  speechFrac  centerDom  modAvg  lufs")
+    print("\n timeline (5 s):  t(min)  section  score  gate  speechFrac  centerDom  modAvg  lufs")
     for tt in np.arange(args.report_start, args.report_end, 5.0):
         j = np.argmin(np.abs(t - tt))
         print(f"   {t[j]/60:6.2f}    {'DIAL' if out_section[j] else ' -- ':>4}   "
-              f"{out_score[j]:.2f}    {out_sf[j]:.3f}      {out_cd[j]:.3f}    "
+              f"{out_score[j]:.2f}  {out_gate[j]:.2f}   {out_sf[j]:.3f}      {out_cd[j]:.3f}    "
               f"{modAvg[idx][j]:.3f}  {luD[j]:6.1f}")
 
 

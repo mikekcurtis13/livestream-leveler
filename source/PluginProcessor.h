@@ -5,6 +5,7 @@
 #include "BetaConfig.h"
 #include "LicenseGate.h"
 #include "dsp/AgcLoop.h"
+#include "dsp/SpectralFlatness.h"
 #include "dsp/VariComp.h"
 #include "dsp/LoudnessMeter.h"
 #include "dsp/VariSaturator.h"
@@ -128,6 +129,7 @@ private:
     std::unique_ptr<mkc::OscBridge> oscBridge;
 
     mkc::dsp::AgcLoop         leveler;
+    mkc::dsp::SpectralFlatness flatness;     // 500-4k FFT flatness → leveler harmonicity gate (v0.8.5)
     mkc::dsp::VariComp        vari;          // single-path dual-detector + vari-mu RMS (v0.7.2)
     mkc::dsp::VariSaturator   variSat;
     mkc::dsp::TruePeakLimiter limiter;

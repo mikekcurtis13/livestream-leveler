@@ -126,6 +126,15 @@ public:
         // scale the engage-hold time so song drops don't trip DBIAS.
         musicCtxCoef = (float) std::exp (-1.0 / (sampleRate * 30.0));
 
+        // Harmonicity gate (v0.8.5). hfEnvFast reuses the 20 ms speech-band
+        // envelope coefficient; the consonant-burst crest follows it with an
+        // instant-attack / ~1 s-release peak over a ~1 s mean. The gate itself
+        // smooths ~0.4 s so a momentary feature dropout can't re-open
+        // suppression on a sustained tonal instrument.
+        hfCrestRelCoef = (float) std::exp (-1.0 / (sampleRate * 1.0));
+        hfMeanCoef     = (float) std::exp (-1.0 / (sampleRate * 1.0));
+        harmGateCoef   = (float) std::exp (-1.0 / (sampleRate * 0.4));
+
         reset();
         updateBallistics();
         updateHold();
@@ -180,6 +189,11 @@ public:
         dialogSectionActive = false;
         sectionEngageSamps  = 0;
         sectionDecaySamps   = 0;
+        hfEnvFast    = 0.0f;
+        hfPeakEnv    = 1.0e-6f;
+        hfMeanEnv    = 1.0e-12f;
+        harmGate     = 1.0f;
+        extFlatness  = 1.0f;
     }
 
     void setParams (const Params& p)
@@ -190,6 +204,15 @@ public:
     }
 
     const Params& getParams() const noexcept { return params; }
+
+    // Spectral flatness (geomean/mean of the 500–4 kHz power spectrum, EMA-
+    // smoothed) of the detector input, supplied each block by the processor's
+    // SpectralFlatness FFT. Half of the harmonicity gate that suppresses solo
+    // tonal instruments mis-read as dialog; the other half (consonant-burst
+    // crest) is measured internally. 1.0 = fully broadband → gate open; a
+    // flute reads ~0.01. Defaults to 1.0, so a host that never calls this
+    // leaves the detector at its pre-v0.8.5 behaviour.
+    void setSpectralFlatness (float f) noexcept { extFlatness = f; }
 
     // Magnitude of the active Dialog Bias target offset, in dB (positive).
     float getLastBiasDb() const noexcept { return lastBiasDb; }
@@ -232,6 +255,7 @@ public:
             float subMsInst = 0.0f;
             float hiMsInst  = 0.0f;
             float hfMsInst  = 0.0f;
+            float hfMonoAbs = 0.0f;
             float rawMsInst = 0.0f;
             for (int ch = 0; ch < nch; ++ch)
             {
@@ -287,6 +311,7 @@ public:
                 hfHpY[ch] = hf;
                 hfHpX[ch] = xRaw;
                 hfMsInst += hf * hf;
+                hfMonoAbs += std::abs (hf);   // for the consonant-burst crest
                 // Raw broadband ms — total-power denominator for the
                 // HF/total ratio. Not K-weighted; matches the offline
                 // measurement that characterised the threshold values.
@@ -300,6 +325,17 @@ public:
             hiMs      = bandMsCoef * hiMs      + (1.0f - bandMsCoef) * hiMsInst;
             hfMs      = bandMsCoef * hfMs      + (1.0f - bandMsCoef) * hfMsInst;
             rawMs     = bandMsCoef * rawMs     + (1.0f - bandMsCoef) * rawMsInst;
+
+            // Consonant-burst crest on the >4 kHz band, for the harmonicity
+            // gate. envFast (~20 ms) tracks the HF envelope; an instant-attack
+            // / ~1 s-release peak over a ~1 s mean gives peak/mean. Speech
+            // consonants spike this (~3+); a sustained tone — even a breathy
+            // flute with membrane HF — stays low (~1.5). Updated every sample,
+            // independent of the gate, so the reading is warm when voice lands.
+            hfEnvFast = envFastCoef * hfEnvFast + (1.0f - envFastCoef) * hfMonoAbs;
+            if (hfEnvFast > hfPeakEnv) hfPeakEnv = hfEnvFast;
+            else                       hfPeakEnv = hfCrestRelCoef * hfPeakEnv;
+            hfMeanEnv = hfMeanCoef * hfMeanEnv + (1.0f - hfMeanCoef) * hfEnvFast;
 
             // M/S in the speech band, derived from the per-channel bp outputs
             // we already computed (linear filter → M=(L+R)/2, S=(L-R)/2 are
@@ -483,7 +519,37 @@ public:
                                                       / (centerDomHigh - centerDomLow), 0.0f, 1.0f);
                 const float centerWeight = 0.5f + 0.5f * centerGate;
 
-                const float rawScore = modNorm * musicGate * centerWeight;
+                // Harmonicity gate (v0.8.5). A solo melodic instrument — the
+                // motivating case is a Traditional Chinese flute — modulates
+                // the 500–4k band at syllabic rates (note onsets, not vibrato)
+                // and passes mod/speechFrac/center, falsely reading as dialog
+                // and ducking the AGC target by up to ~3.7 LU. Two cheap
+                // features separate a tonal instrument from voice:
+                //   • spectral flatness (extFlatness, from the processor FFT):
+                //     a flute is near-tonal (deep nulls between harmonics)
+                //     ~0.01; speech has formants + consonant noise ~0.15.
+                //   • HF consonant-burst crest (hfCrest): speech bursts in the
+                //     >4 kHz consonant band; a sustained tone does not.
+                // They're complementary — flatness alone clips projected
+                // speech, crest alone clips intimate prayer. So keep when
+                // EITHER reads voice-like (max), suppress only when BOTH are
+                // low: the corner only a solo tonal instrument occupies.
+                // Endpoints and the max rule validated offline against the
+                // flute (suppressed) and every Mosaic dialog window (untouched)
+                // in analysis/v04 — gate_sim / detector_trace.
+                constexpr float flatGateLow   = 0.025f;
+                constexpr float flatGateHigh  = 0.050f;
+                constexpr float crestGateLow  = 1.8f;
+                constexpr float crestGateHigh = 2.8f;
+                const float hfCrest   = hfPeakEnv / std::max (hfMeanEnv, 1.0e-12f);
+                const float flatGate  = std::clamp ((extFlatness - flatGateLow)
+                                                     / (flatGateHigh - flatGateLow), 0.0f, 1.0f);
+                const float crestGate = std::clamp ((hfCrest - crestGateLow)
+                                                     / (crestGateHigh - crestGateLow), 0.0f, 1.0f);
+                const float harmTarget = std::max (flatGate, crestGate);
+                harmGate = harmGateCoef * harmGate + (1.0f - harmGateCoef) * harmTarget;
+
+                const float rawScore = modNorm * musicGate * centerWeight * harmGate;
 
                 // Applause / broadband-noise detector. Applause crashes the
                 // score because it has very low speechFrac (broadband, not
@@ -929,6 +995,23 @@ private:
     float presenceAttCoef{0};
     float presenceRelCoef{0};
     float presenceEma    {0.0f};
+
+    // Harmonicity gate (v0.8.5): suppresses solo tonal instruments (e.g. a
+    // flute) whose note-onset modulation otherwise reads as dialog. Two
+    // features, kept on a max() so each covers the other's blind spot:
+    //   • extFlatness — 500–4k spectral flatness, fed in from the processor's
+    //     SpectralFlatness FFT (tonal instrument low, speech high).
+    //   • hfCrest — peak/mean of the >4 kHz envelope: consonant bursts spike
+    //     it (speech high), a sustained tone does not (instrument low).
+    // The combined gate is EMA-smoothed (harmGate) and multiplies rawScore.
+    float extFlatness    {1.0f};
+    float hfCrestRelCoef {0};
+    float hfMeanCoef     {0};
+    float harmGateCoef   {0};
+    float hfEnvFast      {0.0f};
+    float hfPeakEnv      {1.0e-6f};
+    float hfMeanEnv      {1.0e-12f};
+    float harmGate       {1.0f};
 
     // v0.5 sparseness modulator: 45 s gated EMA on the slow LUFS reading
     // (baselineLufs), with the delta between baseline and current loudness
