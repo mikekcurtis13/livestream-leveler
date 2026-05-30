@@ -242,6 +242,35 @@ PUBLIC
 
 add_test(NAME StreamLevelerTests COMMAND StreamLevelerTests)
 
+# ── Local performance benchmark ──────────────────────────────────────────────
+# Not a CTest target: run manually when checking DSP cost, e.g.
+#   cmake --build build --target StreamLevelerBench --parallel
+#   build/StreamLevelerBench_artefacts/Release/stream-leveler-bench
+juce_add_console_app(StreamLevelerBench
+    PRODUCT_NAME "stream-leveler-bench"
+)
+
+target_sources(StreamLevelerBench PRIVATE
+    tests/StreamLevelerBench.cpp
+)
+
+target_include_directories(StreamLevelerBench PRIVATE source)
+
+target_compile_definitions(StreamLevelerBench PRIVATE
+    JUCE_USE_CURL=0
+    JUCE_WEB_BROWSER=0
+    _USE_MATH_DEFINES
+)
+
+target_link_libraries(StreamLevelerBench PRIVATE
+    juce::juce_core
+    juce::juce_audio_basics
+    juce::juce_dsp
+PUBLIC
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_warning_flags
+)
+
 set(STREAM_LEVELER_MOSAIC_PRE_WAV "" CACHE FILEPATH
     "Optional Mosaic Church PRE WAV used by the golden audio window tests")
 if(STREAM_LEVELER_MOSAIC_PRE_WAV)
