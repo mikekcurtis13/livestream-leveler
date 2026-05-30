@@ -3,7 +3,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 // Tri-state mode pill for Vari Comp + Vari Sat (the same mode now drives
-// both as of v0.7.5). Click cycles AUTO → MUSIC → DIALOG → AUTO. Text-
+// both as of v0.7.5). Click cycles AUTO → DIALOG → MUSIC → AUTO. Text-
 // only as of v0.7.5 — the icon era ended once we had room to spell out
 // the modes alongside the colour treatment.
 //

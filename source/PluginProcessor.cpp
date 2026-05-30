@@ -797,17 +797,17 @@ void LivestreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buff
     // based on the smoothed bypass state. 50 ms ramp prevents pops on toggle.
     {
         const double srNow = getSampleRate();
-        const float rampStep = (srNow > 0.0)
+        const float bypassRampStep = (srNow > 0.0)
             ? (float) (1.0 / (srNow * 0.050))
             : 0.001f;
-        const float target = isBypassed ? 0.0f : 1.0f;
+        const float wetTarget = isBypassed ? 0.0f : 1.0f;
 
         for (int n = 0; n < numSamples; ++n)
         {
-            const float delta = target - bypassRamp;
-            if      (delta >  rampStep) bypassRamp += rampStep;
-            else if (delta < -rampStep) bypassRamp -= rampStep;
-            else                        bypassRamp  = target;
+            const float delta = wetTarget - bypassRamp;
+            if      (delta >  bypassRampStep) bypassRamp += bypassRampStep;
+            else if (delta < -bypassRampStep) bypassRamp -= bypassRampStep;
+            else                              bypassRamp  = wetTarget;
 
             const float w = bypassRamp;
             const float d = 1.0f - w;

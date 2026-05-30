@@ -184,7 +184,7 @@ The tonal half of the chain. The Vari Mode pill — sitting between Vari Comp an
 
 ### Vari Mode pill
 
-> **AUTO · MUSIC · DIALOG.** Click to cycle. **AUTO** (bicolour A/U coral, T/O sage) lets the leveler's voice detector decide how much to bias toward dialog. **MUSIC** (coral) forces the music endpoint regardless of detection. **DIALOG** (sage) forces the dialog endpoint. The VOX pill engages DIALOG automatically while it's on. The pill colour-codes the GR meter on Vari Comp and the saturation glow on Vari Sat — both flip together as the system shifts.
+> **AUTO · DIALOG · MUSIC.** Click to cycle. **AUTO** (bicolour A/U coral, T/O sage) lets the leveler's voice detector decide how much to bias toward dialog. **DIALOG** (sage) forces the dialog endpoint. **MUSIC** (coral) forces the music endpoint regardless of detection. The VOX pill engages DIALOG automatically while it's on. The pill colour-codes the GR meter on Vari Comp and the saturation glow on Vari Sat — both flip together as the system shifts.
 
 ### Vari Comp
 

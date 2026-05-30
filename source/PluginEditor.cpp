@@ -94,7 +94,6 @@ namespace
     constexpr int kColGroupX    = kInnerLeft;                    // 20
 
     constexpr int kColGap       = 6;
-    constexpr int kLufsColW     = kLufsTickW + kLufsBarW;        // 90
     constexpr int kThinColW     = 32;
     constexpr int kTrgtSpaceW   = 32;
 
@@ -179,13 +178,6 @@ namespace
         g_monoReg  = juce::Typeface::createSystemTypefaceFor (BinaryData::DMMonoRegular_ttf,    BinaryData::DMMonoRegular_ttfSize);
         g_monoMed  = juce::Typeface::createSystemTypefaceFor (BinaryData::DMMonoMedium_ttf,     BinaryData::DMMonoMedium_ttfSize);
         g_serif    = juce::Typeface::createSystemTypefaceFor (BinaryData::CormorantGaramond_ttf, BinaryData::CormorantGaramond_ttfSize);
-    }
-
-    inline juce::Font serifFont (float size, bool /*bold*/ = true)
-    {
-        // Cormorant Garamond is a variable font; the GitHub static is shipped at
-        // SemiBold weight which is what the design specifies for the title.
-        return juce::Font (juce::FontOptions (g_serif).withHeight (size));
     }
 
     inline juce::Font sansFont (float size, bool bold = false, bool /*tight*/ = false)
@@ -581,7 +573,6 @@ namespace
                 constexpr float kTrgtAngleOffset = juce::MathConstants<float>::halfPi * 0.5f;   // +45° CW = 1:30
                 constexpr float kZoneLu          = 1.5f;     // ±1.5 LU coral / sage washes
                 constexpr float kLowThreshLu     = -14.0f;   // fill pegs at CCW endpoint here
-                constexpr float kHotThreshLu     = +7.0f;    // fill pegs at CW endpoint here
 
                 const float deltaLu = (float) (double) props["trimInLufsDelta"];
                 const float dbiasLu = props.contains ("trimDbiasLu")
@@ -1068,7 +1059,7 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
 
     addAndMakeVisible (bypassButton);
 
-    // Vari Mode pill — click-to-cycle AUTO → MUSIC → DIALOG → AUTO,
+    // Vari Mode pill — click-to-cycle AUTO → DIALOG → MUSIC → AUTO,
     // centred between Vari Comp and Vari Sat since the same mode drives
     // both knobs as of v0.7.5. Text-only (icons retired); colour
     // coding does the heavy lifting — coral MUSIC, sage DIALOG, and
@@ -1090,9 +1081,9 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
         }
     };
     variModeButton->setTooltip (juce::String (juce::CharPointer_UTF8 (
-                                "Vari Mode — click to cycle AUTO / MUSIC / DIALOG. "
-                                "AUTO lets the voice detector decide; MUSIC and "
-                                "DIALOG force the endpoint. Drives both Vari Comp "
+                                "Vari Mode — click to cycle AUTO / DIALOG / MUSIC. "
+                                "AUTO lets the voice detector decide; DIALOG and "
+                                "MUSIC force the endpoint. Drives both Vari Comp "
                                 "and Vari Sat in lockstep.")));
     // Pill sits below the "Vari Comp" label, outside the glueKnob's
     // bounds — so it lives as a direct child of the editor, not the
@@ -2979,7 +2970,7 @@ void LivestreamLevelerEditor::timerCallback()
     // grHistoryIdx points at the oldest sample (next slot to overwrite),
     // so reading [idx, idx+1, ..., idx+N-1] mod N walks chronologically
     // from oldest to newest. Drives the sparkline in paint().
-    grHistory[grHistoryIdx] = lvl;
+    grHistory[(size_t) grHistoryIdx] = lvl;
     grHistoryIdx = (grHistoryIdx + 1) % kGrHistorySize;
 
     // Input Trim meter — mirrors the LUFS bar's TRGT and DBIAS lines onto

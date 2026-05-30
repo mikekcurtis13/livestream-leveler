@@ -121,16 +121,32 @@ PUBLIC
 # with the bundle by Bundle ID + path.
 if(APPLE)
     set(STREAM_LEVELER_ICNS "${CMAKE_CURRENT_SOURCE_DIR}/resources/app_icon.icns")
+    set(STREAM_LEVELER_BLUETOOTH_PERMISSION_TEXT
+        "Livestream Leveler uses Bluetooth only when you open Bluetooth MIDI pairing in Audio/MIDI Settings.")
     foreach(FORMAT IN ITEMS Standalone AU VST3)
         set(TARGET_NAME StreamLeveler_${FORMAT})
         if(TARGET ${TARGET_NAME})
-            add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                    "${STREAM_LEVELER_ICNS}"
-                    "$<TARGET_BUNDLE_CONTENT_DIR:${TARGET_NAME}>/Resources/Icon.icns"
-                COMMAND codesign --force --deep --sign -
-                    "$<TARGET_BUNDLE_DIR:${TARGET_NAME}>"
-                VERBATIM)
+            if(FORMAT STREQUAL "Standalone")
+                add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
+                    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                        "${STREAM_LEVELER_ICNS}"
+                        "$<TARGET_BUNDLE_CONTENT_DIR:${TARGET_NAME}>/Resources/Icon.icns"
+                    COMMAND plutil -replace NSBluetoothAlwaysUsageDescription -string
+                        "${STREAM_LEVELER_BLUETOOTH_PERMISSION_TEXT}"
+                        "$<TARGET_BUNDLE_CONTENT_DIR:${TARGET_NAME}>/Info.plist"
+                    COMMAND codesign --force --deep --sign -
+                        --entitlements "${CMAKE_CURRENT_SOURCE_DIR}/resources/installer/entitlements/standalone.entitlements"
+                        "$<TARGET_BUNDLE_DIR:${TARGET_NAME}>"
+                    VERBATIM)
+            else()
+                add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
+                    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                        "${STREAM_LEVELER_ICNS}"
+                        "$<TARGET_BUNDLE_CONTENT_DIR:${TARGET_NAME}>/Resources/Icon.icns"
+                    COMMAND codesign --force --deep --sign -
+                        "$<TARGET_BUNDLE_DIR:${TARGET_NAME}>"
+                    VERBATIM)
+            endif()
         endif()
     endforeach()
 endif()

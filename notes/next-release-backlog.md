@@ -1,6 +1,6 @@
-# v0.7.3 Backlog
+# Next Release Backlog
 
-Items collected during v0.7.2 beta + planning. Roughly ordered easy → hard.
+Items collected during beta + planning. Roughly ordered easy → hard.
 
 ## 1. Standalone crashes on Bluetooth MIDI click (Jesse Stern, v0.7.2 beta)
 
@@ -19,7 +19,12 @@ JUCE's audio settings dialog opens the BLE MIDI scanner the instant
 the button is clicked, which trips the OS termination path before
 JUCE can prompt the user.
 
-**Fix options:**
+**Status:** fixed for the current release by declaring the permission
+and entitlement. The built standalone's `Info.plist` now includes
+`NSBluetoothAlwaysUsageDescription`, and its signature entitlements
+include `com.apple.security.device.bluetooth`.
+
+**Notes on hiding the button:**
 
 a. **Declare the permission and ship Bluetooth MIDI working** —
    add the usage description string + entitlement, rebuild. Lets
@@ -27,17 +32,43 @@ a. **Declare the permission and ship Bluetooth MIDI working** —
 
 b. **Hide the Bluetooth MIDI button** — Stream Leveler is an audio-
    only loudness plugin; it accepts no MIDI. Bluetooth MIDI in the
-   standalone serves no purpose. JUCE exposes a flag on the audio
-   settings dialog to hide BLE MIDI controls; cleaner UX.
+   standalone serves no purpose. In JUCE's generated standalone,
+   though, the Audio/MIDI settings panel hardcodes MIDI input options
+   on, and the Bluetooth button is created inside that section when
+   the platform reports BLE MIDI support. There is no Bluetooth-only
+   flag exposed through the generated standalone wrapper.
 
-**Recommendation:** option (b). Stream Leveler doesn't process MIDI,
-so the BLE MIDI button is dead weight that only serves to crash. If
-we ever take MIDI input in the future (e.g. footswitch bypass),
-revisit.
+**Recommendation:** keep option (a) for the current release. Revisit
+button hiding only if we build a custom standalone settings panel or
+patch the JUCE wrapper later.
 
-**Fix size:** trivial (option b) or small (option a).
+**Fix size:** complete for option (a); medium for a clean option (b).
 
-## 2. Vari Sat — make saturation drive program-dependent
+## 2. Windows standalone `.exe` build investigation
+
+Investigate what it would take to ship a Windows standalone `.exe`
+alongside the Windows VST3. Current CMake formats already request
+`VST3 Standalone` on non-Apple platforms, and docs mention Windows
+standalone support, but the release flow only packages macOS bundles
+and the prior Windows beta appears to have shipped VST3-only.
+
+**Questions to answer later:**
+- Can the existing JUCE/CMake target produce a working Windows
+  standalone app with Visual Studio 2022 without source changes?
+- Do we need a Windows-specific icon/resource path beyond
+  `ICON_BIG resources/app_icon.png`?
+- Where should user-facing activation/license state live on Windows,
+  and does the current JUCE `userApplicationDataDirectory` path match
+  the manual?
+- What should the packaging/signing path be: zipped `.exe`, installer,
+  or VST3 + standalone zip?
+- Should cross-compiling from macOS be avoided in favor of a native
+  Windows or CI build machine?
+
+**Fix size:** investigation first; likely small build/docs work if the
+target already compiles, larger if packaging/signing is required.
+
+## 3. Vari Sat — make saturation drive program-dependent
 
 The user agreed during v0.7.2 planning: extend Vari Sat's existing
 Tube2/Density2 hybrid into the vari-mu *spirit* — saturation drive
@@ -78,22 +109,26 @@ an extractable harmonic shaper. Port the principle, not the code.
 
 **Fix size:** medium. Mostly contained in PopSaturator.h.
 
-## 3. Other items rolled forward from v0.7.1 backlog
+## 4. Other items rolled forward from v0.7.1 backlog
 
 These were not addressed in v0.7.2:
 
 - **DBIAS applause threshold tuning** — first-pass values shipped in
   v0.7.1 (speechFrac < 0.45, hiFrac > 0.30). Tune against beta
   recordings if applause behavior is off.
-- **Vari Mode pill click-through validation** — the pill is now
-  visible after the v0.7.1 fix; verify the click-cycle (Auto →
-  Dialog → Music → Auto) actually works in beta hosts.
+- **Vari Mode pill click-through validation** — validated in source:
+  the click-cycle already follows the stable parameter order (Auto →
+  Dialog → Music → Auto). Comments, tooltip, and manual copy were
+  corrected to match.
 
 ## Suggested order
 
 1. Bluetooth MIDI crash — small, ship-blocker for any standalone
    user who clicks that button.
-2. Vari Sat program-dependent drive — main DSP work for v0.7.3.
-3. DBIAS applause + Vari Mode validation — opportunistic.
+2. Windows standalone `.exe` build investigation — packaging/release
+   clarity, but no DSP risk.
+3. Vari Sat program-dependent drive — main DSP work for the next
+   feature release.
+4. DBIAS applause + Vari Mode validation — opportunistic.
 
 mkc
