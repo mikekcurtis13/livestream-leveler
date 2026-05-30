@@ -19,15 +19,23 @@ inline double sanitizeSampleRate (double sampleRate) noexcept
 
 inline float sanitizeAudioSample (float sample) noexcept
 {
-    // Far above any meaningful audio level, but low enough to keep detector
-    // energy math out of float overflow if an upstream plugin emits an
-    // absurd finite value.
-    constexpr float kMaxSafeSample = 1.0e6f;
+    // Far above any meaningful audio level (+36 dBFS), but low enough that an
+    // upstream finite-value glitch cannot masquerade as minutes of explosive
+    // program loudness in the slow detector state.
+    constexpr float kMaxSafeSample = 64.0f;
 
     if (! std::isfinite (sample))
         return 0.0f;
 
     return std::clamp (sample, -kMaxSafeSample, kMaxSafeSample);
+}
+
+inline float sanitizeDetectorSample (float sample) noexcept
+{
+    // Long-window detectors should survive impossible one-sample glitches
+    // without treating them as real program loudness.
+    constexpr float kMaxDetectorSample = 8.0f;
+    return std::clamp (sanitizeAudioSample (sample), -kMaxDetectorSample, kMaxDetectorSample);
 }
 
 template <typename AudioPointerArray>

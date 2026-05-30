@@ -60,8 +60,8 @@ public:
 
         for (int n = 0; n < numSamples; ++n)
         {
-            fifo[(size_t) fifoPos] = 0.5f * (sanitizeAudioSample (io[0][n])
-                                           + sanitizeAudioSample (io[1][n]));
+            fifo[(size_t) fifoPos] = 0.5f * (sanitizeDetectorSample (io[0][n])
+                                           + sanitizeDetectorSample (io[1][n]));
             fifoPos = (fifoPos + 1) % fftSize;
             if (++hopCount >= fftSize / 2)
             {

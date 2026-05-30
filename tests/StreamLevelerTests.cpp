@@ -165,6 +165,68 @@ namespace
         }
     }
 
+    void fillLavClapTrain (juce::AudioBuffer<float>& buffer,
+                           double& sampleClock,
+                           std::uint32_t& noiseState,
+                           float gain)
+    {
+        constexpr int clapPeriodSamples = (int) (kSampleRate * 0.350);
+        constexpr int clapBurstSamples = (int) (kSampleRate * 0.026);
+
+        for (int n = 0; n < buffer.getNumSamples(); ++n)
+        {
+            const int pos = ((int) sampleClock) % clapPeriodSamples;
+            const float env = (pos < clapBurstSamples)
+                ? std::exp ((float) -pos / (float) (kSampleRate * 0.0045))
+                : 0.0f;
+            const float slap = (pos > (int) (kSampleRate * 0.008) && pos < clapBurstSamples)
+                ? 0.35f * std::exp ((float) -(pos - (int) (kSampleRate * 0.008))
+                                    / (float) (kSampleRate * 0.006))
+                : 0.0f;
+            const float l = gain * (env + slap) * nextNoiseSample (noiseState);
+            const float r = gain * (0.95f * env + 0.8f * slap) * nextNoiseSample (noiseState);
+
+            buffer.setSample (0, n, l);
+            buffer.setSample (1, n, r);
+            sampleClock += 1.0;
+        }
+    }
+
+    void fillKickSnareGroove (juce::AudioBuffer<float>& buffer,
+                              double& sampleClock,
+                              std::uint32_t& noiseState,
+                              float gain)
+    {
+        constexpr int beatSamples = (int) (kSampleRate * 0.500);
+        constexpr int kickSamples = (int) (kSampleRate * 0.080);
+        constexpr int snareStartSamples = (int) (kSampleRate * 0.250);
+        constexpr int snareSamples = (int) (kSampleRate * 0.055);
+
+        for (int n = 0; n < buffer.getNumSamples(); ++n)
+        {
+            const int pos = ((int) sampleClock) % beatSamples;
+            float kick = 0.0f;
+            if (pos < kickSamples)
+            {
+                const float t = (float) pos / (float) kSampleRate;
+                kick = std::sin (2.0f * (float) kPi * 58.0f * t)
+                     * std::exp (-t / 0.035f);
+            }
+
+            float snare = 0.0f;
+            const int snarePos = pos - snareStartSamples;
+            if (snarePos >= 0 && snarePos < snareSamples)
+                snare = nextNoiseSample (noiseState)
+                      * std::exp ((float) -snarePos / (float) (kSampleRate * 0.012));
+
+            const float hat = 0.12f * nextNoiseSample (noiseState);
+            const float x = gain * (1.25f * kick + 0.65f * snare + hat);
+            buffer.setSample (0, n, x);
+            buffer.setSample (1, n, 0.92f * x);
+            sampleClock += 1.0;
+        }
+    }
+
     float maxAbsSample (const juce::AudioBuffer<float>& buffer)
     {
         float maxAbs = 0.0f;
@@ -513,7 +575,7 @@ namespace
             const float gr = limiter.process (buffer);
             CHECK (std::isfinite (gr));
             CHECK (allSamplesFinite (buffer));
-            CHECK_LE (maxAbsSample (buffer), 1.0e6f);
+            CHECK_LE (maxAbsSample (buffer), 64.0f);
         }
     }
 
@@ -683,6 +745,123 @@ namespace
         CHECK_GT (applauseDiagnostics.voiceScore, 0.50f);
         CHECK_LT (toneDiagnostics.voiceScore, 0.50f);
         CHECK_GT (applauseDiagnostics.voiceScore, toneDiagnostics.voiceScore + 0.20f);
+    }
+
+    void testAgcLavClapTrainDoesNotDragGainRide()
+    {
+        mkc::dsp::AgcLoop agc;
+        agc.prepare (kSampleRate, 2);
+
+        auto params = defaultAgcParams();
+        params.targetLufs = -18.0f;
+        params.attackMs = 80.0f;
+        params.releaseMs = 250.0f;
+        params.maxBoostDb = 18.0f;
+        params.maxCutDb = 24.0f;
+        params.depth = 1.0f;
+        params.gateLufs = -80.0f;
+        agc.setParams (params);
+
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        double speechPhase = 0.0;
+        constexpr int speechBlocks = (int) (kSampleRate * 5.0 / kBlockSize);
+        float speechGrDb = 0.0f;
+        for (int block = 0; block < speechBlocks; ++block)
+        {
+            fillSpeechLike (buffer, speechPhase, dbToGain (-24.0f));
+            agc.setSpectralFlatness (0.15f);
+            speechGrDb = processAgcBlock (agc, buffer);
+        }
+
+        const auto speechDiagnostics = agc.getDiagnostics();
+        CHECK (speechDiagnostics.dialogSectionActive);
+        CHECK_GT (speechDiagnostics.voiceScore, 0.55f);
+
+        double clapClock = 0.0;
+        std::uint32_t noiseState = 0x2468ace0u;
+        constexpr int clapBlocks = (int) (kSampleRate * 8.0 / kBlockSize);
+        float maxAdditionalCutDb = 0.0f;
+        for (int block = 0; block < clapBlocks; ++block)
+        {
+            const double blockStart = clapClock;
+            fillLavClapTrain (buffer, clapClock, noiseState, 8.0f);
+            for (int n = 0; n < buffer.getNumSamples(); ++n)
+            {
+                const double sampleClock = blockStart + (double) n;
+                const float bed = dbToGain (-24.0f)
+                    * (0.55f * (float) std::sin (2.0 * kPi * 73.0 * sampleClock / kSampleRate)
+                       + 0.35f * (float) std::sin (2.0 * kPi * 997.0 * sampleClock / kSampleRate));
+                buffer.addSample (0, n, bed);
+                buffer.addSample (1, n, 0.85f * bed);
+            }
+            agc.setSpectralFlatness (1.0f);
+            const float grDb = processAgcBlock (agc, buffer);
+            maxAdditionalCutDb = std::max (maxAdditionalCutDb, grDb - speechGrDb);
+        }
+
+        const auto clapDiagnostics = agc.getDiagnostics();
+        CHECK (clapDiagnostics.applauseHoldActive);
+        CHECK (clapDiagnostics.dialogSectionActive);
+        CHECK_GT (clapDiagnostics.applauseEvidence, 0.55f);
+        CHECK_LT (maxAdditionalCutDb, 2.0f);
+
+        float recoveredGrDb = 0.0f;
+        constexpr int recoveryBlocks = (int) (kSampleRate * 2.0 / kBlockSize);
+        for (int block = 0; block < recoveryBlocks; ++block)
+        {
+            fillSpeechLike (buffer, speechPhase, dbToGain (-24.0f));
+            agc.setSpectralFlatness (0.15f);
+            recoveredGrDb = processAgcBlock (agc, buffer);
+        }
+
+        CHECK_LT (std::abs (recoveredGrDb - speechGrDb), 1.5f);
+        CHECK (agc.getDiagnostics().dialogSectionActive);
+    }
+
+    void testAgcKickSnareGrooveDoesNotActLikeApplause()
+    {
+        mkc::dsp::AgcLoop agc;
+        agc.prepare (kSampleRate, 2);
+
+        auto params = defaultAgcParams();
+        params.targetLufs = -18.0f;
+        params.attackMs = 80.0f;
+        params.releaseMs = 250.0f;
+        params.maxBoostDb = 18.0f;
+        params.maxCutDb = 24.0f;
+        params.depth = 1.0f;
+        params.gateLufs = -80.0f;
+        agc.setParams (params);
+
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        double musicPhase = 0.0;
+        constexpr int musicBlocks = (int) (kSampleRate * 8.0 / kBlockSize);
+        float preGrooveGrDb = 0.0f;
+        for (int block = 0; block < musicBlocks; ++block)
+        {
+            fillSine (buffer, musicPhase, 997.0, dbToGain (-18.0f));
+            agc.setSpectralFlatness (0.01f);
+            preGrooveGrDb = processAgcBlock (agc, buffer);
+        }
+
+        CHECK (! agc.getDiagnostics().dialogSectionActive);
+
+        double grooveClock = 0.0;
+        std::uint32_t noiseState = 0x13579bdfu;
+        constexpr int grooveBlocks = (int) (kSampleRate * 8.0 / kBlockSize);
+        bool sawApplauseHold = false;
+        float postGrooveGrDb = preGrooveGrDb;
+        for (int block = 0; block < grooveBlocks; ++block)
+        {
+            fillKickSnareGroove (buffer, grooveClock, noiseState, dbToGain (-10.0f));
+            agc.setSpectralFlatness (0.02f);
+            postGrooveGrDb = processAgcBlock (agc, buffer);
+            sawApplauseHold = sawApplauseHold || agc.getDiagnostics().applauseHoldActive;
+        }
+
+        CHECK (! sawApplauseHold);
+        CHECK (! agc.getDiagnostics().dialogSectionActive);
+        CHECK_GT (std::abs (postGrooveGrDb - preGrooveGrDb), 0.25f);
     }
 
     void testAgcSectionGapFreezesGainRide()
@@ -967,7 +1146,7 @@ namespace
             const float gr = comp.process (io, work.getNumSamples());
             CHECK (std::isfinite (gr));
             CHECK (allSamplesFinite (work));
-            CHECK_LE (maxAbsSample (work), 1.0e6f);
+            CHECK_LE (maxAbsSample (work), 64.0f);
         }
 
         {
@@ -983,7 +1162,7 @@ namespace
             float* io[2] = { work.getWritePointer (0), work.getWritePointer (1) };
             sat.process (io, work.getNumSamples());
             CHECK (allSamplesFinite (work));
-            CHECK_LE (maxAbsSample (work), 1.0e6f);
+            CHECK_LE (maxAbsSample (work), 64.0f);
             CHECK (std::isfinite (sat.getSatLevel()));
         }
     }
@@ -1257,7 +1436,7 @@ namespace
 
         CHECK (std::isfinite (gr));
         CHECK (allSamplesFinite (buffer));
-        CHECK_LE (maxAbsSample (buffer), 1.0e6f);
+        CHECK_LE (maxAbsSample (buffer), 64.0f);
 
         const auto diagnostics = agc.getDiagnostics();
         CHECK (std::isfinite (diagnostics.levelerGrDb));
@@ -1486,7 +1665,7 @@ namespace
                     processor.processBlock (buffer, midi);
 
                 CHECK (allSamplesFinite (buffer));
-                CHECK_LE (maxAbsSample (buffer), 1.0e6f);
+                CHECK_LE (maxAbsSample (buffer), 64.0f);
                 CHECK (std::isfinite (processor.getOutputPeakDb()));
                 CHECK (std::isfinite (processor.getLevelerGrDb()));
                 CHECK (std::isfinite (processor.getDialogBiasDb()));
@@ -1497,7 +1676,7 @@ namespace
         }
     }
 
-    struct MosaicMetrics
+    struct AudioWindowMetrics
     {
         double avgBiasDb = 0.0;
         double maxBiasDb = 0.0;
@@ -1507,14 +1686,18 @@ namespace
         double avgCenterDominance = 0.0;
         double avgVoiceScore = 0.0;
         double avgPresence = 0.0;
+        double avgApplauseEvidence = 0.0;
         double avgSparseness = 0.0;
         double dialogSectionFraction = 0.0;
+        double applauseHoldFraction = 0.0;
         double gateFraction = 0.0;
         double spectralCollapseFraction = 0.0;
+        double maxApplauseHoldSec = 0.0;
+        double maxDialogSectionSec = 0.0;
         int measuredBlocks = 0;
     };
 
-    MosaicMetrics processMosaicWindow (juce::AudioFormatReader& reader,
+    AudioWindowMetrics processAudioWindow (juce::AudioFormatReader& reader,
                                        double processStartSec,
                                        double measureStartSec,
                                        double measureEndSec)
@@ -1531,7 +1714,9 @@ namespace
                                          (juce::int64) std::llround (measureEndSec * reader.sampleRate));
 
         juce::AudioBuffer<float> buffer (2, kBlockSize);
-        MosaicMetrics metrics;
+        AudioWindowMetrics metrics;
+        double applauseHoldRunSec = 0.0;
+        double dialogSectionRunSec = 0.0;
 
         for (juce::int64 pos = startSample; pos < endSample; pos += kBlockSize)
         {
@@ -1557,10 +1742,17 @@ namespace
                 metrics.avgCenterDominance += diagnostics.centerDominance;
                 metrics.avgVoiceScore += diagnostics.voiceScore;
                 metrics.avgPresence += diagnostics.presence;
+                metrics.avgApplauseEvidence += diagnostics.applauseEvidence;
                 metrics.avgSparseness += diagnostics.sparseness;
                 metrics.dialogSectionFraction += diagnostics.dialogSectionActive ? 1.0 : 0.0;
+                metrics.applauseHoldFraction += diagnostics.applauseHoldActive ? 1.0 : 0.0;
                 metrics.gateFraction += diagnostics.gateActive ? 1.0 : 0.0;
                 metrics.spectralCollapseFraction += diagnostics.spectrallyCollapsed ? 1.0 : 0.0;
+                const double blockSec = (double) todo / reader.sampleRate;
+                applauseHoldRunSec = diagnostics.applauseHoldActive ? applauseHoldRunSec + blockSec : 0.0;
+                dialogSectionRunSec = diagnostics.dialogSectionActive ? dialogSectionRunSec + blockSec : 0.0;
+                metrics.maxApplauseHoldSec = std::max (metrics.maxApplauseHoldSec, applauseHoldRunSec);
+                metrics.maxDialogSectionSec = std::max (metrics.maxDialogSectionSec, dialogSectionRunSec);
                 ++metrics.measuredBlocks;
             }
         }
@@ -1574,8 +1766,10 @@ namespace
             metrics.avgCenterDominance /= metrics.measuredBlocks;
             metrics.avgVoiceScore /= metrics.measuredBlocks;
             metrics.avgPresence /= metrics.measuredBlocks;
+            metrics.avgApplauseEvidence /= metrics.measuredBlocks;
             metrics.avgSparseness /= metrics.measuredBlocks;
             metrics.dialogSectionFraction /= metrics.measuredBlocks;
+            metrics.applauseHoldFraction /= metrics.measuredBlocks;
             metrics.gateFraction /= metrics.measuredBlocks;
             metrics.spectralCollapseFraction /= metrics.measuredBlocks;
         }
@@ -1583,9 +1777,66 @@ namespace
         return metrics;
     }
 
-    void printMosaicMetrics (const char* label, const MosaicMetrics& metrics)
+    void addAudioWindowMetrics (AudioWindowMetrics& total, const AudioWindowMetrics& part)
     {
-        if (std::getenv ("STREAM_LEVELER_PRINT_MOSAIC_METRICS") == nullptr)
+        if (part.measuredBlocks <= 0)
+            return;
+
+        const int oldBlocks = total.measuredBlocks;
+        const int newBlocks = oldBlocks + part.measuredBlocks;
+        const auto mergeAverage = [oldBlocks, newBlocks, partBlocks = part.measuredBlocks] (double a, double b)
+        {
+            return ((a * (double) oldBlocks) + (b * (double) partBlocks)) / (double) newBlocks;
+        };
+
+        total.avgBiasDb = mergeAverage (total.avgBiasDb, part.avgBiasDb);
+        total.avgGrDb = mergeAverage (total.avgGrDb, part.avgGrDb);
+        total.avgModulationIndex = mergeAverage (total.avgModulationIndex, part.avgModulationIndex);
+        total.avgSpeechFrac = mergeAverage (total.avgSpeechFrac, part.avgSpeechFrac);
+        total.avgCenterDominance = mergeAverage (total.avgCenterDominance, part.avgCenterDominance);
+        total.avgVoiceScore = mergeAverage (total.avgVoiceScore, part.avgVoiceScore);
+        total.avgPresence = mergeAverage (total.avgPresence, part.avgPresence);
+        total.avgApplauseEvidence = mergeAverage (total.avgApplauseEvidence, part.avgApplauseEvidence);
+        total.avgSparseness = mergeAverage (total.avgSparseness, part.avgSparseness);
+        total.dialogSectionFraction = mergeAverage (total.dialogSectionFraction, part.dialogSectionFraction);
+        total.applauseHoldFraction = mergeAverage (total.applauseHoldFraction, part.applauseHoldFraction);
+        total.gateFraction = mergeAverage (total.gateFraction, part.gateFraction);
+        total.spectralCollapseFraction = mergeAverage (total.spectralCollapseFraction, part.spectralCollapseFraction);
+        total.maxBiasDb = std::max (total.maxBiasDb, part.maxBiasDb);
+        total.maxApplauseHoldSec = std::max (total.maxApplauseHoldSec, part.maxApplauseHoldSec);
+        total.maxDialogSectionSec = std::max (total.maxDialogSectionSec, part.maxDialogSectionSec);
+        total.measuredBlocks = newBlocks;
+    }
+
+    AudioWindowMetrics processAudioReferenceSweep (juce::AudioFormatReader& reader,
+                                                   double windowSec,
+                                                   int numWindows)
+    {
+        const double durationSec = (double) reader.lengthInSamples / reader.sampleRate;
+        AudioWindowMetrics total;
+
+        if (durationSec <= 0.0 || windowSec <= 0.0 || numWindows <= 0)
+            return total;
+
+        const double boundedWindowSec = std::min (windowSec, durationSec);
+        const double latestStartSec = std::max (0.0, durationSec - boundedWindowSec);
+
+        for (int i = 0; i < numWindows; ++i)
+        {
+            const double t = (numWindows == 1) ? 0.0 : (double) i / (double) (numWindows - 1);
+            const double startSec = latestStartSec * t;
+            const double endSec = std::min (durationSec, startSec + boundedWindowSec);
+            const double measureStartSec = std::min (startSec + 15.0, endSec);
+            addAudioWindowMetrics (total, processAudioWindow (reader, startSec, measureStartSec, endSec));
+        }
+
+        return total;
+    }
+
+    void printAudioWindowMetrics (const char* label, const AudioWindowMetrics& metrics)
+    {
+        if (std::getenv ("STREAM_LEVELER_PRINT_AUDIO_METRICS") == nullptr
+            && std::getenv ("STREAM_LEVELER_PRINT_MOSAIC_METRICS") == nullptr)
             return;
 
         std::cout << label
@@ -1598,10 +1849,14 @@ namespace
                   << " centerAvg=" << metrics.avgCenterDominance
                   << " voiceScoreAvg=" << metrics.avgVoiceScore
                   << " presenceAvg=" << metrics.avgPresence
+                  << " applauseEvidenceAvg=" << metrics.avgApplauseEvidence
                   << " sparsenessAvg=" << metrics.avgSparseness
                   << " dialogSectionFrac=" << metrics.dialogSectionFraction
+                  << " applauseHoldFrac=" << metrics.applauseHoldFraction
                   << " gateFrac=" << metrics.gateFraction
                   << " collapseFrac=" << metrics.spectralCollapseFraction
+                  << " maxApplauseHoldSec=" << metrics.maxApplauseHoldSec
+                  << " maxDialogSectionSec=" << metrics.maxDialogSectionSec
                   << '\n';
     }
 
@@ -1623,8 +1878,8 @@ namespace
         CHECK (reader->numChannels >= 1);
         CHECK_GT (reader->sampleRate, 0.0);
 
-        const auto prayer = processMosaicWindow (*reader, 4.0 * 60.0, 5.0 * 60.0 + 4.0, 7.0 * 60.0 + 15.0);
-        printMosaicMetrics ("Mosaic prayer", prayer);
+        const auto prayer = processAudioWindow (*reader, 4.0 * 60.0, 5.0 * 60.0 + 4.0, 7.0 * 60.0 + 15.0);
+        printAudioWindowMetrics ("Mosaic prayer", prayer);
         CHECK (prayer.measuredBlocks > 0);
         CHECK_GT (prayer.avgBiasDb, 2.0);
         CHECK_LT (prayer.avgGrDb, -1.0);
@@ -1633,8 +1888,8 @@ namespace
         CHECK_LT (prayer.gateFraction, 0.10);
         CHECK_LT (prayer.spectralCollapseFraction, 0.05);
 
-        const auto chorus = processMosaicWindow (*reader, 9.0 * 60.0, 11.0 * 60.0, 11.0 * 60.0 + 20.0);
-        printMosaicMetrics ("Mosaic chorus", chorus);
+        const auto chorus = processAudioWindow (*reader, 9.0 * 60.0, 11.0 * 60.0, 11.0 * 60.0 + 20.0);
+        printAudioWindowMetrics ("Mosaic chorus", chorus);
         CHECK (chorus.measuredBlocks > 0);
         CHECK_LT (chorus.avgBiasDb, 2.0);
         CHECK_LT (chorus.avgVoiceScore, 0.35);
@@ -1642,8 +1897,8 @@ namespace
         CHECK_LT (chorus.gateFraction, 0.05);
         CHECK_LT (chorus.spectralCollapseFraction, 0.05);
 
-        const auto sermon = processMosaicWindow (*reader, 26.0 * 60.0 + 35.0, 28.0 * 60.0, 30.0 * 60.0 + 50.0);
-        printMosaicMetrics ("Mosaic sermon", sermon);
+        const auto sermon = processAudioWindow (*reader, 26.0 * 60.0 + 35.0, 28.0 * 60.0, 30.0 * 60.0 + 50.0);
+        printAudioWindowMetrics ("Mosaic sermon", sermon);
         CHECK (sermon.measuredBlocks > 0);
         CHECK_GT (sermon.avgBiasDb, 2.0);
         CHECK_GT (sermon.avgVoiceScore, 0.35);
@@ -1655,6 +1910,81 @@ namespace
         CHECK_GT (sermon.avgSpeechFrac, chorus.avgSpeechFrac + 0.20);
         CHECK_GT (prayer.avgSparseness, sermon.avgSparseness);
         CHECK_LT (prayer.avgGrDb, sermon.avgGrDb);
+    }
+
+    void testOptionalDrumStemDoesNotReadAsDialogOrApplause()
+    {
+        const char* wavPath = std::getenv ("STREAM_LEVELER_DRUM_STEM_WAV");
+        if (wavPath == nullptr || wavPath[0] == '\0')
+            return;
+
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+
+        std::unique_ptr<juce::AudioFormatReader> reader (
+            formats.createReaderFor (juce::File (wavPath)));
+        CHECK (reader != nullptr);
+        if (reader == nullptr)
+            return;
+
+        CHECK (reader->numChannels >= 1);
+        CHECK_GT (reader->sampleRate, 0.0);
+
+        const double endSec = std::min (240.0, (double) reader->lengthInSamples / reader->sampleRate);
+        const auto drums = processAudioWindow (*reader, 0.0, 15.0, endSec);
+        printAudioWindowMetrics ("Drum stem", drums);
+
+        CHECK (drums.measuredBlocks > 0);
+        CHECK_LT (drums.avgBiasDb, 1.0);
+        CHECK_LT (drums.maxBiasDb, 1.0);
+        CHECK_LT (drums.avgVoiceScore, 0.50);
+        CHECK_LT (drums.dialogSectionFraction, 0.05);
+        CHECK_LT (drums.applauseHoldFraction, 0.05);
+        CHECK_LT (drums.avgApplauseEvidence, 0.20);
+    }
+
+    void checkOptionalCorporateReference (const char* envName, const char* label)
+    {
+        const char* wavPath = std::getenv (envName);
+        if (wavPath == nullptr || wavPath[0] == '\0')
+            return;
+
+        const juce::File file (wavPath);
+        if (! file.existsAsFile() || file.getSize() < 10 * 1024 * 1024)
+            return;
+
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+
+        std::unique_ptr<juce::AudioFormatReader> reader (
+            formats.createReaderFor (file));
+        CHECK (reader != nullptr);
+        if (reader == nullptr)
+            return;
+
+        CHECK (reader->numChannels >= 1);
+        CHECK_GT (reader->sampleRate, 0.0);
+
+        const double durationSec = (double) reader->lengthInSamples / reader->sampleRate;
+        if (durationSec < 60.0)
+            return;
+
+        const auto metrics = processAudioReferenceSweep (*reader, 180.0, 5);
+        printAudioWindowMetrics (label, metrics);
+
+        CHECK (metrics.measuredBlocks > 0);
+        CHECK_LE (metrics.maxBiasDb, 7.05);
+        CHECK_LT (metrics.avgApplauseEvidence, 0.35);
+        CHECK_LT (metrics.applauseHoldFraction, 0.40);
+        CHECK_LT (metrics.maxApplauseHoldSec, 45.0);
+        CHECK_LT (metrics.gateFraction, 0.90);
+        CHECK_LT (metrics.spectralCollapseFraction, 0.50);
+    }
+
+    void testOptionalCorporateReferencesDoNotStickAgcStates()
+    {
+        checkOptionalCorporateReference ("STREAM_LEVELER_CORPORATE_RAW_WAV", "Corporate raw");
+        checkOptionalCorporateReference ("STREAM_LEVELER_CORPORATE_NAT_MICS_WAV", "Corporate raw with nats");
     }
 }
 
@@ -1670,6 +2000,8 @@ int main()
     testTruePeakLimiterReconfiguresLookahead();
     testAgcGeneratedGainDirection();
     testAgcApplauseHoldsDialogScore();
+    testAgcLavClapTrainDoesNotDragGainRide();
+    testAgcKickSnareGrooveDoesNotActLikeApplause();
     testAgcSectionGapFreezesGainRide();
     testAgcDialogBiasZeroLeavesNoTail();
     testAgcGateAndCollapseFreezeGainRide();
@@ -1684,6 +2016,8 @@ int main()
     testDspHandlesVariableBlockSizes();
     testProcessorHandlesHostileBlocks();
     testOptionalMosaicGoldenWindows();
+    testOptionalDrumStemDoesNotReadAsDialogOrApplause();
+    testOptionalCorporateReferencesDoNotStickAgcStates();
 
     if (gFailures != 0)
     {

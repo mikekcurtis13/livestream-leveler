@@ -265,6 +265,8 @@ public:
         modActive    = false;
         scoreEnv     = 0.0f;
         applauseEvidence = 0.0f;
+        applauseCandidateActive = false;
+        applauseProtectSamps = 0;
         applauseHoldActive = false;
         musicCtx     = 0.0f;
         modAboveSamples = 0;
@@ -346,8 +348,10 @@ public:
 
         for (int n = 0; n < numSamples; ++n)
         {
+            const float envMsBefore = envMs;
+            const float gateEnvMsBefore = gateEnvMs;
             const auto detectorFrame = updateDetectorFrame (io, n);
-            const float lufs = detectorFrame.lufs;
+            float lufs = detectorFrame.lufs;
             const float gateLufs = detectorFrame.gateLufs;
 
             updateGateState (gateLufs);
@@ -355,6 +359,14 @@ public:
             if (! gated && ! spectrallyCollapsed)
             {
                 const auto dialogScoreFrame = updateDialogScoreState();
+
+                if (dialogSectionActive && applauseCandidateActive)
+                {
+                    envMs = envMsBefore;
+                    gateEnvMs = gateEnvMsBefore;
+                }
+
+                lufs = lufsFromMeanSquare (envMs);
                 const bool inSectionGap = updateDialogSectionState (dialogScoreFrame.speechFrac, lufs);
                 const float effTarget = updateEffectiveTarget (lufs, inSectionGap);
                 updateGainRide (lufs, effTarget, inSectionGap, dialogScoreFrame.centerGate);
@@ -410,7 +422,7 @@ private:
         // and inter-phrase pauses don't drop presence below the
         // music-suppression band on intimate prayer.
         const float hfRatioInst = hfMs / std::max (rawMs, 1.0e-12f);
-        if (! inSectionGap)
+        if (! inSectionGap && ! applauseCandidateActive)
         {
             const float pCoef = (hfRatioInst > presenceEma)
                                 ? presenceAttCoef : presenceRelCoef;
@@ -423,7 +435,7 @@ private:
         // sustained, so a 5 min prayer doesn't keep reading "very
         // sparse" forever — that's intentional. Sparseness reflects
         // *recent* contrast, not absolute level.
-        if (! inSectionGap && lufs > -50.0f)
+        if (! inSectionGap && ! applauseCandidateActive && lufs > -50.0f)
             baselineLufs = smoothToward (baselineLufs, baselineLufsCoef, lufs);
 
         // Sparseness signal: how far below recent baseline the
@@ -463,12 +475,18 @@ private:
         const float effDialogBias = std::max (
             params.dialogBias * (1.0f - sparseness * 0.55f),
             0.0f);
-        const float biasTargetDb = effDialogBias * scoreEnv;
+        const float sectionBiasGate = dialogSectionActive ? 1.0f : 0.0f;
+        const float biasTargetDb = effDialogBias * scoreEnv * sectionBiasGate;
 
         // DBIAS = 0 short-circuits to a hard zero offset — no smoothing
         // tail, no detector influence on the AGC target. Pull the knob
         // to 0 and the perceptual layer is fully out of the chain.
         if (params.dialogBias <= 0.0f) lastBiasDb = 0.0f;
+        else if (applauseCandidateActive && dialogSectionActive)
+        {
+            // Hold the existing dialog offset while close-mic claps/applause
+            // are passing through an active spoken section.
+        }
         else
         {
             const float biasC = (biasTargetDb > lastBiasDb) ? biasAttCoef : biasRelCoef;
@@ -484,7 +502,7 @@ private:
         // the rest of this sample. Voice detection above keeps running
         // so section state and scoreEnv update normally — only the
         // gain integrator stalls.
-        if (inSectionGap)
+        if (inSectionGap || (applauseCandidateActive && dialogSectionActive))
             return;
 
         // Bed-aware depth: when audio sits well below target AND any
@@ -825,6 +843,14 @@ private:
         {
             applauseHoldActive = true;
         }
+        const bool applauseCandidateNow = applauseHoldActive
+                                       || applauseEvidence > 0.03f
+                                       || applauseTarget > 0.03f;
+        if (applauseCandidateNow)
+            applauseProtectSamps = (int) (sr * 2.5);
+        else if (applauseProtectSamps > 0)
+            --applauseProtectSamps;
+        applauseCandidateActive = applauseProtectSamps > 0;
 
         // Score hold: instant attack, ~800 ms release smooths brief
         // mod dips through inter-phrase pauses. Applause freeze
@@ -873,7 +899,9 @@ private:
             // prior speech's boost and over-lifted the song's quiet
             // opening (the prechorus inversion). A prayer pause is quiet
             // pads (lufs low), so the loudness guard keeps it holding.
-            const bool bandOnset   = (speechFrac < 0.78f) && (lufs > -25.0f);
+            const bool bandOnset   = ! applauseCandidateActive
+                                   && (speechFrac < 0.78f)
+                                   && (lufs > -25.0f);
             const int  releaseHold = bandOnset ? (int) (sr * 0.75)
                                                : sectionReleaseHoldSamps;
             if (scoreEnv >= sectionReleaseScore && ! bandOnset)
@@ -921,7 +949,7 @@ private:
         float rawMsInst = 0.0f;
         for (int ch = 0; ch < nch; ++ch)
         {
-            const float xRaw = sanitizeAudioSample (io[ch][sampleIndex]);
+            const float xRaw = sanitizeDetectorSample (io[ch][sampleIndex]);
             const float k = kw.processSample (ch, xRaw);
             msInst += k * k;
 
@@ -975,8 +1003,12 @@ private:
             // measurement that characterised the threshold values.
             rawMsInst += xRaw * xRaw;
         }
-        envMs     = smoothToward (envMs,     msCoef,     msInst);
-        gateEnvMs = smoothToward (gateEnvMs, gateMsCoef, msInst);
+        const bool freezeAgcLoudness = applauseCandidateActive && dialogSectionActive;
+        if (! freezeAgcLoudness)
+        {
+            envMs     = smoothToward (envMs,     msCoef,     msInst);
+            gateEnvMs = smoothToward (gateEnvMs, gateMsCoef, msInst);
+        }
         bpMs      = smoothToward (bpMs,      msCoef,     bpMsInst);
         detMs     = smoothToward (detMs,     msCoef,     detMsInst);
         subMs     = smoothToward (subMs,     bandMsCoef, subMsInst);
@@ -1194,6 +1226,8 @@ private:
     float applauseAttCoef {0};
     float applauseRelCoef {0};
     float applauseEvidence {0.0f};
+    bool  applauseCandidateActive {false};
+    int   applauseProtectSamps {0};
     bool  applauseHoldActive {false};
 
     // "Recent program type" memory. Slow EMA over ~30s of "this looks like
