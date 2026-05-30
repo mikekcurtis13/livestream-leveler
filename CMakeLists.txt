@@ -6,6 +6,8 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+enable_testing()
+
 if(APPLE)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "" FORCE)
     set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "" FORCE)
@@ -185,3 +187,35 @@ PUBLIC
     juce::juce_recommended_config_flags
     juce::juce_recommended_warning_flags
 )
+
+# ── Smoke tests ──────────────────────────────────────────────────────────
+# Tiny no-framework executable for DSP/license sanity checks. Golden-audio
+# regression coverage can grow here without adding a third-party test dependency.
+juce_add_console_app(StreamLevelerTests
+    PRODUCT_NAME "stream-leveler-tests"
+)
+
+target_sources(StreamLevelerTests PRIVATE
+    tests/StreamLevelerTests.cpp
+)
+
+target_include_directories(StreamLevelerTests PRIVATE source)
+
+target_compile_definitions(StreamLevelerTests PRIVATE
+    JUCE_USE_CURL=0
+    JUCE_WEB_BROWSER=0
+    STREAM_LEVELER_ENABLE_BETA_EXPIRY=${STREAM_LEVELER_ENABLE_BETA_EXPIRY_VALUE}
+    _USE_MATH_DEFINES
+)
+
+target_link_libraries(StreamLevelerTests PRIVATE
+    juce::juce_core
+    juce::juce_cryptography
+    juce::juce_audio_basics
+    juce::juce_dsp
+PUBLIC
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_warning_flags
+)
+
+add_test(NAME StreamLevelerTests COMMAND StreamLevelerTests)
