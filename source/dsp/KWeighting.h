@@ -34,8 +34,7 @@ public:
         if (ch < 0 || ch >= (int) channels.size())
             return 0.0f;
 
-        if (! std::isfinite (x))
-            x = 0.0f;
+        x = sanitizeAudioSample (x);
 
         auto& s = channels[(size_t) ch];
 

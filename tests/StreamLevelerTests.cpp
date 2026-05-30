@@ -287,6 +287,7 @@ namespace
         const float inf = std::numeric_limits<float>::infinity();
         CHECK (std::isfinite (kw.processSample (0, nan)));
         CHECK (std::isfinite (kw.processSample (1, inf)));
+        CHECK (std::isfinite (kw.processSample (0, 1.0e30f)));
 
         double phase = 0.0;
         double sumSq = 0.0;
@@ -1168,6 +1169,35 @@ namespace
         }
     }
 
+    void testSpectralFlatnessRejectsUnsafeSamples()
+    {
+        mkc::dsp::SpectralFlatness flatness;
+        flatness.prepare (kSampleRate);
+
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        double phase = 0.0;
+
+        for (int block = 0; block < 8; ++block)
+        {
+            fillSine (buffer, phase, 997.0, 0.25f);
+
+            if (block == 0)
+            {
+                buffer.setSample (0, 0, std::numeric_limits<float>::quiet_NaN());
+                buffer.setSample (1, 1, std::numeric_limits<float>::infinity());
+                buffer.setSample (0, 2, 1.0e30f);
+                buffer.setSample (1, 3, -1.0e30f);
+            }
+
+            const float* io[2] = { buffer.getReadPointer (0), buffer.getReadPointer (1) };
+            const float f = flatness.process (io, buffer.getNumSamples());
+            CHECK (std::isfinite (f));
+            CHECK (f >= 0.0f && f <= 1.1f);
+        }
+
+        CHECK (std::isfinite (flatness.getFlatness()));
+    }
+
     void testDspPrepareHandlesHostileHostInputs()
     {
         const double hostileRates[] {
@@ -1551,6 +1581,7 @@ int main()
     testStereoStateDspIgnoresExtraPreparedChannels();
     testMalformedDspParamsStayFinite();
     testDspRawPointerProcessorsIgnoreInvalidIo();
+    testSpectralFlatnessRejectsUnsafeSamples();
     testDspPrepareHandlesHostileHostInputs();
     testDspHandlesVariableBlockSizes();
     testProcessorHandlesHostileBlocks();

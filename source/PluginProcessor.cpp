@@ -2,6 +2,7 @@
 #include "PresetManager.h"
 #include "ActivationConfig.h"
 #include "OscBridge.h"
+#include "dsp/DspSafety.h"
 
 #ifndef STREAM_LEVELER_PROCESSOR_TEST
  #define STREAM_LEVELER_PROCESSOR_TEST 0
@@ -52,21 +53,12 @@ namespace
 
     void sanitizeUnsafeSamples (juce::AudioBuffer<float>& buffer, int numSamples) noexcept
     {
-        // Far above any meaningful audio level, but low enough to keep
-        // detector energy math out of float overflow if an upstream plugin
-        // emits an absurd finite value.
-        constexpr float kMaxSafeSample = 1.0e6f;
         const int channels = buffer.getNumChannels();
         for (int ch = 0; ch < channels; ++ch)
         {
             float* p = buffer.getWritePointer (ch);
             for (int n = 0; n < numSamples; ++n)
-            {
-                if (! std::isfinite (p[n]))
-                    p[n] = 0.0f;
-                else
-                    p[n] = std::clamp (p[n], -kMaxSafeSample, kMaxSafeSample);
-            }
+                p[n] = mkc::dsp::sanitizeAudioSample (p[n]);
         }
     }
 }
