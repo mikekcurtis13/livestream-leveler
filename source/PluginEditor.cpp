@@ -1274,7 +1274,7 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
         // VERSION in CMakeLists.txt. Lets a tester read off "v0.1.1" from
         // a screenshot without having to dig in the DAW's plugin manager.
         {
-            const int titleW = titleFont.getStringWidth ("Livestream Leveler");
+            const int titleW = juce::GlyphArrangement::getStringWidthInt (titleFont, "Livestream Leveler");
             auto vf = sansFont (12.5f, true);
             vf.setExtraKerningFactor (0.06f);
             g.setColour (kCol_dimText);

@@ -1,3 +1,4 @@
+#include "ActivationConfig.h"
 #include "LicenseGate.h"
 #include "dsp/AgcLoop.h"
 #include "dsp/KWeighting.h"
@@ -197,6 +198,19 @@ namespace
 
         CHECK (! mkc::license::validate ("SLVL-MICHAELCURTIS-000000000000").has_value());
         CHECK (! mkc::license::validate ("not-a-real-key").has_value());
+    }
+
+    void testMachineIdHelpers()
+    {
+        CHECK (! mkc::activation::matchesThisMachine ({}));
+
+        const auto currentId = mkc::activation::getMachineId();
+        if (currentId.isNotEmpty())
+            CHECK (mkc::activation::matchesThisMachine (currentId));
+
+        const auto legacyId = mkc::activation::getLegacyMachineId();
+        if (legacyId.isNotEmpty())
+            CHECK (mkc::activation::matchesThisMachine (legacyId));
     }
 
     void testKWeightingProducesFiniteOutput()
@@ -652,6 +666,7 @@ namespace
 int main()
 {
     testLegacyLicenseRoundTrip();
+    testMachineIdHelpers();
     testKWeightingProducesFiniteOutput();
     testLoudnessMeterSanity();
     testTruePeakLimiterCeiling();

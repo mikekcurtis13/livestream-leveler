@@ -67,7 +67,7 @@ LivestreamLevelerProcessor::LivestreamLevelerProcessor()
             auto tokenText = getActivationTokenFile().loadFileAsString().trim();
             if (tokenText.isNotEmpty())
                 if (auto activation = mkc::license::asymmetric::validateActivationToken (tokenText))
-                    if (activation->machineId == cachedMachineId)
+                    if (mkc::activation::matchesThisMachine (activation->machineId))
                         if (auto keyParts = mkc::license::asymmetric::validate (stored))
                             if (keyParts->slug == activation->slug && keyParts->nonce == activation->nonce)
                             {

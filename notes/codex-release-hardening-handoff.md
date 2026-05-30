@@ -33,9 +33,8 @@ docs/.obsidian/
 resources/screenshots/
 ```
 
-This handoff file itself is not part of those commits unless a later session
-chooses to commit it. A later package-script patch may also be present after
-`f436aa6`; see "Post-handoff package-script patch" below.
+This handoff file itself was committed in `bfa20c3`. Later cleanup patches may
+also be present after `f436aa6`; see the post-handoff sections below.
 
 ## Verification Already Run
 
@@ -48,11 +47,15 @@ ctest --test-dir build --output-on-failure
 git diff --check
 ```
 
-The remaining compiler warnings were intentionally left alone:
+The remaining app-level compiler warnings at the original handoff were:
 
 - `juce::SystemStats::getDeviceIdentifiers()` deprecation in
   `source/ActivationConfig.h`
 - `juce::Font::getStringWidth()` deprecation in `source/PluginEditor.cpp`
+
+These were handled in a later JUCE compatibility cleanup. Remaining warnings
+seen after that cleanup are inside JUCE's own macOS implementation, not app
+source.
 
 ## Commit Walkthrough
 
@@ -298,6 +301,21 @@ Time-limited beta package:
 STREAM_LEVELER_ENABLE_BETA_EXPIRY=ON scripts/package-mac.sh
 ```
 
+## Post-Handoff JUCE Compatibility Cleanup
+
+A later cleanup removed the remaining app-source JUCE deprecation warnings:
+
+- `source/ActivationConfig.h` now uses JUCE's current
+  `SystemStats::getUniqueDeviceID()` path for new activations.
+- The old v0.8.x machine hash remains available through a non-deprecated
+  `getMachineIdentifiers()` fallback so existing paid activation tokens still
+  validate.
+- `source/PluginEditor.cpp` now uses
+  `juce::GlyphArrangement::getStringWidthInt()` for the title/version offset.
+- `CMakeLists.txt` no longer defines the stale JUCE 8
+  `JUCE_DISPLAY_SPLASH_SCREEN=0` flag.
+- `tests/StreamLevelerTests.cpp` includes a small machine-ID helper smoke test.
+
 ## Remaining Proposed Changes And Enhancements
 
 ### Least invasive / release-adjacent
@@ -308,13 +326,7 @@ STREAM_LEVELER_ENABLE_BETA_EXPIRY=ON scripts/package-mac.sh
    `AUDIO I/O`, then click `Bluetooth MIDI`. Expected behavior is a system
    permission prompt or a BLE MIDI pairing UI, not a crash.
 
-2. **JUCE deprecation compatibility pass**
-
-   Replace `SystemStats::getDeviceIdentifiers()` with the current JUCE
-   recommendation and replace the remaining `Font::getStringWidth()` title
-   measurement with `GlyphArrangement` or `TextLayout`.
-
-3. **Host smoke pass**
+2. **Host smoke pass**
 
    Run at least Logic/AU, Reaper/VST3, and Standalone after the final package
    signing/notarization step. Focus on activation/demo state, mic permission,

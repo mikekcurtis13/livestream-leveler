@@ -3,6 +3,8 @@
 #include <juce_core/juce_core.h>
 #include <juce_cryptography/juce_cryptography.h>
 
+#include <cstring>
+
 // Cross-cutting bits for the machine-binding activation flow. The
 // plugin POSTs the user's license key + a stable machine ID to the
 // keyserver; the server records the (key, machine) pair in Postgres,
@@ -29,24 +31,58 @@ namespace mkc::activation
     // staring at a spinner forever.
     inline constexpr int kActivationTimeoutMs = 10000;
 
-    // Stable per-machine identifier — hash of macOS-provided device
-    // identifiers, truncated to 16 hex chars (64 bits — collision
-    // probability across millions of customers is still vanishingly
-    // small). Uppercased so it survives the plugin's A-Z0-9 token
-    // parser without quoting. Returns empty string if the OS won't
-    // hand us any identifiers (extremely rare; would mean some
-    // sandboxing environment we don't support).
-    inline juce::String getMachineId()
+    inline juce::String hashMachineIdSeed (const juce::String& seed)
     {
-        const auto ids = juce::SystemStats::getDeviceIdentifiers();
-        if (ids.isEmpty()) return {};
+        if (seed.isEmpty()) return {};
 
-        juce::String concat;
-        for (const auto& s : ids)
-            concat += s;
-
-        const auto utf8 = concat.toRawUTF8();
+        const auto utf8 = seed.toRawUTF8();
         const auto hex  = juce::SHA256 (utf8, std::strlen (utf8)).toHexString();
         return hex.substring (0, 16).toUpperCase();
+    }
+
+    // v0.8.x activations used JUCE's deprecated getDeviceIdentifiers() path:
+    // filesystem ID first, then MAC addresses. Keep the same hash available
+    // so existing paid activation tokens survive the JUCE 8 compatibility pass.
+    inline juce::String getLegacyMachineId()
+    {
+        for (const auto flag : { juce::SystemStats::MachineIdFlags::fileSystemId,
+                                 juce::SystemStats::MachineIdFlags::macAddresses })
+        {
+            const auto ids = juce::SystemStats::getMachineIdentifiers (flag);
+            if (ids.isEmpty()) continue;
+
+            juce::String concat;
+            for (const auto& s : ids)
+                concat += s;
+
+            if (const auto hashed = hashMachineIdSeed (concat); hashed.isNotEmpty())
+                return hashed;
+        }
+
+        return {};
+    }
+
+    // Stable per-machine identifier — hash of JUCE's current unique device
+    // ID, truncated to 16 hex chars (64 bits — collision probability across
+    // millions of customers is still vanishingly small). Uppercased so it
+    // survives the plugin's A-Z0-9 token parser without quoting. Falls back
+    // to the legacy hash only if the OS won't hand us a unique ID.
+    inline juce::String getMachineId()
+    {
+        if (const auto uniqueId = hashMachineIdSeed (juce::SystemStats::getUniqueDeviceID());
+            uniqueId.isNotEmpty())
+            return uniqueId;
+
+        return getLegacyMachineId();
+    }
+
+    inline bool matchesThisMachine (const juce::String& activationMachineId)
+    {
+        const auto currentId = getMachineId();
+        if (currentId.isNotEmpty() && activationMachineId == currentId)
+            return true;
+
+        const auto legacyId = getLegacyMachineId();
+        return legacyId.isNotEmpty() && activationMachineId == legacyId;
     }
 }
