@@ -493,6 +493,47 @@ namespace
         }
     }
 
+    void testTruePeakLimiterReconfiguresLookahead()
+    {
+        mkc::dsp::TruePeakLimiter limiter;
+        limiter.prepare (kSampleRate, 2, kBlockSize);
+
+        mkc::dsp::TruePeakLimiter::Params params;
+        params.ceilingDb = -3.0f;
+        params.releaseMs = 20.0f;
+        params.lookaheadMs = 0.1f;
+        limiter.setParams (params);
+
+        const int shortLatency = limiter.getLatencySamples();
+
+        params.lookaheadMs = 5.0f;
+        limiter.setParams (params);
+
+        const int longLatency = limiter.getLatencySamples();
+        CHECK_GT (longLatency, shortLatency);
+
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        double phase = 0.0;
+        float maxGr = 0.0f;
+
+        for (int block = 0; block < 16; ++block)
+        {
+            fillSine (buffer, phase, 997.0, 1.5f);
+            maxGr = std::max (maxGr, limiter.process (buffer));
+            CHECK (allSamplesFinite (buffer));
+        }
+
+        CHECK_GT (maxGr, 3.0f);
+
+        params.lookaheadMs = 0.1f;
+        limiter.setParams (params);
+
+        CHECK_LT (limiter.getLatencySamples(), longLatency);
+        buffer.clear();
+        CHECK (std::isfinite (limiter.process (buffer)));
+        CHECK (allSamplesFinite (buffer));
+    }
+
     void testAgcGeneratedGainDirection()
     {
         struct AgcGeneratedResult
@@ -1495,6 +1536,7 @@ int main()
     testLoudnessMeterSanity();
     testTruePeakLimiterCeiling();
     testTruePeakLimiterTortureInputs();
+    testTruePeakLimiterReconfiguresLookahead();
     testAgcGeneratedGainDirection();
     testAgcApplauseHoldsDialogScore();
     testAgcSectionGapFreezesGainRide();

@@ -43,22 +43,8 @@ public:
         os->reset();
 
         osFactor = 4;
-        const double osRate = sr * (double) osFactor;
-
-        const int osLookahead = std::max (1, (int) std::ceil (osRate * params.lookaheadMs * 1.0e-3));
-        lookaheadOsSamples = osLookahead;
-
-        osDelay.setSize (nch, osLookahead + 1);
-        osDelay.clear();
-        delayWritePos = 0;
-
-        reqGainBuffer.assign ((size_t)(osLookahead + 1), 1.0f);
-        gainWritePos = 0;
-
-        envelope = 1.0f;
-        relCoef  = (float) std::exp (-1.0 / (osRate * params.releaseMs * 1.0e-3));
-
-        baseLatency = (int) std::ceil (os->getLatencyInSamples()) + (osLookahead / osFactor);
+        configureLookaheadState();
+        updateReleaseCoef();
     }
 
     void reset()
@@ -76,8 +62,11 @@ public:
         params.ceilingDb   = std::clamp (finiteOr (p.ceilingDb,   -1.0f), -60.0f, 0.0f);
         params.releaseMs   = std::clamp (finiteOr (p.releaseMs,   60.0f),   1.0f, 10000.0f);
         params.lookaheadMs = std::clamp (finiteOr (p.lookaheadMs,  1.0f),   0.1f, 10.0f);
-        const double osRate = sr * (double) osFactor;
-        relCoef = (float) std::exp (-1.0 / (osRate * params.releaseMs * 1.0e-3));
+
+        if (os != nullptr && computeLookaheadOsSamples() != lookaheadOsSamples)
+            configureLookaheadState();
+
+        updateReleaseCoef();
     }
 
     int getLatencySamples() const noexcept { return baseLatency; }
@@ -149,6 +138,39 @@ private:
     static float finiteOr (float value, float fallback) noexcept
     {
         return std::isfinite (value) ? value : fallback;
+    }
+
+    double getOversampledRate() const noexcept
+    {
+        return sr * (double) osFactor;
+    }
+
+    int computeLookaheadOsSamples() const noexcept
+    {
+        return std::max (1, (int) std::ceil (getOversampledRate() * params.lookaheadMs * 1.0e-3));
+    }
+
+    void updateReleaseCoef() noexcept
+    {
+        const double osRate = getOversampledRate();
+        relCoef = (float) std::exp (-1.0 / (osRate * params.releaseMs * 1.0e-3));
+    }
+
+    void configureLookaheadState()
+    {
+        const int osLookahead = computeLookaheadOsSamples();
+        lookaheadOsSamples = osLookahead;
+
+        osDelay.setSize (nch, osLookahead + 1);
+        osDelay.clear();
+        delayWritePos = 0;
+
+        reqGainBuffer.assign ((size_t) (osLookahead + 1), 1.0f);
+        gainWritePos = 0;
+
+        envelope = 1.0f;
+        baseLatency = ((os != nullptr) ? (int) std::ceil (os->getLatencyInSamples()) : 0)
+                    + (osLookahead / osFactor);
     }
 
     double sr {48000.0};
