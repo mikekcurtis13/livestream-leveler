@@ -1,13 +1,20 @@
 #include "LicenseGate.h"
+#include "dsp/AgcLoop.h"
 #include "dsp/KWeighting.h"
 #include "dsp/LoudnessMeter.h"
+#include "dsp/SpectralFlatness.h"
 #include "dsp/TruePeakLimiter.h"
+#include "dsp/VariComp.h"
+#include "dsp/VariSaturator.h"
 
 #include <juce_audio_basics/juce_audio_basics.h>
+#include <juce_audio_formats/juce_audio_formats.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <cmath>
 #include <iostream>
+#include <memory>
 
 namespace
 {
@@ -22,10 +29,131 @@ namespace
         std::cerr << file << ":" << line << ": CHECK failed: " << expr << '\n';
     }
 
+    void checkGreaterThan (double actual, double expected,
+                           const char* expr, const char* file, int line)
+    {
+        if (actual > expected)
+            return;
+
+        ++gFailures;
+        std::cerr << file << ":" << line << ": CHECK_GT failed: " << expr
+                  << " actual=" << actual
+                  << " expected > " << expected << '\n';
+    }
+
+    void checkLessThan (double actual, double expected,
+                        const char* expr, const char* file, int line)
+    {
+        if (actual < expected)
+            return;
+
+        ++gFailures;
+        std::cerr << file << ":" << line << ": CHECK_LT failed: " << expr
+                  << " actual=" << actual
+                  << " expected < " << expected << '\n';
+    }
+
+    void checkLessOrEqual (double actual, double expected,
+                           const char* expr, const char* file, int line)
+    {
+        if (actual <= expected)
+            return;
+
+        ++gFailures;
+        std::cerr << file << ":" << line << ": CHECK_LE failed: " << expr
+                  << " actual=" << actual
+                  << " expected <= " << expected << '\n';
+    }
+
     #define CHECK(expr) check ((expr), #expr, __FILE__, __LINE__)
+    #define CHECK_GT(actual, expected) \
+        checkGreaterThan ((actual), (expected), #actual, __FILE__, __LINE__)
+    #define CHECK_LT(actual, expected) \
+        checkLessThan ((actual), (expected), #actual, __FILE__, __LINE__)
+    #define CHECK_LE(actual, expected) \
+        checkLessOrEqual ((actual), (expected), #actual, __FILE__, __LINE__)
 
     constexpr double kSampleRate = 48000.0;
     constexpr double kPi = 3.14159265358979323846;
+    constexpr int kBlockSize = 512;
+
+    float dbToGain (float db)
+    {
+        return std::pow (10.0f, db / 20.0f);
+    }
+
+    mkc::dsp::AgcLoop::Params defaultAgcParams()
+    {
+        mkc::dsp::AgcLoop::Params p;
+        p.targetLufs = -14.0f;
+        p.attackMs = 1000.0f;
+        p.releaseMs = 2366.0f;
+        p.maxBoostDb = 15.0f;
+        p.maxCutDb = 24.0f;
+        p.gateLufs = -55.0f;
+        p.gateHoldMs = 250.0f;
+        p.depth = 0.7f;
+        p.dialogBias = 7.0f;
+        return p;
+    }
+
+    void fillSine (juce::AudioBuffer<float>& buffer, double& phase,
+                   double freq, float gain)
+    {
+        const double phaseInc = 2.0 * kPi * freq / kSampleRate;
+        for (int n = 0; n < buffer.getNumSamples(); ++n)
+        {
+            const float x = gain * (float) std::sin (phase);
+            phase += phaseInc;
+            buffer.setSample (0, n, x);
+            buffer.setSample (1, n, x);
+        }
+    }
+
+    void fillSpeechLike (juce::AudioBuffer<float>& buffer, double& phase, float gain)
+    {
+        for (int n = 0; n < buffer.getNumSamples(); ++n)
+        {
+            const double t = phase / kSampleRate;
+            const float syllable = (float) (0.15 + 0.85 * std::pow (
+                0.5 + 0.5 * std::sin (2.0 * kPi * 4.2 * t), 2.0));
+            const float carrier = (float) (
+                0.45 * std::sin (2.0 * kPi *  700.0 * t)
+              + 0.30 * std::sin (2.0 * kPi * 1350.0 * t)
+              + 0.18 * std::sin (2.0 * kPi * 2700.0 * t)
+              + 0.07 * std::sin (2.0 * kPi * 5200.0 * t));
+            const float x = gain * syllable * carrier;
+            phase += 1.0;
+
+            buffer.setSample (0, n, x);
+            buffer.setSample (1, n, x);
+        }
+    }
+
+    float maxAbsSample (const juce::AudioBuffer<float>& buffer)
+    {
+        float maxAbs = 0.0f;
+        for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+            for (int n = 0; n < buffer.getNumSamples(); ++n)
+                maxAbs = std::max (maxAbs, std::abs (buffer.getSample (ch, n)));
+        return maxAbs;
+    }
+
+    bool buffersMatch (const juce::AudioBuffer<float>& a,
+                       const juce::AudioBuffer<float>& b,
+                       float tolerance)
+    {
+        if (a.getNumChannels() != b.getNumChannels()
+            || a.getNumSamples() != b.getNumSamples())
+            return false;
+
+        for (int ch = 0; ch < a.getNumChannels(); ++ch)
+            for (int n = 0; n < a.getNumSamples(); ++n)
+                if (std::abs (a.getSample (ch, n) - b.getSample (ch, n)) > tolerance)
+                    return false;
+
+        return true;
+    }
 
     void testLegacyLicenseRoundTrip()
     {
@@ -63,7 +191,7 @@ namespace
             sumSq += (double) l * (double) l + (double) r * (double) r;
         }
 
-        CHECK (sumSq > 0.0);
+        CHECK_GT (sumSq, 0.0);
     }
 
     void testLoudnessMeterSanity()
@@ -71,14 +199,14 @@ namespace
         mkc::dsp::LoudnessMeter silenceMeter;
         silenceMeter.prepare (kSampleRate, 2, 0.4);
 
-        juce::AudioBuffer<float> buffer (2, 512);
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
         buffer.clear();
         const float* silencePtrs[2] = { buffer.getReadPointer (0), buffer.getReadPointer (1) };
 
         for (int i = 0; i < 100; ++i)
             silenceMeter.process (silencePtrs, buffer.getNumSamples());
 
-        CHECK (silenceMeter.getMomentaryLufs() < -100.0f);
+        CHECK_LT (silenceMeter.getMomentaryLufs(), -100.0f);
 
         mkc::dsp::LoudnessMeter sineMeter;
         sineMeter.prepare (kSampleRate, 2, 0.4);
@@ -103,14 +231,14 @@ namespace
 
         const float lufs = sineMeter.getMomentaryLufs();
         CHECK (std::isfinite (lufs));
-        CHECK (lufs > -35.0f);
-        CHECK (lufs < -10.0f);
+        CHECK_GT (lufs, -35.0f);
+        CHECK_LT (lufs, -10.0f);
     }
 
     void testTruePeakLimiterCeiling()
     {
         mkc::dsp::TruePeakLimiter limiter;
-        constexpr int blockSize = 512;
+        constexpr int blockSize = kBlockSize;
         limiter.prepare (kSampleRate, 2, blockSize);
 
         mkc::dsp::TruePeakLimiter::Params params;
@@ -145,10 +273,193 @@ namespace
         }
 
         const double ceilingLin = std::pow (10.0, params.ceilingDb / 20.0);
-        CHECK (maxGr > 6.0f);
-        CHECK (maxPeak <= (float) (ceilingLin * 1.02));
+        CHECK_GT (maxGr, 6.0f);
+        CHECK_LE (maxPeak, (float) (ceilingLin * 1.02));
     }
 
+    void testAgcGeneratedGainDirection()
+    {
+        auto runAgcOnGenerated = [] (float gainDb, float targetLufs, bool speechLike)
+        {
+            mkc::dsp::AgcLoop agc;
+            agc.prepare (kSampleRate, 2);
+
+            auto params = defaultAgcParams();
+            params.targetLufs = targetLufs;
+            params.attackMs = 80.0f;
+            params.releaseMs = 250.0f;
+            params.depth = 1.0f;
+            params.gateLufs = -80.0f;
+            params.dialogBias = 0.0f;
+            agc.setParams (params);
+
+            juce::AudioBuffer<float> buffer (2, kBlockSize);
+            double phase = 0.0;
+            float lastGrDb = 0.0f;
+            constexpr int totalBlocks = (int) (kSampleRate * 4.0 / kBlockSize);
+
+            for (int block = 0; block < totalBlocks; ++block)
+            {
+                if (speechLike)
+                    fillSpeechLike (buffer, phase, dbToGain (gainDb));
+                else
+                    fillSine (buffer, phase, 997.0, dbToGain (gainDb));
+                float* io[2] = { buffer.getWritePointer (0), buffer.getWritePointer (1) };
+                lastGrDb = agc.process (io, buffer.getNumSamples());
+            }
+
+            return lastGrDb;
+        };
+
+        const float boostedGr = runAgcOnGenerated (-42.0f, -20.0f, true);
+        CHECK_LT (boostedGr, -6.0f);
+
+        const float cutGr = runAgcOnGenerated (-6.0f, -30.0f, false);
+        CHECK_GT (cutGr, 6.0f);
+    }
+
+    void testVariCompAndSatGeneratedSafety()
+    {
+        juce::AudioBuffer<float> source (2, kBlockSize);
+        juce::AudioBuffer<float> work (2, kBlockSize);
+        double phase = 0.0;
+        fillSine (source, phase, 997.0, 0.5f);
+
+        mkc::dsp::VariComp comp;
+        comp.prepare (kSampleRate, 2);
+
+        work.makeCopyOf (source);
+        float* compIo[2] = { work.getWritePointer (0), work.getWritePointer (1) };
+        comp.process (compIo, work.getNumSamples());
+        CHECK (buffersMatch (source, work, 1.0e-7f));
+
+        mkc::dsp::VariComp::Params compParams;
+        compParams.amount = 0.7f;
+        compParams.dbiasNorm = 0.0f;
+        compParams.targetLufs = -14.0f;
+        comp.setParams (compParams);
+
+        double hotPhase = 0.0;
+        float maxCompOut = 0.0f;
+        float maxCompGr = 0.0f;
+        for (int block = 0; block < 64; ++block)
+        {
+            fillSine (work, hotPhase, 997.0, 1.25f);
+            maxCompGr = std::max (maxCompGr, comp.process (compIo, work.getNumSamples()));
+            maxCompOut = std::max (maxCompOut, maxAbsSample (work));
+        }
+        CHECK_GT (maxCompGr, 0.5f);
+        CHECK (std::isfinite (maxCompOut));
+
+        mkc::dsp::VariSaturator sat;
+        sat.prepare (kSampleRate, 2);
+
+        work.makeCopyOf (source);
+        float* satIo[2] = { work.getWritePointer (0), work.getWritePointer (1) };
+        sat.process (satIo, work.getNumSamples());
+        CHECK (buffersMatch (source, work, 1.0e-7f));
+
+        mkc::dsp::VariSaturator::Params satParams;
+        satParams.amount = 0.5f;
+        satParams.targetLufs = -14.0f;
+        satParams.dbiasNorm = 0.0f;
+        sat.setParams (satParams);
+        sat.process (satIo, work.getNumSamples());
+
+        CHECK (! buffersMatch (source, work, 1.0e-7f));
+        CHECK (std::isfinite (sat.getSatLevel()));
+        CHECK_GT (sat.getSatLevel(), 0.0f);
+    }
+
+    struct MosaicMetrics
+    {
+        double avgBiasDb = 0.0;
+        double maxBiasDb = 0.0;
+        double avgGrDb = 0.0;
+        int measuredBlocks = 0;
+    };
+
+    MosaicMetrics processMosaicWindow (juce::AudioFormatReader& reader,
+                                       double processStartSec,
+                                       double measureStartSec,
+                                       double measureEndSec)
+    {
+        mkc::dsp::AgcLoop agc;
+        mkc::dsp::SpectralFlatness flatness;
+        agc.prepare (reader.sampleRate, 2);
+        agc.setParams (defaultAgcParams());
+        flatness.prepare (reader.sampleRate);
+
+        const auto startSample = (juce::int64) std::llround (processStartSec * reader.sampleRate);
+        const auto measureStartSample = (juce::int64) std::llround (measureStartSec * reader.sampleRate);
+        const auto endSample = std::min ((juce::int64) reader.lengthInSamples,
+                                         (juce::int64) std::llround (measureEndSec * reader.sampleRate));
+
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        MosaicMetrics metrics;
+
+        for (juce::int64 pos = startSample; pos < endSample; pos += kBlockSize)
+        {
+            const int todo = (int) std::min<juce::int64> (kBlockSize, endSample - pos);
+            buffer.clear();
+            reader.read (&buffer, 0, todo, pos, true, true);
+            if (reader.numChannels == 1)
+                buffer.copyFrom (1, 0, buffer, 0, 0, todo);
+
+            float* io[2] = { buffer.getWritePointer (0), buffer.getWritePointer (1) };
+            agc.setSpectralFlatness (flatness.process (io, todo));
+            const float gr = agc.process (io, todo);
+
+            if (pos + todo > measureStartSample)
+            {
+                const float bias = agc.getLastBiasDb();
+                metrics.avgBiasDb += bias;
+                metrics.maxBiasDb = std::max (metrics.maxBiasDb, (double) bias);
+                metrics.avgGrDb += gr;
+                ++metrics.measuredBlocks;
+            }
+        }
+
+        if (metrics.measuredBlocks > 0)
+        {
+            metrics.avgBiasDb /= metrics.measuredBlocks;
+            metrics.avgGrDb /= metrics.measuredBlocks;
+        }
+
+        return metrics;
+    }
+
+    void testOptionalMosaicGoldenWindows()
+    {
+        const char* wavPath = std::getenv ("STREAM_LEVELER_MOSAIC_PRE_WAV");
+        if (wavPath == nullptr || wavPath[0] == '\0')
+            return;
+
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+
+        std::unique_ptr<juce::AudioFormatReader> reader (
+            formats.createReaderFor (juce::File (wavPath)));
+        CHECK (reader != nullptr);
+        if (reader == nullptr)
+            return;
+
+        CHECK (reader->numChannels >= 1);
+        CHECK_GT (reader->sampleRate, 0.0);
+
+        const auto prayer = processMosaicWindow (*reader, 4.0 * 60.0, 5.0 * 60.0 + 4.0, 7.0 * 60.0 + 15.0);
+        CHECK (prayer.measuredBlocks > 0);
+        CHECK_GT (prayer.avgBiasDb, 2.0);
+        CHECK_LT (prayer.avgGrDb, -1.0);
+
+        const auto chorus = processMosaicWindow (*reader, 9.0 * 60.0, 11.0 * 60.0, 11.0 * 60.0 + 20.0);
+        CHECK (chorus.measuredBlocks > 0);
+        CHECK_LT (chorus.avgBiasDb, 2.0);
+
+        const auto sermon = processMosaicWindow (*reader, 26.0 * 60.0 + 35.0, 28.0 * 60.0, 30.0 * 60.0 + 50.0);
+        CHECK (sermon.measuredBlocks > 0);
+        CHECK_GT (sermon.avgBiasDb, 2.0);
+    }
 }
 
 int main()
@@ -157,6 +468,9 @@ int main()
     testKWeightingProducesFiniteOutput();
     testLoudnessMeterSanity();
     testTruePeakLimiterCeiling();
+    testAgcGeneratedGainDirection();
+    testVariCompAndSatGeneratedSafety();
+    testOptionalMosaicGoldenWindows();
 
     if (gFailures != 0)
     {

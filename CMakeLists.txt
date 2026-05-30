@@ -212,6 +212,7 @@ target_link_libraries(StreamLevelerTests PRIVATE
     juce::juce_core
     juce::juce_cryptography
     juce::juce_audio_basics
+    juce::juce_audio_formats
     juce::juce_dsp
 PUBLIC
     juce::juce_recommended_config_flags
@@ -219,3 +220,10 @@ PUBLIC
 )
 
 add_test(NAME StreamLevelerTests COMMAND StreamLevelerTests)
+
+set(STREAM_LEVELER_MOSAIC_PRE_WAV "" CACHE FILEPATH
+    "Optional Mosaic Church PRE WAV used by the golden audio window tests")
+if(STREAM_LEVELER_MOSAIC_PRE_WAV)
+    set_tests_properties(StreamLevelerTests PROPERTIES
+        ENVIRONMENT "STREAM_LEVELER_MOSAIC_PRE_WAV=${STREAM_LEVELER_MOSAIC_PRE_WAV}")
+endif()
