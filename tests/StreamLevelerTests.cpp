@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <memory>
 
 namespace
@@ -170,6 +171,16 @@ namespace
             for (int n = 0; n < buffer.getNumSamples(); ++n)
                 maxAbs = std::max (maxAbs, std::abs (buffer.getSample (ch, n)));
         return maxAbs;
+    }
+
+    bool allSamplesFinite (const juce::AudioBuffer<float>& buffer)
+    {
+        for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+            for (int n = 0; n < buffer.getNumSamples(); ++n)
+                if (! std::isfinite (buffer.getSample (ch, n)))
+                    return false;
+
+        return true;
     }
 
     bool buffersMatch (const juce::AudioBuffer<float>& a,
@@ -616,6 +627,86 @@ namespace
         }
     }
 
+    void testMalformedDspParamsStayFinite()
+    {
+        constexpr float nan = std::numeric_limits<float>::quiet_NaN();
+        constexpr float inf = std::numeric_limits<float>::infinity();
+
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        double phase = 0.0;
+        fillSine (buffer, phase, 997.0, 0.5f);
+
+        {
+            mkc::dsp::AgcLoop agc;
+            agc.prepare (kSampleRate, 2);
+            mkc::dsp::AgcLoop::Params params;
+            params.targetLufs = -inf;
+            params.attackMs = 0.0f;
+            params.releaseMs = nan;
+            params.maxBoostDb = inf;
+            params.maxCutDb = -100.0f;
+            params.gateLufs = nan;
+            params.gateHoldMs = -10.0f;
+            params.depth = inf;
+            params.dialogBias = nan;
+            agc.setParams (params);
+
+            auto work = buffer;
+            float* io[2] = { work.getWritePointer (0), work.getWritePointer (1) };
+            const float gr = agc.process (io, work.getNumSamples());
+            CHECK (std::isfinite (gr));
+            CHECK (allSamplesFinite (work));
+            CHECK (std::isfinite (agc.getDiagnostics().levelerGrDb));
+        }
+
+        {
+            mkc::dsp::VariComp comp;
+            comp.prepare (kSampleRate, 2);
+            mkc::dsp::VariComp::Params params;
+            params.amount = inf;
+            params.dbiasNorm = nan;
+            params.targetLufs = -inf;
+            comp.setParams (params);
+
+            auto work = buffer;
+            float* io[2] = { work.getWritePointer (0), work.getWritePointer (1) };
+            const float gr = comp.process (io, work.getNumSamples());
+            CHECK (std::isfinite (gr));
+            CHECK (allSamplesFinite (work));
+        }
+
+        {
+            mkc::dsp::VariSaturator sat;
+            sat.prepare (kSampleRate, 2);
+            mkc::dsp::VariSaturator::Params params;
+            params.amount = inf;
+            params.dbiasNorm = nan;
+            params.targetLufs = -inf;
+            sat.setParams (params);
+
+            auto work = buffer;
+            float* io[2] = { work.getWritePointer (0), work.getWritePointer (1) };
+            sat.process (io, work.getNumSamples());
+            CHECK (allSamplesFinite (work));
+            CHECK (std::isfinite (sat.getSatLevel()));
+        }
+
+        {
+            mkc::dsp::TruePeakLimiter limiter;
+            limiter.prepare (kSampleRate, 2, kBlockSize);
+            mkc::dsp::TruePeakLimiter::Params params;
+            params.ceilingDb = nan;
+            params.releaseMs = 0.0f;
+            params.lookaheadMs = inf;
+            limiter.setParams (params);
+
+            auto work = buffer;
+            const float gr = limiter.process (work);
+            CHECK (std::isfinite (gr));
+            CHECK (allSamplesFinite (work));
+        }
+    }
+
     struct MosaicMetrics
     {
         double avgBiasDb = 0.0;
@@ -788,6 +879,7 @@ int main()
     testAgcApplauseHoldsDialogScore();
     testVariCompAndSatGeneratedSafety();
     testStereoStateDspIgnoresExtraPreparedChannels();
+    testMalformedDspParamsStayFinite();
     testOptionalMosaicGoldenWindows();
 
     if (gFailures != 0)

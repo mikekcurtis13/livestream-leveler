@@ -112,11 +112,16 @@ public:
 
     void setParams (const Params& p)
     {
+        Params sanitized;
+        sanitized.amount     = std::clamp (finiteOr (p.amount,     0.0f), 0.0f, 1.0f);
+        sanitized.dbiasNorm  = std::clamp (finiteOr (p.dbiasNorm,  0.0f), 0.0f, 1.0f);
+        sanitized.targetLufs = std::clamp (finiteOr (p.targetLufs, -14.0f), -60.0f, 0.0f);
+
         // Knob-jump detection — same threshold as v0.6 (0.002/call).
-        if (std::abs (p.amount - params.amount) > 0.002f)
+        if (std::abs (sanitized.amount - params.amount) > 0.002f)
             knobJumpSamps = knobJumpDurationSamps;
 
-        params = p;
+        params = sanitized;
         recomputeModulatedCoefs();
     }
 
@@ -315,6 +320,11 @@ public:
     float getLastGrDb() const noexcept { return grDb; }
 
 private:
+    static float finiteOr (float value, float fallback) noexcept
+    {
+        return std::isfinite (value) ? value : fallback;
+    }
+
     void recomputeModulatedCoefs() noexcept
     {
         // Lerp detector parameters between music (DBIAS=0) and dialog

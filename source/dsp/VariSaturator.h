@@ -111,7 +111,12 @@ public:
         }
     }
 
-    void setParams (const Params& p) { params = p; }
+    void setParams (const Params& p)
+    {
+        params.amount     = std::clamp (finiteOr (p.amount,     0.0f), 0.0f, 1.0f);
+        params.targetLufs = std::clamp (finiteOr (p.targetLufs, -14.0f), -60.0f, 0.0f);
+        params.dbiasNorm  = std::clamp (finiteOr (p.dbiasNorm,  0.0f), 0.0f, 1.0f);
+    }
 
     void process (float* const* io, int numSamples) noexcept
     {
@@ -290,6 +295,11 @@ public:
     float getSatLevel() const noexcept { return satLevelLin; }
 
 private:
+    static float finiteOr (float value, float fallback) noexcept
+    {
+        return std::isfinite (value) ? value : fallback;
+    }
+
     // Tube2's asymmetric sqrt shaper, isolated. Continuous, bounded, and
     // produces no extra harmonics beyond what the asymmetry generates —
     // unlike a polynomial waveshaper that would also add odd-order

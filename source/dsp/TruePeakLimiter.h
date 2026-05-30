@@ -71,7 +71,9 @@ public:
 
     void setParams (const Params& p)
     {
-        params = p;
+        params.ceilingDb   = std::clamp (finiteOr (p.ceilingDb,   -1.0f), -60.0f, 0.0f);
+        params.releaseMs   = std::clamp (finiteOr (p.releaseMs,   60.0f),   1.0f, 10000.0f);
+        params.lookaheadMs = std::clamp (finiteOr (p.lookaheadMs,  1.0f),   0.1f, 10.0f);
         const double osRate = sr * (double) osFactor;
         relCoef = (float) std::exp (-1.0 / (osRate * params.releaseMs * 1.0e-3));
     }
@@ -142,6 +144,11 @@ public:
     }
 
 private:
+    static float finiteOr (float value, float fallback) noexcept
+    {
+        return std::isfinite (value) ? value : fallback;
+    }
+
     double sr {48000.0};
     int    nch {2};
     int    osFactor {4};

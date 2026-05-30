@@ -222,7 +222,16 @@ public:
 
     void setParams (const Params& p)
     {
-        params = p;
+        params.targetLufs = finiteOr (p.targetLufs, -16.0f);
+        params.targetLufs = std::clamp (params.targetLufs, -60.0f, 0.0f);
+        params.attackMs   = std::clamp (finiteOr (p.attackMs,   800.0f), 1.0f, 10000.0f);
+        params.releaseMs  = std::clamp (finiteOr (p.releaseMs, 3000.0f), 1.0f, 30000.0f);
+        params.maxBoostDb = std::clamp (finiteOr (p.maxBoostDb, 12.0f),  0.0f, 36.0f);
+        params.maxCutDb   = std::clamp (finiteOr (p.maxCutDb,   24.0f),  0.0f, 60.0f);
+        params.gateLufs   = std::clamp (finiteOr (p.gateLufs,  -45.0f), -120.0f, 0.0f);
+        params.gateHoldMs = std::clamp (finiteOr (p.gateHoldMs, 250.0f), 0.0f, 5000.0f);
+        params.depth      = std::clamp (finiteOr (p.depth,        1.0f), 0.0f, 1.0f);
+        params.dialogBias = std::clamp (finiteOr (p.dialogBias,   5.0f), 0.0f, 10.0f);
         updateBallistics();
         updateHold();
     }
@@ -948,6 +957,11 @@ public:
     }
 
 private:
+    static float finiteOr (float value, float fallback) noexcept
+    {
+        return std::isfinite (value) ? value : fallback;
+    }
+
     void updateDiagnostics (float levelerGrDb) noexcept
     {
         diagnostics.modulationIndex     = modAvg;
