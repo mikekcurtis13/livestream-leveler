@@ -193,7 +193,7 @@ public:
             float scInstAbs = 0.0f;
             for (int ch = 0; ch < nch; ++ch)
             {
-                const float x  = io[ch][n];
+                const float x  = sanitizeAudioSample (io[ch][n]);
                 const float hp = hpCoefLocal * (hpY[ch] + x - hpX[ch]);
                 hpY[ch] = hp;
                 hpX[ch] = x;
@@ -311,7 +311,10 @@ public:
             const float makeupLin = std::exp (ln10over20 * makeupDb);
             const float gainLin   = std::exp (-ln10over20 * finalGrDb) * makeupLin;
             for (int ch = 0; ch < nch; ++ch)
-                io[ch][n] *= gainLin;
+            {
+                const float x = sanitizeAudioSample (io[ch][n]);
+                io[ch][n] = sanitizeAudioSample (x * gainLin);
+            }
 
             lastGrDb = finalGrDb;
         }

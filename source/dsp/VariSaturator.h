@@ -195,7 +195,8 @@ public:
                 // Pre-scale into the saturator's −14 LUFS-equivalent
                 // operating point. The dry path still sees the original
                 // input level via the post-scale below.
-                const float drySample = io[ch][n] * driveScale;
+                const float inputSample = sanitizeAudioSample (io[ch][n]);
+                const float drySample = sanitizeAudioSample (inputSample * driveScale);
 
                 // Pre-emphasis low-shelf cut: subtract the LP'd signal,
                 // scaled by dbias. At dbias=0 the shaper sees drySample
@@ -269,7 +270,7 @@ public:
                 // (drySample * invDriveScale = io_orig), and the residue
                 // gets amplified by invDriveScale to land at the actual
                 // program level rather than the −14 LUFS-equivalent level.
-                io[ch][n] = (drySample + diffSumDcBlocked) * invDriveScale;
+                io[ch][n] = sanitizeAudioSample ((drySample + diffSumDcBlocked) * invDriveScale);
 
                 // Track the max residue magnitude across channels for
                 // the editor's saturation-level glow. Use the post-scale

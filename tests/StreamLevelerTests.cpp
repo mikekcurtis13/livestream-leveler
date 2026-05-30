@@ -920,6 +920,51 @@ namespace
         CHECK_GT (sat.getSatLevel(), 0.0f);
     }
 
+    void testVariCompAndSatRejectUnsafeSamples()
+    {
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        double phase = 0.0;
+        fillSine (buffer, phase, 997.0, 0.25f);
+        buffer.setSample (0, 0, std::numeric_limits<float>::quiet_NaN());
+        buffer.setSample (1, 1, std::numeric_limits<float>::infinity());
+        buffer.setSample (0, 2, 1.0e30f);
+        buffer.setSample (1, 3, -1.0e30f);
+
+        {
+            mkc::dsp::VariComp comp;
+            comp.prepare (kSampleRate, 2);
+            mkc::dsp::VariComp::Params params;
+            params.amount = 1.0f;
+            params.dbiasNorm = 0.5f;
+            params.targetLufs = -14.0f;
+            comp.setParams (params);
+
+            auto work = buffer;
+            float* io[2] = { work.getWritePointer (0), work.getWritePointer (1) };
+            const float gr = comp.process (io, work.getNumSamples());
+            CHECK (std::isfinite (gr));
+            CHECK (allSamplesFinite (work));
+            CHECK_LE (maxAbsSample (work), 1.0e6f);
+        }
+
+        {
+            mkc::dsp::VariSaturator sat;
+            sat.prepare (kSampleRate, 2);
+            mkc::dsp::VariSaturator::Params params;
+            params.amount = 1.0f;
+            params.dbiasNorm = 0.5f;
+            params.targetLufs = -60.0f;
+            sat.setParams (params);
+
+            auto work = buffer;
+            float* io[2] = { work.getWritePointer (0), work.getWritePointer (1) };
+            sat.process (io, work.getNumSamples());
+            CHECK (allSamplesFinite (work));
+            CHECK_LE (maxAbsSample (work), 1.0e6f);
+            CHECK (std::isfinite (sat.getSatLevel()));
+        }
+    }
+
     void testStereoStateDspIgnoresExtraPreparedChannels()
     {
         auto fillFourChannelHotFixture = [] (juce::AudioBuffer<float>& buffer, double& phase)
@@ -1606,6 +1651,7 @@ int main()
     testAgcDialogBiasZeroLeavesNoTail();
     testAgcGateAndCollapseFreezeGainRide();
     testVariCompAndSatGeneratedSafety();
+    testVariCompAndSatRejectUnsafeSamples();
     testStereoStateDspIgnoresExtraPreparedChannels();
     testMalformedDspParamsStayFinite();
     testDspRawPointerProcessorsIgnoreInvalidIo();
