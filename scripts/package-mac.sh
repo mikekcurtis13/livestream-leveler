@@ -24,6 +24,9 @@
 #   DIST_DIR                Default: dist
 #   CONFIG                  CMake config. Default: Release
 #   MAKE_DMG                "1" wraps the .pkg in a .dmg. Default: 0.
+#   STREAM_LEVELER_ENABLE_BETA_EXPIRY
+#                           OFF for normal release packages. Set ON only for
+#                           time-limited beta packages. Default: OFF.
 #
 # ──────────────────────────────────────────────────────────────────────────
 # First-time setup for notarization (run once, manually):
@@ -62,6 +65,7 @@ BUILD_DIR="${BUILD_DIR:-build}"
 DIST_DIR="${DIST_DIR:-dist}"
 CONFIG="${CONFIG:-Release}"
 MAKE_DMG="${MAKE_DMG:-0}"
+STREAM_LEVELER_ENABLE_BETA_EXPIRY="${STREAM_LEVELER_ENABLE_BETA_EXPIRY:-OFF}"
 
 DEVELOPER_ID_APP="${DEVELOPER_ID_APP:-}"
 DEVELOPER_ID_INSTALLER="${DEVELOPER_ID_INSTALLER:-}"
@@ -117,6 +121,10 @@ if [[ -z "$NOTARY_PROFILE" ]]; then
 fi
 
 # ── Build ─────────────────────────────────────────────────────────────────
+say "Configuring $CONFIG (beta expiry: $STREAM_LEVELER_ENABLE_BETA_EXPIRY)..."
+cmake -S "$REPO_DIR" -B "$BUILD_DIR" \
+      -DSTREAM_LEVELER_ENABLE_BETA_EXPIRY="$STREAM_LEVELER_ENABLE_BETA_EXPIRY"
+
 say "Building $CONFIG..."
 cmake --build "$BUILD_DIR" --config "$CONFIG"
 
