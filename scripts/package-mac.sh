@@ -74,6 +74,7 @@ NOTARY_PROFILE="${NOTARY_PROFILE:-}"
 INSTALLER_RES="$REPO_DIR/resources/installer"
 ENTITLEMENTS_PLUGIN="$INSTALLER_RES/entitlements/plugin.entitlements"
 ENTITLEMENTS_STANDALONE="$INSTALLER_RES/entitlements/standalone.entitlements"
+BLUETOOTH_PERMISSION_TEXT="Livestream Leveler uses Bluetooth only when you open Bluetooth MIDI pairing in Audio/MIDI Settings."
 
 if [[ -z "${VERSION:-}" ]]; then
     VERSION="$(grep -E '^project\(StreamLeveler VERSION' CMakeLists.txt \
@@ -161,6 +162,7 @@ sign_bundle() {
 }
 
 say "Signing bundles..."
+plutil -replace NSBluetoothAlwaysUsageDescription -string "$BLUETOOTH_PERMISSION_TEXT" "$APP_BUNDLE/Contents/Info.plist"
 sign_bundle "$AU_BUNDLE"   "$ENTITLEMENTS_PLUGIN"     "AU"
 sign_bundle "$VST3_BUNDLE" "$ENTITLEMENTS_PLUGIN"     "VST3"
 sign_bundle "$APP_BUNDLE"  "$ENTITLEMENTS_STANDALONE" "Standalone"

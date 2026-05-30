@@ -295,6 +295,10 @@ Patch applied after `f436aa6`:
   on the current build cache: `CMAKE_BUILD_TYPE=$CONFIG`,
   `STREAM_LEVELER_COPY_AFTER_BUILD=OFF`, and beta expiry controlled by the
   package-script environment variable.
+- The package script also writes `NSBluetoothAlwaysUsageDescription` into the
+  standalone `Info.plist` immediately before signing, so the final package does
+  not rely on CMake post-build commands running for an already-up-to-date
+  standalone target.
 
 Normal release package:
 
