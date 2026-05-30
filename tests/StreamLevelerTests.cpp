@@ -184,6 +184,12 @@ namespace
         return true;
     }
 
+    float processAgcBlock (mkc::dsp::AgcLoop& agc, juce::AudioBuffer<float>& buffer)
+    {
+        float* io[2] = { buffer.getWritePointer (0), buffer.getWritePointer (1) };
+        return agc.process (io, buffer.getNumSamples());
+    }
+
     bool buffersMatch (const juce::AudioBuffer<float>& a,
                        const juce::AudioBuffer<float>& b,
                        float tolerance)
@@ -561,6 +567,211 @@ namespace
         CHECK_GT (applauseDiagnostics.voiceScore, 0.50f);
         CHECK_LT (toneDiagnostics.voiceScore, 0.50f);
         CHECK_GT (applauseDiagnostics.voiceScore, toneDiagnostics.voiceScore + 0.20f);
+    }
+
+    void testAgcSectionGapFreezesGainRide()
+    {
+        mkc::dsp::AgcLoop agc;
+        agc.prepare (kSampleRate, 2);
+
+        auto params = defaultAgcParams();
+        params.targetLufs = -18.0f;
+        params.attackMs = 80.0f;
+        params.releaseMs = 250.0f;
+        params.maxBoostDb = 18.0f;
+        params.depth = 1.0f;
+        params.gateLufs = -80.0f;
+        agc.setParams (params);
+
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        double speechPhase = 0.0;
+        constexpr int speechBlocks = (int) (kSampleRate * 5.0 / kBlockSize);
+        for (int block = 0; block < speechBlocks; ++block)
+        {
+            fillSpeechLike (buffer, speechPhase, dbToGain (-32.0f));
+            agc.setSpectralFlatness (0.15f);
+            processAgcBlock (agc, buffer);
+        }
+
+        CHECK (agc.getDiagnostics().dialogSectionActive);
+        CHECK_GT (agc.getDiagnostics().voiceScore, 0.50f);
+
+        double padPhase = 0.0;
+        bool foundGap = false;
+        float heldGrDb = 0.0f;
+        constexpr int seekGapBlocks = (int) (kSampleRate * 5.0 / kBlockSize);
+        for (int block = 0; block < seekGapBlocks; ++block)
+        {
+            fillSine (buffer, padPhase, 440.0, dbToGain (-42.0f));
+            agc.setSpectralFlatness (0.01f);
+            const float grDb = processAgcBlock (agc, buffer);
+            const auto diagnostics = agc.getDiagnostics();
+            if (diagnostics.dialogSectionActive && diagnostics.voiceScore < 0.25f)
+            {
+                foundGap = true;
+                heldGrDb = grDb;
+                break;
+            }
+        }
+
+        CHECK (foundGap);
+        CHECK (agc.getDiagnostics().dialogSectionActive);
+        CHECK_LT (agc.getDiagnostics().voiceScore, 0.30f);
+
+        float maxDriftDb = 0.0f;
+        constexpr int holdBlocks = (int) (kSampleRate * 2.0 / kBlockSize);
+        for (int block = 0; block < holdBlocks; ++block)
+        {
+            fillSine (buffer, padPhase, 440.0, dbToGain (-42.0f));
+            agc.setSpectralFlatness (0.01f);
+            const float grDb = processAgcBlock (agc, buffer);
+            maxDriftDb = std::max (maxDriftDb, std::abs (grDb - heldGrDb));
+        }
+
+        CHECK_LT (maxDriftDb, 0.05f);
+        CHECK (agc.getDiagnostics().dialogSectionActive);
+    }
+
+    void testAgcDialogBiasZeroLeavesNoTail()
+    {
+        mkc::dsp::AgcLoop agc;
+        agc.prepare (kSampleRate, 2);
+
+        auto params = defaultAgcParams();
+        params.dialogBias = 0.0f;
+        params.gateLufs = -80.0f;
+        agc.setParams (params);
+
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        double phase = 0.0;
+        constexpr int speechBlocks = (int) (kSampleRate * 5.0 / kBlockSize);
+        for (int block = 0; block < speechBlocks; ++block)
+        {
+            fillSpeechLike (buffer, phase, dbToGain (-24.0f));
+            agc.setSpectralFlatness (0.15f);
+            processAgcBlock (agc, buffer);
+        }
+
+        const auto speechDiagnostics = agc.getDiagnostics();
+        CHECK_GT (speechDiagnostics.voiceScore, 0.55f);
+        CHECK (speechDiagnostics.dialogSectionActive);
+        CHECK_LT (std::abs (agc.getLastBiasDb()), 1.0e-6f);
+        CHECK_LT (std::abs (speechDiagnostics.dialogBiasDb), 1.0e-6f);
+
+        constexpr int tailBlocks = (int) (kSampleRate * 2.0 / kBlockSize);
+        for (int block = 0; block < tailBlocks; ++block)
+        {
+            fillSpeechLike (buffer, phase, dbToGain (-24.0f));
+            agc.setSpectralFlatness (0.15f);
+            processAgcBlock (agc, buffer);
+        }
+
+        CHECK_LT (std::abs (agc.getLastBiasDb()), 1.0e-6f);
+        CHECK_LT (std::abs (agc.getDiagnostics().dialogBiasDb), 1.0e-6f);
+    }
+
+    void testAgcGateAndCollapseFreezeGainRide()
+    {
+        {
+            mkc::dsp::AgcLoop agc;
+            agc.prepare (kSampleRate, 2);
+
+            auto params = defaultAgcParams();
+            params.targetLufs = -18.0f;
+            params.attackMs = 80.0f;
+            params.releaseMs = 250.0f;
+            params.depth = 1.0f;
+            params.dialogBias = 0.0f;
+            params.gateLufs = -58.0f;
+            agc.setParams (params);
+
+            juce::AudioBuffer<float> buffer (2, kBlockSize);
+            double phase = 0.0;
+            constexpr int warmBlocks = (int) (kSampleRate * 3.0 / kBlockSize);
+            for (int block = 0; block < warmBlocks; ++block)
+            {
+                fillSine (buffer, phase, 997.0, dbToGain (-38.0f));
+                processAgcBlock (agc, buffer);
+            }
+
+            bool foundGate = false;
+            float heldGrDb = 0.0f;
+            constexpr int seekGateBlocks = (int) (kSampleRate * 1.0 / kBlockSize);
+            for (int block = 0; block < seekGateBlocks; ++block)
+            {
+                buffer.clear();
+                const float grDb = processAgcBlock (agc, buffer);
+                if (agc.getDiagnostics().gateActive)
+                {
+                    foundGate = true;
+                    heldGrDb = grDb;
+                    break;
+                }
+            }
+
+            CHECK (foundGate);
+            float maxDriftDb = 0.0f;
+            constexpr int holdBlocks = (int) (kSampleRate * 1.0 / kBlockSize);
+            for (int block = 0; block < holdBlocks; ++block)
+            {
+                buffer.clear();
+                const float grDb = processAgcBlock (agc, buffer);
+                maxDriftDb = std::max (maxDriftDb, std::abs (grDb - heldGrDb));
+                CHECK (agc.getDiagnostics().gateActive);
+            }
+
+            CHECK_LT (maxDriftDb, 0.05f);
+        }
+
+        {
+            mkc::dsp::AgcLoop agc;
+            agc.prepare (kSampleRate, 2);
+
+            auto params = defaultAgcParams();
+            params.targetLufs = -24.0f;
+            params.attackMs = 80.0f;
+            params.releaseMs = 250.0f;
+            params.depth = 1.0f;
+            params.dialogBias = 0.0f;
+            params.gateLufs = -120.0f;
+            agc.setParams (params);
+
+            juce::AudioBuffer<float> buffer (2, kBlockSize);
+            double phase = 0.0;
+            bool foundCollapse = false;
+            float heldGrDb = 0.0f;
+            constexpr int seekCollapseBlocks = (int) (kSampleRate * 4.0 / kBlockSize);
+            for (int block = 0; block < seekCollapseBlocks; ++block)
+            {
+                fillSine (buffer, phase, 40.0, dbToGain (-6.0f));
+                agc.setSpectralFlatness (0.01f);
+                const float grDb = processAgcBlock (agc, buffer);
+                const auto diagnostics = agc.getDiagnostics();
+                if (diagnostics.spectrallyCollapsed)
+                {
+                    foundCollapse = true;
+                    heldGrDb = grDb;
+                    break;
+                }
+            }
+
+            CHECK (foundCollapse);
+            CHECK (! agc.getDiagnostics().gateActive);
+
+            float maxDriftDb = 0.0f;
+            constexpr int holdBlocks = (int) (kSampleRate * 2.0 / kBlockSize);
+            for (int block = 0; block < holdBlocks; ++block)
+            {
+                fillSine (buffer, phase, 40.0, dbToGain (-6.0f));
+                agc.setSpectralFlatness (0.01f);
+                const float grDb = processAgcBlock (agc, buffer);
+                maxDriftDb = std::max (maxDriftDb, std::abs (grDb - heldGrDb));
+                CHECK (agc.getDiagnostics().spectrallyCollapsed);
+            }
+
+            CHECK_LT (maxDriftDb, 0.05f);
+            CHECK (! agc.getDiagnostics().gateActive);
+        }
     }
 
     void testVariCompAndSatGeneratedSafety()
@@ -1162,6 +1373,9 @@ int main()
     testTruePeakLimiterTortureInputs();
     testAgcGeneratedGainDirection();
     testAgcApplauseHoldsDialogScore();
+    testAgcSectionGapFreezesGainRide();
+    testAgcDialogBiasZeroLeavesNoTail();
+    testAgcGateAndCollapseFreezeGainRide();
     testVariCompAndSatGeneratedSafety();
     testStereoStateDspIgnoresExtraPreparedChannels();
     testMalformedDspParamsStayFinite();
