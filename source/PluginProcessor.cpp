@@ -72,7 +72,6 @@ LivestreamLevelerProcessor::LivestreamLevelerProcessor()
                             if (keyParts->slug == activation->slug && keyParts->nonce == activation->nonce)
                             {
                                 testerName      = keyParts->slug;
-                                activationToken = tokenText;
                                 licensed.store (true, std::memory_order_relaxed);
 
                                 // Restore seat info from the sibling file
@@ -310,7 +309,6 @@ LivestreamLevelerProcessor::tryActivate (const juce::String& enteredKey)
         juce::String (returnedSeatCount) + "|" + juce::String (returnedSeatLimit));
 
     testerName      = local->slug;
-    activationToken = returnedToken;
     licensed.store (true, std::memory_order_relaxed);
     seatCount.store (returnedSeatCount, std::memory_order_relaxed);
     seatLimit.store (returnedSeatLimit, std::memory_order_relaxed);
@@ -489,6 +487,24 @@ void LivestreamLevelerProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     processInternal (buffer, isBypassed);
 }
 
+void LivestreamLevelerProcessor::captureDryDelay (const juce::AudioBuffer<float>& buffer, int numSamples)
+{
+    if (dryScratch.getNumSamples() < numSamples)
+        dryScratch.setSize (2, numSamples, false, false, true);
+
+    for (int n = 0; n < numSamples; ++n)
+    {
+        for (int ch = 0; ch < 2; ++ch)
+        {
+            float* line = dryDelayBuf.getWritePointer (ch);
+            const float in = buffer.getReadPointer (ch)[n];
+            dryScratch.getWritePointer (ch)[n] = line[dryDelayPos];
+            line[dryDelayPos] = in;
+        }
+        dryDelayPos = (dryDelayPos + 1) % dryDelayLength;
+    }
+}
+
 void LivestreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buffer, bool isBypassed)
 {
     juce::ScopedNoDenormals noDenormals;
@@ -506,20 +522,7 @@ void LivestreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buff
     if (betaExpired.load (std::memory_order_relaxed)
      || (! licensed.load (std::memory_order_relaxed) && isDemoExpired()))
     {
-        if (dryScratch.getNumSamples() < numSamples)
-            dryScratch.setSize (2, numSamples, false, false, true);
-
-        for (int n = 0; n < numSamples; ++n)
-        {
-            for (int ch = 0; ch < 2; ++ch)
-            {
-                float* line = dryDelayBuf.getWritePointer (ch);
-                const float in = buffer.getReadPointer (ch)[n];
-                dryScratch.getWritePointer (ch)[n] = line[dryDelayPos];
-                line[dryDelayPos] = in;
-            }
-            dryDelayPos = (dryDelayPos + 1) % dryDelayLength;
-        }
+        captureDryDelay (buffer, numSamples);
 
         for (int ch = 0; ch < 2; ++ch)
             std::memcpy (buffer.getWritePointer (ch),
@@ -561,20 +564,7 @@ void LivestreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buff
     // Capture the dry input into a latency-matched delay line. We'll use this
     // as the bit-perfect passthrough during bypass and crossfade through it on
     // bypass-state changes.
-    if (dryScratch.getNumSamples() < numSamples)
-        dryScratch.setSize (2, numSamples, false, false, true);
-
-    for (int n = 0; n < numSamples; ++n)
-    {
-        for (int ch = 0; ch < 2; ++ch)
-        {
-            float* line = dryDelayBuf.getWritePointer (ch);
-            const float in = buffer.getReadPointer (ch)[n];
-            dryScratch.getWritePointer (ch)[n] = line[dryDelayPos];
-            line[dryDelayPos] = in;
-        }
-        dryDelayPos = (dryDelayPos + 1) % dryDelayLength;
-    }
+    captureDryDelay (buffer, numSamples);
 
     // Input trim — a static gain to land the program in target's neighbourhood
     // before the AGC takes over fine-tuning. Applied to the live (wet) path
@@ -757,10 +747,7 @@ void LivestreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buff
     const float rampSec = transientSurge                            ? 0.010f
                         : (dbiasNormTarget > variDialogMixState)    ? 0.300f
                         : 0.150f;
-    const float blockSec_ramp = (srForRamp > 0.0)
-        ? (float) (numSamples / srForRamp)
-        : 0.001f;
-    const float rampStep = blockSec_ramp / std::max (rampSec, 1.0e-3f);
+    const float rampStep = blockSec / std::max (rampSec, 1.0e-3f);   // blockSec computed once above
     const float dmDelta = dbiasNormTarget - variDialogMixState;
     if      (dmDelta >  rampStep) variDialogMixState += rampStep;
     else if (dmDelta < -rampStep) variDialogMixState -= rampStep;

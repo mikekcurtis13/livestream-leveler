@@ -17,7 +17,6 @@ class LoudnessMeter
 public:
     void prepare (double sampleRate, int numChannels, double windowSeconds = 3.0)
     {
-        sr  = sampleRate;
         nch = numChannels;
         kw.prepare (sampleRate, numChannels);
 
@@ -57,7 +56,6 @@ public:
     }
 
 private:
-    double sr {48000.0};
     int    nch {2};
     KWeighting kw;
     std::vector<float> buffer;

@@ -108,8 +108,6 @@ void BetaOverlay::setDismissable (bool b)
     repaint();
 }
 
-void BetaOverlay::setTesterName (const juce::String&) {}
-
 void BetaOverlay::setExpirationDateText (const juce::String& dateStr)
 {
     expirationText = dateStr;

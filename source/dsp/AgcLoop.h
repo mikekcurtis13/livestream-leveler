@@ -145,7 +145,6 @@ public:
         kw.reset();
         envMs        = 1.0e-12f;
         gateEnvMs    = 1.0e-12f;
-        peakKLin     = 1.0e-6f;
         gainDb       = 0.0f;
         gated        = false;
         gatedSamples = 0;
@@ -157,7 +156,6 @@ public:
         for (auto& v : lpDetY)  v = 0.0f;
         bpMs         = 1.0e-12f;
         detMs        = 1.0e-12f;
-        bpPeakLin    = 1.0e-6f;
         detPeakLin   = 1.0e-6f;
         envFast      = 0.0f;
         modSlowEnv   = 0.0f;
@@ -246,9 +244,7 @@ public:
         for (int n = 0; n < numSamples; ++n)
         {
             float msInst    = 0.0f;
-            float peakInst  = 0.0f;
             float bpMsInst  = 0.0f;
-            float bpPeakInst= 0.0f;
             float detMsInst = 0.0f;
             float detPeakInst = 0.0f;
             float detMonoAbs = 0.0f;
@@ -262,8 +258,6 @@ public:
                 const float xRaw = io[ch][n];
                 const float k = kw.processSample (ch, xRaw);
                 msInst += k * k;
-                const float kAbs = std::abs (k);
-                if (kAbs > peakInst) peakInst = kAbs;
 
                 // bp band (200-4000 Hz) for broadband classification:
                 // speechFrac, M/S center-dominance.
@@ -274,8 +268,6 @@ public:
                 const float bp = lpY[ch];
 
                 bpMsInst += bp * bp;
-                const float bpAbs = std::abs (bp);
-                if (bpAbs > bpPeakInst) bpPeakInst = bpAbs;
 
                 // det band (500-4000 Hz) for mod and crest. Tighter HP excludes
                 // pad warmth and male vocal fundamentals so the detector tracks
@@ -367,12 +359,6 @@ public:
             if (spectrallyCollapsed) { if (subFracSlow < collapseExit)  spectrallyCollapsed = false; }
             else                     { if (subFracSlow > collapseEnter) spectrallyCollapsed = true;  }
 
-            // K-weighted peak: instant attack, exponential release.
-            if (peakInst > peakKLin) peakKLin = peakInst;
-            else                     peakKLin = peakRelCoef * peakKLin;
-            // bp peak (used for any bp-band crest analyses).
-            if (bpPeakInst > bpPeakLin) bpPeakLin = bpPeakInst;
-            else                        bpPeakLin = peakRelCoef * bpPeakLin;
             // det peak — drives the bedness crest factor on 500-4000 band.
             if (detPeakInst > detPeakLin) detPeakLin = detPeakInst;
             else                          detPeakLin = peakRelCoef * detPeakLin;
@@ -932,7 +918,6 @@ private:
     float gateMsCoef {0};
     float gateEnvMs  {1.0e-12f};
     float peakRelCoef{0};
-    float peakKLin   {1.0e-6f};
     float biasAttCoef{0};
     float biasRelCoef{0};
 
@@ -951,7 +936,6 @@ private:
     float lpDetY[2]    {0, 0};
     float bpMs         {1.0e-12f};
     float detMs        {1.0e-12f};
-    float bpPeakLin    {1.0e-6f};
     float detPeakLin   {1.0e-6f};
     float envFastCoef  {0};
     float envFast      {0};

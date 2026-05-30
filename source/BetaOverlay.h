@@ -28,7 +28,6 @@ public:
     // overlay is mandatory.
     void setDismissable (bool b);
 
-    void setTesterName (const juce::String& name);             // welcome line on Activate's success state (unused at present)
     void setExpirationDateText (const juce::String& dateStr);  // body line on Expired
 
     // Override the default error text shown when onActivate returns

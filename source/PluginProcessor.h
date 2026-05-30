@@ -120,6 +120,9 @@ public:
 
 private:
     void processInternal (juce::AudioBuffer<float>&, bool isBypassed);
+    // Capture the latency-matched dry signal into dryScratch and advance the
+    // delay line. Shared by the demo-passthrough branch and the main path.
+    void captureDryDelay (const juce::AudioBuffer<float>& buffer, int numSamples);
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 
     // OSC control surface for Bitfocus Companion (v0.8.0 experimental).
@@ -176,7 +179,6 @@ private:
     // or no activation has happened yet this session).
     std::atomic<int>   seatCount    { -1 };
     std::atomic<int>   seatLimit    { -1 };
-    juce::String       activationToken;
     juce::String       cachedMachineId;
 
     // Wall-clock moment this plugin instance was constructed. Used to

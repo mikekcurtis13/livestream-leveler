@@ -113,10 +113,11 @@ void OscBridge::timerCallback()
     // values are always moving on real program. Short-term LUFS drives
     // the touch-strip global meter on Companion; limiter GR feeds the
     // AGC alarm + a "limiter activity" indicator.
+    const float limGrDb = (float) getLimGrFn();   // one read feeds both the meter feed and the alarm below
     (void) sender.send (juce::OSCAddressPattern (kAddrMeterLufs),
                         (float) getLufsSFn());
     (void) sender.send (juce::OSCAddressPattern (kAddrMeterLimGr),
-                        (float) getLimGrFn());
+                        limGrDb);
 
     // AGC alarm — ring-buffer count of "limiter was hot" ticks over
     // the last 10 s, with hysteresis on the engage/release thresholds
@@ -124,7 +125,7 @@ void OscBridge::timerCallback()
     // don't flicker it off. On-change emit since the LED only paints
     // on transitions; the limGr feed above carries the moment-to-
     // moment fine grain.
-    const bool hotNow = getLimGrFn() > kAlarmHotThreshDb;
+    const bool hotNow = limGrDb > kAlarmHotThreshDb;
     if (alarmHistory[alarmIdx]) --alarmHotCount;
     alarmHistory[alarmIdx] = hotNow;
     if (hotNow)                  ++alarmHotCount;

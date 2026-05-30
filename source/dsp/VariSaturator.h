@@ -64,7 +64,6 @@ public:
 
     void prepare (double sampleRate, int numChannels)
     {
-        sr  = sampleRate;
         nch = numChannels;
 
         // ~5 Hz DC blocker on the residue path. Subsonic — no audible
@@ -216,7 +215,6 @@ public:
                     (emphSample + last1[ch]
                      + (-last2[ch] + last3[ch]) * 0.04142135623730951f)
                     * 0.5f;
-                const float halfDrySample = halfwaySample;
 
                 last3[ch] = last2[ch];
                 last2[ch] = last1[ch];
@@ -228,7 +226,7 @@ public:
                 // ATA filter on the half-path residue. ataA / ataB are
                 // shared with the full path below; the cross-coupling is
                 // what creates the interleaved anti-aliasing effect.
-                float halfAtaC = halfShaped - halfDrySample;
+                float halfAtaC = halfShaped - halfwaySample;
                 ataA[ch] *= 0.915965594177219f;
                 ataB[ch] *= 0.915965594177219f;
                 ataB[ch] += halfAtaC;
@@ -327,7 +325,6 @@ private:
 
     Params params;
 
-    double sr  {48000.0};
     int    nch {2};
 
     // 4-tap interpolator history for the half-step path.
