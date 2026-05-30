@@ -286,8 +286,15 @@ Patch applied after `f436aa6`:
 
   ```bash
   cmake -S "$REPO_DIR" -B "$BUILD_DIR" \
+        -DCMAKE_BUILD_TYPE="$CONFIG" \
+        -DSTREAM_LEVELER_COPY_AFTER_BUILD=OFF \
         -DSTREAM_LEVELER_ENABLE_BETA_EXPIRY="$STREAM_LEVELER_ENABLE_BETA_EXPIRY"
   ```
+
+- The package script now forces package-safe build settings instead of relying
+  on the current build cache: `CMAKE_BUILD_TYPE=$CONFIG`,
+  `STREAM_LEVELER_COPY_AFTER_BUILD=OFF`, and beta expiry controlled by the
+  package-script environment variable.
 
 Normal release package:
 

@@ -123,6 +123,8 @@ fi
 # ── Build ─────────────────────────────────────────────────────────────────
 say "Configuring $CONFIG (beta expiry: $STREAM_LEVELER_ENABLE_BETA_EXPIRY)..."
 cmake -S "$REPO_DIR" -B "$BUILD_DIR" \
+      -DCMAKE_BUILD_TYPE="$CONFIG" \
+      -DSTREAM_LEVELER_COPY_AFTER_BUILD=OFF \
       -DSTREAM_LEVELER_ENABLE_BETA_EXPIRY="$STREAM_LEVELER_ENABLE_BETA_EXPIRY"
 
 say "Building $CONFIG..."
