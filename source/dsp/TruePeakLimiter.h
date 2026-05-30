@@ -86,7 +86,7 @@ public:
     float process (juce::AudioBuffer<float>& buffer) noexcept
     {
         const int n = buffer.getNumSamples();
-        if (n == 0 || os == nullptr) return 0.0f;
+        if (n == 0 || os == nullptr || buffer.getNumChannels() != nch) return 0.0f;
 
         juce::dsp::AudioBlock<float> bbBlock (buffer);
         auto osBlock = os->processSamplesUp (bbBlock);

@@ -31,6 +31,12 @@ public:
 
     inline float processSample (int ch, float x) noexcept
     {
+        if (ch < 0 || ch >= (int) channels.size())
+            return 0.0f;
+
+        if (! std::isfinite (x))
+            x = 0.0f;
+
         auto& s = channels[(size_t) ch];
 
         const float y1 = s1.b0 * x + s1.b1 * s.x1_1 + s1.b2 * s.x1_2

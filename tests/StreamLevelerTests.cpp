@@ -275,6 +275,35 @@ namespace
         CHECK_GT (sumSq, 0.0);
     }
 
+    void testKWeightingRejectsInvalidSamples()
+    {
+        mkc::dsp::KWeighting kw;
+        kw.prepare (kSampleRate, 2);
+
+        CHECK_LT (std::abs (kw.processSample (-1, 0.5f)), 1.0e-6f);
+        CHECK_LT (std::abs (kw.processSample (2, 0.5f)), 1.0e-6f);
+
+        const float nan = std::numeric_limits<float>::quiet_NaN();
+        const float inf = std::numeric_limits<float>::infinity();
+        CHECK (std::isfinite (kw.processSample (0, nan)));
+        CHECK (std::isfinite (kw.processSample (1, inf)));
+
+        double phase = 0.0;
+        double sumSq = 0.0;
+        constexpr double freq = 1000.0;
+        constexpr double phaseInc = 2.0 * kPi * freq / kSampleRate;
+        for (int n = 0; n < 4800; ++n)
+        {
+            const float x = (float) (0.1 * std::sin (phase));
+            phase += phaseInc;
+            const float y = kw.processSample (0, x);
+            CHECK (std::isfinite (y));
+            sumSq += (double) y * (double) y;
+        }
+
+        CHECK_GT (sumSq, 0.0);
+    }
+
     void testLoudnessMeterSanity()
     {
         mkc::dsp::LoudnessMeter silenceMeter;
@@ -439,6 +468,28 @@ namespace
             }
 
             CHECK_LE (tailPeak, 1.0e-4f);
+        }
+
+        {
+            mkc::dsp::TruePeakLimiter limiter;
+            limiter.prepare (kSampleRate, 2, kBlockSize);
+
+            juce::AudioBuffer<float> mono (1, kBlockSize);
+            juce::AudioBuffer<float> surroundish (3, kBlockSize);
+            for (int n = 0; n < kBlockSize; ++n)
+            {
+                mono.setSample (0, n, 2.0f);
+                surroundish.setSample (0, n, 2.0f);
+                surroundish.setSample (1, n, -2.0f);
+                surroundish.setSample (2, n, 0.5f);
+            }
+
+            CHECK_LT (limiter.process (mono), 1.0e-6f);
+            CHECK_LT (limiter.process (surroundish), 1.0e-6f);
+            CHECK (allSamplesFinite (mono));
+            CHECK (allSamplesFinite (surroundish));
+            CHECK_GT (maxAbsSample (mono), 1.9f);
+            CHECK_GT (maxAbsSample (surroundish), 1.9f);
         }
     }
 
@@ -1440,6 +1491,7 @@ int main()
     testLegacyLicenseRoundTrip();
     testMachineIdHelpers();
     testKWeightingProducesFiniteOutput();
+    testKWeightingRejectsInvalidSamples();
     testLoudnessMeterSanity();
     testTruePeakLimiterCeiling();
     testTruePeakLimiterTortureInputs();
