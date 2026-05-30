@@ -1,5 +1,6 @@
 #pragma once
 
+#include "DspSafety.h"
 #include "KWeighting.h"
 
 #include <algorithm>
@@ -50,7 +51,8 @@ public:
 
     void prepare (double sampleRate, int numChannels)
     {
-        sr  = sampleRate;
+        sr  = sanitizeSampleRate (sampleRate);
+        sampleRate = sr;
         nch = std::clamp (numChannels, 0, kMaxChannels);
         kw.prepare (sampleRate, nch);
 
@@ -245,7 +247,10 @@ public:
     // crest) is measured internally. 1.0 = fully broadband → gate open; a
     // flute reads ~0.01. Defaults to 1.0, so a host that never calls this
     // leaves the detector at its pre-v0.8.5 behaviour.
-    void setSpectralFlatness (float f) noexcept { extFlatness = f; }
+    void setSpectralFlatness (float f) noexcept
+    {
+        extFlatness = std::clamp (finiteOr (f, 1.0f), 0.0f, 1.0f);
+    }
 
     // Magnitude of the active Dialog Bias target offset, in dB (positive).
     float getLastBiasDb() const noexcept { return lastBiasDb; }

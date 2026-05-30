@@ -1,5 +1,7 @@
 #pragma once
 
+#include "DspSafety.h"
+
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_dsp/juce_dsp.h>
 
@@ -27,11 +29,11 @@ public:
 
     void prepare (double sampleRate, int numChannels, int maxBlockSize)
     {
-        sr  = sampleRate;
-        nch = numChannels;
+        sr  = sanitizeSampleRate (sampleRate);
+        nch = std::clamp (numChannels, 1, 64);
 
         os = std::make_unique<juce::dsp::Oversampling<float>>(
-                 (size_t) numChannels,
+                 (size_t) nch,
                  2u,   // 2^2 = 4× oversampling
                  juce::dsp::Oversampling<float>::filterHalfBandFIREquiripple,
                  true,
@@ -41,12 +43,12 @@ public:
         os->reset();
 
         osFactor = 4;
-        const double osRate = sampleRate * (double) osFactor;
+        const double osRate = sr * (double) osFactor;
 
         const int osLookahead = std::max (1, (int) std::ceil (osRate * params.lookaheadMs * 1.0e-3));
         lookaheadOsSamples = osLookahead;
 
-        osDelay.setSize (numChannels, osLookahead + 1);
+        osDelay.setSize (nch, osLookahead + 1);
         osDelay.clear();
         delayWritePos = 0;
 

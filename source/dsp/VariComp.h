@@ -1,5 +1,7 @@
 #pragma once
 
+#include "DspSafety.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -58,7 +60,8 @@ public:
 
     void prepare (double sampleRate, int numChannels)
     {
-        sr  = sampleRate;
+        sr  = sanitizeSampleRate (sampleRate);
+        sampleRate = sr;
         nch = std::clamp (numChannels, 0, kMaxChannels);
 
         // RMS smoother attack — fast enough that transients still

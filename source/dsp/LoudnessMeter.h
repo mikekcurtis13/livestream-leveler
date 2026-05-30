@@ -1,7 +1,9 @@
 #pragma once
 
+#include "DspSafety.h"
 #include "KWeighting.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <vector>
@@ -17,10 +19,15 @@ class LoudnessMeter
 public:
     void prepare (double sampleRate, int numChannels, double windowSeconds = 3.0)
     {
-        nch = numChannels;
-        kw.prepare (sampleRate, numChannels);
+        const double sr = sanitizeSampleRate (sampleRate);
+        const double safeWindowSeconds = std::isfinite (windowSeconds)
+            ? std::clamp (windowSeconds, 0.001, 30.0)
+            : 3.0;
 
-        const int windowSamples = std::max (1, (int) std::round (sampleRate * windowSeconds));
+        nch = std::clamp (numChannels, 0, 64);
+        kw.prepare (sr, nch);
+
+        const int windowSamples = std::max (1, (int) std::round (sr * safeWindowSeconds));
         buffer.assign ((size_t) windowSamples, 0.0f);
         writeIdx = 0;
         sumSq    = 0.0;

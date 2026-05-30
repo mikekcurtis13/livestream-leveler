@@ -1,6 +1,9 @@
 #pragma once
 
+#include "DspSafety.h"
+
 #include <array>
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
@@ -14,9 +17,10 @@ class KWeighting
 public:
     void prepare (double sampleRate, int numChannels)
     {
-        designStage1 (sampleRate);
-        designStage2 (sampleRate);
-        channels.assign ((size_t) numChannels, ChannelState{});
+        const double sr = sanitizeSampleRate (sampleRate);
+        designStage1 (sr);
+        designStage2 (sr);
+        channels.assign ((size_t) std::clamp (numChannels, 0, 64), ChannelState{});
     }
 
     void reset()

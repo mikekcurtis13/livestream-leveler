@@ -1,5 +1,7 @@
 #pragma once
 
+#include "DspSafety.h"
+
 #include <juce_dsp/juce_dsp.h>
 
 #include <algorithm>
@@ -28,7 +30,7 @@ class SpectralFlatness
 public:
     void prepare (double sampleRate)
     {
-        sr = sampleRate;
+        sr = sanitizeSampleRate (sampleRate);
         // Bin range covering 500–4000 Hz at this FFT size. Bin 0 (DC) is
         // always excluded.
         binLo = std::max (1,            (int) std::floor (500.0  * fftSize / sr));

@@ -650,6 +650,7 @@ namespace
             params.depth = inf;
             params.dialogBias = nan;
             agc.setParams (params);
+            agc.setSpectralFlatness (nan);
 
             auto work = buffer;
             float* io[2] = { work.getWritePointer (0), work.getWritePointer (1) };
@@ -704,6 +705,157 @@ namespace
             const float gr = limiter.process (work);
             CHECK (std::isfinite (gr));
             CHECK (allSamplesFinite (work));
+        }
+    }
+
+    void testDspPrepareHandlesHostileHostInputs()
+    {
+        const double hostileRates[] {
+            0.0,
+            -48000.0,
+            std::numeric_limits<double>::quiet_NaN(),
+            std::numeric_limits<double>::infinity(),
+            1000000000.0
+        };
+
+        for (double sampleRate : hostileRates)
+        {
+            juce::AudioBuffer<float> buffer (2, kBlockSize);
+            double phase = 0.0;
+            fillSine (buffer, phase, 997.0, 0.25f);
+            float* io[2] = { buffer.getWritePointer (0), buffer.getWritePointer (1) };
+            const float* constIn[2] = { buffer.getReadPointer (0), buffer.getReadPointer (1) };
+
+            {
+                mkc::dsp::KWeighting kw;
+                kw.prepare (sampleRate, 2);
+                float last = 0.0f;
+                for (int n = 0; n < buffer.getNumSamples(); ++n)
+                    last = kw.processSample (0, buffer.getSample (0, n));
+                CHECK (std::isfinite (last));
+            }
+
+            {
+                mkc::dsp::LoudnessMeter meter;
+                meter.prepare (sampleRate, 2, std::numeric_limits<double>::infinity());
+                meter.process (constIn, buffer.getNumSamples());
+                CHECK (std::isfinite (meter.getMomentaryLufs()));
+            }
+
+            {
+                mkc::dsp::SpectralFlatness flatness;
+                flatness.prepare (sampleRate);
+                const float f = flatness.process (io, buffer.getNumSamples());
+                CHECK (std::isfinite (f));
+                CHECK (f >= 0.0f);
+            }
+
+            {
+                mkc::dsp::AgcLoop agc;
+                agc.prepare (sampleRate, 2);
+                agc.setParams (defaultAgcParams());
+                agc.setSpectralFlatness (0.15f);
+                const float gr = agc.process (io, buffer.getNumSamples());
+                CHECK (std::isfinite (gr));
+                CHECK (allSamplesFinite (buffer));
+            }
+
+            {
+                mkc::dsp::VariComp comp;
+                comp.prepare (sampleRate, 2);
+                mkc::dsp::VariComp::Params params;
+                params.amount = 0.5f;
+                params.dbiasNorm = 0.0f;
+                params.targetLufs = -14.0f;
+                comp.setParams (params);
+                const float gr = comp.process (io, buffer.getNumSamples());
+                CHECK (std::isfinite (gr));
+                CHECK (allSamplesFinite (buffer));
+            }
+
+            {
+                mkc::dsp::VariSaturator sat;
+                sat.prepare (sampleRate, 2);
+                mkc::dsp::VariSaturator::Params params;
+                params.amount = 0.3f;
+                params.dbiasNorm = 0.0f;
+                params.targetLufs = -14.0f;
+                sat.setParams (params);
+                sat.process (io, buffer.getNumSamples());
+                CHECK (std::isfinite (sat.getSatLevel()));
+                CHECK (allSamplesFinite (buffer));
+            }
+
+            {
+                mkc::dsp::TruePeakLimiter limiter;
+                limiter.prepare (sampleRate, 2, kBlockSize);
+                mkc::dsp::TruePeakLimiter::Params params;
+                params.ceilingDb = -1.0f;
+                limiter.setParams (params);
+                const float gr = limiter.process (buffer);
+                CHECK (std::isfinite (gr));
+                CHECK (allSamplesFinite (buffer));
+            }
+        }
+    }
+
+    void testDspHandlesVariableBlockSizes()
+    {
+        constexpr int maxHostileBlock = 4096;
+        const int blockSizes[] { 0, 1, 2, 7, 64, 513, 2048, maxHostileBlock };
+
+        mkc::dsp::SpectralFlatness flatness;
+        mkc::dsp::AgcLoop agc;
+        mkc::dsp::VariComp comp;
+        mkc::dsp::VariSaturator sat;
+        mkc::dsp::TruePeakLimiter limiter;
+
+        flatness.prepare (kSampleRate);
+        agc.prepare (kSampleRate, 2);
+        agc.setParams (defaultAgcParams());
+
+        comp.prepare (kSampleRate, 2);
+        mkc::dsp::VariComp::Params compParams;
+        compParams.amount = 0.5f;
+        compParams.dbiasNorm = 0.0f;
+        compParams.targetLufs = -14.0f;
+        comp.setParams (compParams);
+
+        sat.prepare (kSampleRate, 2);
+        mkc::dsp::VariSaturator::Params satParams;
+        satParams.amount = 0.3f;
+        satParams.dbiasNorm = 0.0f;
+        satParams.targetLufs = -14.0f;
+        sat.setParams (satParams);
+
+        limiter.prepare (kSampleRate, 2, maxHostileBlock);
+        mkc::dsp::TruePeakLimiter::Params limiterParams;
+        limiterParams.ceilingDb = -1.0f;
+        limiter.setParams (limiterParams);
+
+        double phase = 0.0;
+        for (int blockSize : blockSizes)
+        {
+            juce::AudioBuffer<float> buffer (2, blockSize);
+            if (blockSize > 0)
+                fillSine (buffer, phase, 997.0, 0.5f);
+
+            float* io[2] = {
+                blockSize > 0 ? buffer.getWritePointer (0) : nullptr,
+                blockSize > 0 ? buffer.getWritePointer (1) : nullptr
+            };
+
+            agc.setSpectralFlatness (flatness.process (io, blockSize));
+            const float agcGr = agc.process (io, blockSize);
+            const float compGr = comp.process (io, blockSize);
+            sat.process (io, blockSize);
+            const float limiterGr = limiter.process (buffer);
+
+            CHECK (std::isfinite (agcGr));
+            CHECK (std::isfinite (compGr));
+            CHECK (std::isfinite (sat.getSatLevel()));
+            CHECK (std::isfinite (limiterGr));
+            CHECK (allSamplesFinite (buffer));
         }
     }
 
@@ -880,6 +1032,8 @@ int main()
     testVariCompAndSatGeneratedSafety();
     testStereoStateDspIgnoresExtraPreparedChannels();
     testMalformedDspParamsStayFinite();
+    testDspPrepareHandlesHostileHostInputs();
+    testDspHandlesVariableBlockSizes();
     testOptionalMosaicGoldenWindows();
 
     if (gFailures != 0)

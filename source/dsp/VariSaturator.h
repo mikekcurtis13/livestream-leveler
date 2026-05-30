@@ -1,5 +1,7 @@
 #pragma once
 
+#include "DspSafety.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -59,6 +61,7 @@ public:
 
     void prepare (double sampleRate, int numChannels)
     {
+        sampleRate = sanitizeSampleRate (sampleRate);
         nch = std::clamp (numChannels, 0, kMaxChannels);
 
         // ~5 Hz DC blocker on the residue path. Subsonic — no audible
