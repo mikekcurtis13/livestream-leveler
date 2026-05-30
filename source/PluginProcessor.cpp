@@ -50,15 +50,23 @@ namespace
     // user's Speed and Vari Mode settings are untouched while engaged.
     constexpr auto pVocalRider = "vocalRider";
 
-    void sanitizeNonFiniteSamples (juce::AudioBuffer<float>& buffer, int numSamples) noexcept
+    void sanitizeUnsafeSamples (juce::AudioBuffer<float>& buffer, int numSamples) noexcept
     {
+        // Far above any meaningful audio level, but low enough to keep
+        // detector energy math out of float overflow if an upstream plugin
+        // emits an absurd finite value.
+        constexpr float kMaxSafeSample = 1.0e6f;
         const int channels = buffer.getNumChannels();
         for (int ch = 0; ch < channels; ++ch)
         {
             float* p = buffer.getWritePointer (ch);
             for (int n = 0; n < numSamples; ++n)
+            {
                 if (! std::isfinite (p[n]))
                     p[n] = 0.0f;
+                else
+                    p[n] = std::clamp (p[n], -kMaxSafeSample, kMaxSafeSample);
+            }
         }
     }
 }
@@ -550,8 +558,8 @@ void LivestreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buff
         return;
 
     // Contain bad upstream samples at the processor boundary before the dry
-    // delay, meters, or detector filters can store non-finite state.
-    sanitizeNonFiniteSamples (buffer, numSamples);
+    // delay, meters, or detector filters can store unsafe state.
+    sanitizeUnsafeSamples (buffer, numSamples);
 
     if (buffer.getNumChannels() < 2)
         return;
@@ -851,7 +859,7 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
         buffer.applyGain (std::exp (ln10over20 * outTrim));
 
     // True-peak brickwall.
-    sanitizeNonFiniteSamples (buffer, numSamples);
+    sanitizeUnsafeSamples (buffer, numSamples);
     const float limGr = limiter.process (buffer);
     limiterGrDb.store (limGr, std::memory_order_relaxed);
 
@@ -883,8 +891,8 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     }
 
     // Last-resort output guard. This keeps one numerical failure from sending
-    // NaN/inf downstream or poisoning the post-chain meters.
-    sanitizeNonFiniteSamples (buffer, numSamples);
+    // invalid or absurdly large values downstream.
+    sanitizeUnsafeSamples (buffer, numSamples);
 
     // Post-everything peak (sample peak — close enough for display).
     float peak = 0.0f;

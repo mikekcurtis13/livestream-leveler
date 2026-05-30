@@ -1346,6 +1346,10 @@ namespace
                     buffer.setSample (1, 1, std::numeric_limits<float>::infinity());
                 if (blockSize > 3)
                     buffer.setSample (0, 3, -std::numeric_limits<float>::infinity());
+                if (blockSize > 5)
+                    buffer.setSample (1, 5, 1.0e30f);
+                if (blockSize > 7)
+                    buffer.setSample (0, 7, -1.0e30f);
 
                 if (auto* bypass = processor.apvts.getParameter ("bypass"))
                     bypass->setValueNotifyingHost (((round + i) & 1) ? 1.0f : 0.0f);
@@ -1356,6 +1360,7 @@ namespace
                     processor.processBlock (buffer, midi);
 
                 CHECK (allSamplesFinite (buffer));
+                CHECK_LE (maxAbsSample (buffer), 1.0e6f);
                 CHECK (std::isfinite (processor.getOutputPeakDb()));
                 CHECK (std::isfinite (processor.getLevelerGrDb()));
                 CHECK (std::isfinite (processor.getDialogBiasDb()));
