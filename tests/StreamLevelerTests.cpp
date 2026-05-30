@@ -492,6 +492,29 @@ namespace
             CHECK_GT (maxAbsSample (mono), 1.9f);
             CHECK_GT (maxAbsSample (surroundish), 1.9f);
         }
+
+        {
+            mkc::dsp::TruePeakLimiter limiter;
+            limiter.prepare (kSampleRate, 2, kBlockSize);
+
+            mkc::dsp::TruePeakLimiter::Params params;
+            params.ceilingDb = -1.0f;
+            params.releaseMs = 25.0f;
+            params.lookaheadMs = 1.0f;
+            limiter.setParams (params);
+
+            juce::AudioBuffer<float> buffer (2, kBlockSize);
+            buffer.clear();
+            buffer.setSample (0, 0, std::numeric_limits<float>::quiet_NaN());
+            buffer.setSample (1, 1, std::numeric_limits<float>::infinity());
+            buffer.setSample (0, 2, 1.0e30f);
+            buffer.setSample (1, 3, -1.0e30f);
+
+            const float gr = limiter.process (buffer);
+            CHECK (std::isfinite (gr));
+            CHECK (allSamplesFinite (buffer));
+            CHECK_LE (maxAbsSample (buffer), 1.0e6f);
+        }
     }
 
     void testTruePeakLimiterReconfiguresLookahead()

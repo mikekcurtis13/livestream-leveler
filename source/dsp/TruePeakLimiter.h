@@ -77,6 +77,8 @@ public:
         const int n = buffer.getNumSamples();
         if (n == 0 || os == nullptr || buffer.getNumChannels() != nch) return 0.0f;
 
+        sanitizeBuffer (buffer);
+
         juce::dsp::AudioBlock<float> bbBlock (buffer);
         auto osBlock = os->processSamplesUp (bbBlock);
 
@@ -171,6 +173,16 @@ private:
         envelope = 1.0f;
         baseLatency = ((os != nullptr) ? (int) std::ceil (os->getLatencyInSamples()) : 0)
                     + (osLookahead / osFactor);
+    }
+
+    static void sanitizeBuffer (juce::AudioBuffer<float>& buffer) noexcept
+    {
+        for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+        {
+            float* samples = buffer.getWritePointer (ch);
+            for (int n = 0; n < buffer.getNumSamples(); ++n)
+                samples[n] = sanitizeAudioSample (samples[n]);
+        }
     }
 
     double sr {48000.0};
