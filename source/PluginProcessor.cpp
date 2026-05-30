@@ -265,10 +265,19 @@ LivestreamLevelerProcessor::tryActivate (const juce::String& enteredKey)
 
     auto parsed = juce::JSON::parse (responseBody);
     auto* obj = parsed.getDynamicObject();
-    if (obj == nullptr || ! obj->hasProperty ("ok") || ! (bool) obj->getProperty ("ok"))
+    if (obj == nullptr)
     {
+        result.errorMessage = "Activation server returned an invalid response.";
+        return result;
+    }
+
+    if (! obj->hasProperty ("ok") || ! (bool) obj->getProperty ("ok"))
+    {
+        const auto error = obj->hasProperty ("error")
+            ? obj->getProperty ("error").toString()
+            : juce::String ("Unknown activation error.");
         result.errorMessage = "Activation server response: "
-                            + obj->getProperty ("error").toString();
+                            + error;
         return result;
     }
 

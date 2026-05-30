@@ -2,6 +2,10 @@
 
 #include <juce_core/juce_core.h>
 
+#ifndef STREAM_LEVELER_ENABLE_BETA_EXPIRY
+ #define STREAM_LEVELER_ENABLE_BETA_EXPIRY 1
+#endif
+
 namespace mkc::beta
 {
     // Bump this date for each beta drop. After it passes, the plugin enters
@@ -17,7 +21,11 @@ namespace mkc::beta
 
     inline bool isExpired() noexcept
     {
+       #if ! STREAM_LEVELER_ENABLE_BETA_EXPIRY
+        return false;
+       #else
         return juce::Time::currentTimeMillis() >= expirationMillis();
+       #endif
     }
 
     inline juce::String expirationDisplayDate()

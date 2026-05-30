@@ -33,6 +33,16 @@ if(NOT DEFINED STREAM_LEVELER_COPY_AFTER_BUILD)
     set(STREAM_LEVELER_COPY_AFTER_BUILD TRUE)
 endif()
 
+option(STREAM_LEVELER_ENABLE_BETA_EXPIRY
+    "Enable the hard beta expiration passthrough gate"
+    ON)
+
+if(STREAM_LEVELER_ENABLE_BETA_EXPIRY)
+    set(STREAM_LEVELER_ENABLE_BETA_EXPIRY_VALUE 1)
+else()
+    set(STREAM_LEVELER_ENABLE_BETA_EXPIRY_VALUE 0)
+endif()
+
 juce_add_plugin(StreamLeveler
     COMPANY_NAME            "Michael Curtis"
     COMPANY_WEBSITE         "https://producedbymkc.com"
@@ -76,6 +86,7 @@ target_compile_definitions(StreamLeveler PRIVATE
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0
     JUCE_DISPLAY_SPLASH_SCREEN=0
+    STREAM_LEVELER_ENABLE_BETA_EXPIRY=${STREAM_LEVELER_ENABLE_BETA_EXPIRY_VALUE}
     _USE_MATH_DEFINES   # MSVC needs this for M_PI in <cmath>
 )
 
