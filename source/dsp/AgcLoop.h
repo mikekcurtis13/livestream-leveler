@@ -29,6 +29,22 @@ public:
         float dialogBias = 5.0f;     // 0..10 LU: max offset applied to AGC target on detected voice
     };
 
+    struct Diagnostics
+    {
+        float modulationIndex     = 0.0f;
+        float speechFrac          = 0.0f;
+        float centerDominance     = 1.0f;
+        float voiceScore          = 0.0f;
+        float dialogBiasDb        = 0.0f;
+        float presence            = 0.0f;
+        float sparseness          = 0.0f;
+        float baselineLufs        = -23.0f;
+        float levelerGrDb         = 0.0f;
+        bool  gateActive          = false;
+        bool  spectrallyCollapsed = false;
+        bool  dialogSectionActive = false;
+    };
+
     void prepare (double sampleRate, int numChannels)
     {
         sr  = sampleRate;
@@ -84,7 +100,7 @@ public:
         modVarCoef  = (float) std::exp (-1.0 / (sampleRate * 0.250));   // ~250 ms variance
         modAvgCoef  = (float) std::exp (-1.0 / (sampleRate * 0.300));   // ~300 ms output smoothing
 
-        // Broadband music gate filters: LP at 150 Hz, HP at 5 kHz, with
+        // Broadband music gate filters: LP at 80 Hz, HP at 5 kHz, with
         // mean-square smoothing matched to the speech-band ms (~250 ms) so the
         // ratio is stable.
         constexpr float fcSub = 80.0f;   // below male vocal fundamental band — voice's chest resonance counts as speech-band, not "music sub"
@@ -146,6 +162,7 @@ public:
         envMs        = 1.0e-12f;
         gateEnvMs    = 1.0e-12f;
         gainDb       = 0.0f;
+        lastBiasDb   = 0.0f;
         gated        = false;
         gatedSamples = 0;
         for (auto& v : hpY)     v = 0.0f;
@@ -192,6 +209,8 @@ public:
         hfMeanEnv    = 1.0e-12f;
         harmGate     = 1.0f;
         extFlatness  = 1.0f;
+        diagnostics  = Diagnostics {};
+        updateDiagnostics (0.0f);
     }
 
     void setParams (const Params& p)
@@ -233,6 +252,7 @@ public:
     // Drives DBIAS modulation internally. Exposed for diagnostics/UI.
     float getSparseness() const noexcept { return lastSparseness; }
     float getBaselineLufs() const noexcept { return baselineLufs; }
+    Diagnostics getDiagnostics() const noexcept { return diagnostics; }
 
     // Returns most recent gain reduction in dB (positive = attenuating).
     float process (float* const* io, int numSamples) noexcept
@@ -285,7 +305,7 @@ public:
 
                 // Out-of-band measurement on the RAW input (not K-weighted),
                 // so the comparison to speech-band power isn't biased by the
-                // K-weight curve. LP at 150 Hz and HP at 5 kHz, summed across
+                // K-weight curve. LP at 80 Hz and HP at 5 kHz, summed across
                 // channels; their ms-smoothed sum is compared to bpMs to form
                 // the music gate.
                 subY[ch] = (1.0f - subLpCoef) * xRaw + subLpCoef * subY[ch];
@@ -463,7 +483,10 @@ public:
                 // announcements sat ~12 s too quiet before being recognized as
                 // dialog. A solo-vocal song intro keeps a bed (speechFrac
                 // ~0.80, acoustic/pad out-of-band) so it stays on the slow hold.
-                const float bedPresent     = std::clamp ((0.88f - speechFrac) / (0.88f - 0.78f), 0.0f, 1.0f);
+                constexpr float noBedSpeechFrac = 0.88f;
+                constexpr float beddedSpeechFrac = 0.78f;
+                const float bedPresent     = std::clamp ((noBedSpeechFrac - speechFrac)
+                                                          / (noBedSpeechFrac - beddedSpeechFrac), 0.0f, 1.0f);
                 const float engageHoldSec  = 0.5f + 12.0f * musicCtx * bedPresent;
                 const int   engageHoldSamps = (int) (sr * engageHoldSec);
                 if (modActive)
@@ -504,6 +527,8 @@ public:
                 const float centerGate = std::clamp ((centerDom - centerDomLow)
                                                       / (centerDomHigh - centerDomLow), 0.0f, 1.0f);
                 const float centerWeight = 0.5f + 0.5f * centerGate;
+                diagnostics.speechFrac = speechFrac;
+                diagnostics.centerDominance = centerDom;
 
                 // Harmonicity gate (v0.8.5). A solo melodic instrument — the
                 // motivating case is a Traditional Chinese flute — modulates
@@ -822,10 +847,10 @@ public:
                 // prayer don't trigger music-quiet (which would otherwise
                 // pull lift down on intimate content — measured 0.4 LU
                 // regression in v0.5.5 on Worship pastor 5:20).
-                const float musicGate = dialogSectionActive
-                                        ? 0.0f
-                                        : (1.0f - scoreEnv);
-                const float musicQuietReduction = musicGate * musicQuietT * musicQuietMaxReduce;
+                const float musicQuietGate = dialogSectionActive
+                                             ? 0.0f
+                                             : (1.0f - scoreEnv);
+                const float musicQuietReduction = musicQuietGate * musicQuietT * musicQuietMaxReduce;
 
                 const float effDepthFinal = effDepth
                                           * (1.0f - comfortReduction)
@@ -891,11 +916,26 @@ public:
                 io[ch][n] *= gainLin;
 
             lastGrDb = -gainDb;
+            updateDiagnostics (lastGrDb);
         }
         return lastGrDb;
     }
 
 private:
+    void updateDiagnostics (float levelerGrDb) noexcept
+    {
+        diagnostics.modulationIndex     = modAvg;
+        diagnostics.voiceScore          = scoreEnv;
+        diagnostics.dialogBiasDb        = lastBiasDb;
+        diagnostics.presence            = presenceEma;
+        diagnostics.sparseness          = lastSparseness;
+        diagnostics.baselineLufs        = baselineLufs;
+        diagnostics.levelerGrDb         = levelerGrDb;
+        diagnostics.gateActive          = gated;
+        diagnostics.spectrallyCollapsed = spectrallyCollapsed;
+        diagnostics.dialogSectionActive = dialogSectionActive;
+    }
+
     void updateBallistics()
     {
         attCoef = (float) std::exp (-1.0 / (sr * params.attackMs  * 0.001));
@@ -946,7 +986,7 @@ private:
     float modVarAvg    {0};
     float modAvg       {0};
 
-    // Broadband music gate: measure energy below 200 Hz (kick/bass) and above
+    // Broadband music gate: measure energy below 80 Hz (kick/bass/lowpass) and above
     // 5 kHz (cymbals/air) on the raw input. Voice is concentrated in the
     // speech band (~85%+); music almost always has substantial out-of-band
     // content. Used as a multiplicative gate on voiceScore so a powerful
@@ -1045,6 +1085,7 @@ private:
     float relCoef    {0};
     float gainDb     {0};
     float lastBiasDb {0};
+    Diagnostics diagnostics;
 
     bool gated        {false};
     int  holdSamples  {0};

@@ -279,6 +279,12 @@ namespace
 
     void testAgcGeneratedGainDirection()
     {
+        struct AgcGeneratedResult
+        {
+            float lastGrDb = 0.0f;
+            mkc::dsp::AgcLoop::Diagnostics diagnostics;
+        };
+
         auto runAgcOnGenerated = [] (float gainDb, float targetLufs, bool speechLike)
         {
             mkc::dsp::AgcLoop agc;
@@ -308,14 +314,25 @@ namespace
                 lastGrDb = agc.process (io, buffer.getNumSamples());
             }
 
-            return lastGrDb;
+            const auto diagnostics = agc.getDiagnostics();
+            CHECK (std::isfinite (diagnostics.modulationIndex));
+            CHECK (std::isfinite (diagnostics.speechFrac));
+            CHECK (std::isfinite (diagnostics.centerDominance));
+            CHECK (std::isfinite (diagnostics.voiceScore));
+            CHECK (std::isfinite (diagnostics.baselineLufs));
+            CHECK (std::isfinite (diagnostics.levelerGrDb));
+            CHECK (diagnostics.speechFrac >= 0.0f && diagnostics.speechFrac <= 1.0f);
+            CHECK (diagnostics.centerDominance >= 0.0f && diagnostics.centerDominance <= 1.0f);
+
+            return AgcGeneratedResult { lastGrDb, diagnostics };
         };
 
-        const float boostedGr = runAgcOnGenerated (-42.0f, -20.0f, true);
-        CHECK_LT (boostedGr, -6.0f);
+        const auto boosted = runAgcOnGenerated (-42.0f, -20.0f, true);
+        CHECK_LT (boosted.lastGrDb, -6.0f);
+        CHECK_GT (boosted.diagnostics.modulationIndex, 0.05f);
 
-        const float cutGr = runAgcOnGenerated (-6.0f, -30.0f, false);
-        CHECK_GT (cutGr, 6.0f);
+        const auto cut = runAgcOnGenerated (-6.0f, -30.0f, false);
+        CHECK_GT (cut.lastGrDb, 6.0f);
     }
 
     void testVariCompAndSatGeneratedSafety()
