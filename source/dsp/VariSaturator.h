@@ -64,7 +64,7 @@ public:
 
     void prepare (double sampleRate, int numChannels)
     {
-        nch = numChannels;
+        nch = std::clamp (numChannels, 0, kMaxChannels);
 
         // ~5 Hz DC blocker on the residue path. Subsonic — no audible
         // effect on program, but catches the DC offset the asymmetric
@@ -325,6 +325,7 @@ private:
 
     Params params;
 
+    static constexpr int kMaxChannels = 2;
     int    nch {2};
 
     // 4-tap interpolator history for the half-step path.

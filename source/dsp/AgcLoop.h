@@ -51,8 +51,8 @@ public:
     void prepare (double sampleRate, int numChannels)
     {
         sr  = sampleRate;
-        nch = numChannels;
-        kw.prepare (sampleRate, numChannels);
+        nch = std::clamp (numChannels, 0, kMaxChannels);
+        kw.prepare (sampleRate, nch);
 
         // Slow detector for the AGC's loudness measurement. ~600 ms means the
         // reading averages over musical phrases instead of tracking every bar,
@@ -267,6 +267,12 @@ public:
         constexpr float ln10over20 = 0.11512925465f;
         constexpr float gateHystDb = 3.0f;
         float lastGrDb = 0.0f;
+
+        if (numSamples == 0 || nch < 1)
+        {
+            updateDiagnostics (lastGrDb);
+            return lastGrDb;
+        }
 
         for (int n = 0; n < numSamples; ++n)
         {
@@ -970,6 +976,7 @@ private:
     }
 
     double sr {48000.0};
+    static constexpr int kMaxChannels = 2;
     int    nch {2};
 
     Params params;

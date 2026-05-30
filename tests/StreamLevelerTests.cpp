@@ -12,6 +12,7 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <cstdint>
 #include <cmath>
@@ -183,6 +184,23 @@ namespace
             for (int n = 0; n < a.getNumSamples(); ++n)
                 if (std::abs (a.getSample (ch, n) - b.getSample (ch, n)) > tolerance)
                     return false;
+
+        return true;
+    }
+
+    bool channelMatches (const juce::AudioBuffer<float>& a,
+                         const juce::AudioBuffer<float>& b,
+                         int channel,
+                         float tolerance)
+    {
+        if (channel >= a.getNumChannels()
+            || channel >= b.getNumChannels()
+            || a.getNumSamples() != b.getNumSamples())
+            return false;
+
+        for (int n = 0; n < a.getNumSamples(); ++n)
+            if (std::abs (a.getSample (channel, n) - b.getSample (channel, n)) > tolerance)
+                return false;
 
         return true;
     }
@@ -502,6 +520,102 @@ namespace
         CHECK_GT (sat.getSatLevel(), 0.0f);
     }
 
+    void testStereoStateDspIgnoresExtraPreparedChannels()
+    {
+        auto fillFourChannelHotFixture = [] (juce::AudioBuffer<float>& buffer, double& phase)
+        {
+            const double phaseInc = 2.0 * kPi * 997.0 / kSampleRate;
+            for (int n = 0; n < buffer.getNumSamples(); ++n)
+            {
+                const float x = 0.85f * (float) std::sin (phase);
+                phase += phaseInc;
+                buffer.setSample (0, n, x);
+                buffer.setSample (1, n, -x);
+                buffer.setSample (2, n, 0.20f + 0.00001f * (float) n);
+                buffer.setSample (3, n, -0.25f + 0.00001f * (float) n);
+            }
+        };
+
+        auto makeIo = [] (juce::AudioBuffer<float>& buffer)
+        {
+            return std::array<float*, 4> {
+                buffer.getWritePointer (0),
+                buffer.getWritePointer (1),
+                buffer.getWritePointer (2),
+                buffer.getWritePointer (3)
+            };
+        };
+
+        juce::AudioBuffer<float> buffer (4, kBlockSize);
+        juce::AudioBuffer<float> before (4, kBlockSize);
+
+        {
+            mkc::dsp::AgcLoop agc;
+            agc.prepare (kSampleRate, 4);
+            auto params = defaultAgcParams();
+            params.targetLufs = -40.0f;
+            params.attackMs = 20.0f;
+            params.releaseMs = 20.0f;
+            params.depth = 1.0f;
+            params.gateLufs = -80.0f;
+            params.dialogBias = 0.0f;
+            agc.setParams (params);
+
+            double phase = 0.0;
+            for (int block = 0; block < 32; ++block)
+            {
+                fillFourChannelHotFixture (buffer, phase);
+                before.makeCopyOf (buffer);
+                auto io = makeIo (buffer);
+                agc.process (io.data(), buffer.getNumSamples());
+            }
+
+            CHECK (channelMatches (buffer, before, 2, 0.0f));
+            CHECK (channelMatches (buffer, before, 3, 0.0f));
+        }
+
+        {
+            mkc::dsp::VariComp comp;
+            comp.prepare (kSampleRate, 4);
+            mkc::dsp::VariComp::Params params;
+            params.amount = 1.0f;
+            params.targetLufs = -40.0f;
+            params.dbiasNorm = 0.0f;
+            comp.setParams (params);
+
+            double phase = 0.0;
+            for (int block = 0; block < 32; ++block)
+            {
+                fillFourChannelHotFixture (buffer, phase);
+                before.makeCopyOf (buffer);
+                auto io = makeIo (buffer);
+                comp.process (io.data(), buffer.getNumSamples());
+            }
+
+            CHECK (channelMatches (buffer, before, 2, 0.0f));
+            CHECK (channelMatches (buffer, before, 3, 0.0f));
+        }
+
+        {
+            mkc::dsp::VariSaturator sat;
+            sat.prepare (kSampleRate, 4);
+            mkc::dsp::VariSaturator::Params params;
+            params.amount = 1.0f;
+            params.targetLufs = -14.0f;
+            params.dbiasNorm = 0.0f;
+            sat.setParams (params);
+
+            double phase = 0.0;
+            fillFourChannelHotFixture (buffer, phase);
+            before.makeCopyOf (buffer);
+            auto io = makeIo (buffer);
+            sat.process (io.data(), buffer.getNumSamples());
+
+            CHECK (channelMatches (buffer, before, 2, 0.0f));
+            CHECK (channelMatches (buffer, before, 3, 0.0f));
+        }
+    }
+
     struct MosaicMetrics
     {
         double avgBiasDb = 0.0;
@@ -673,6 +787,7 @@ int main()
     testAgcGeneratedGainDirection();
     testAgcApplauseHoldsDialogScore();
     testVariCompAndSatGeneratedSafety();
+    testStereoStateDspIgnoresExtraPreparedChannels();
     testOptionalMosaicGoldenWindows();
 
     if (gFailures != 0)

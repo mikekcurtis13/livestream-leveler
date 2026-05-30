@@ -59,7 +59,7 @@ public:
     void prepare (double sampleRate, int numChannels)
     {
         sr  = sampleRate;
-        nch = numChannels;
+        nch = std::clamp (numChannels, 0, kMaxChannels);
 
         // RMS smoother attack — fast enough that transients still
         // contribute to the RMS reading, slow enough that it averages
@@ -360,6 +360,7 @@ private:
     Params params;
 
     double sr  {48000.0};
+    static constexpr int kMaxChannels = 2;
     int    nch {2};
 
     // Modulated coefs — recomputed in setParams() each call.
