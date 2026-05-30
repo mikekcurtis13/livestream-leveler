@@ -118,7 +118,7 @@ public:
 
     void process (float* const* io, int numSamples) noexcept
     {
-        if (numSamples == 0 || nch < 1) return;
+        if (numSamples <= 0 || ! hasValidAudioPointers (io, nch)) return;
 
         // Below the threshold: fully bypass. Same pattern as VariComp —
         // saves the per-sample cost and prevents stale state from leaking

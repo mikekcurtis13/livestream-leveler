@@ -338,7 +338,7 @@ public:
     {
         float lastGrDb = 0.0f;
 
-        if (numSamples == 0 || nch < 1)
+        if (numSamples <= 0 || ! hasValidAudioPointers (io, nch))
         {
             updateDiagnostics (lastGrDb);
             return lastGrDb;

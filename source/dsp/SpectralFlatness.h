@@ -55,6 +55,9 @@ public:
     // completes; returns the current smoothed value.
     float process (const float* const* io, int numSamples) noexcept
     {
+        if (numSamples <= 0 || ! hasValidAudioPointers (io, 2))
+            return flatness;
+
         for (int n = 0; n < numSamples; ++n)
         {
             fifo[(size_t) fifoPos] = 0.5f * (io[0][n] + io[1][n]);

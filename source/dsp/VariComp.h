@@ -131,7 +131,7 @@ public:
     // Returns most recent gain reduction in dB (positive = attenuating).
     float process (float* const* io, int numSamples) noexcept
     {
-        if (numSamples == 0 || nch < 1) return 0.0f;
+        if (numSamples <= 0 || ! hasValidAudioPointers (io, nch)) return 0.0f;
 
         // Knob fully off: short-circuit. Saves the detector's per-sample cost
         // and prevents stale envelope state from nudging the next attack.

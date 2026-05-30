@@ -1004,6 +1004,78 @@ namespace
         }
     }
 
+    void testDspRawPointerProcessorsIgnoreInvalidIo()
+    {
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        double phase = 0.0;
+        fillSine (buffer, phase, 997.0, 0.25f);
+
+        float* const* nullWriteIo = nullptr;
+        float* badWriteIo[2] = { buffer.getWritePointer (0), nullptr };
+        const float* const* nullReadIo = nullptr;
+        const float* badReadIo[2] = { buffer.getReadPointer (0), nullptr };
+
+        {
+            mkc::dsp::AgcLoop agc;
+            agc.prepare (kSampleRate, 2);
+            agc.setParams (defaultAgcParams());
+
+            CHECK (std::isfinite (agc.process (nullWriteIo, kBlockSize)));
+            CHECK (std::isfinite (agc.process (badWriteIo, kBlockSize)));
+            CHECK (std::isfinite (agc.process (badWriteIo, -1)));
+            CHECK (std::isfinite (agc.getDiagnostics().levelerGrDb));
+        }
+
+        {
+            mkc::dsp::VariComp comp;
+            comp.prepare (kSampleRate, 2);
+            mkc::dsp::VariComp::Params params;
+            params.amount = 1.0f;
+            params.targetLufs = -14.0f;
+            params.dbiasNorm = 0.5f;
+            comp.setParams (params);
+
+            CHECK (std::isfinite (comp.process (nullWriteIo, kBlockSize)));
+            CHECK (std::isfinite (comp.process (badWriteIo, kBlockSize)));
+            CHECK (std::isfinite (comp.process (badWriteIo, -1)));
+        }
+
+        {
+            mkc::dsp::VariSaturator sat;
+            sat.prepare (kSampleRate, 2);
+            mkc::dsp::VariSaturator::Params params;
+            params.amount = 1.0f;
+            params.targetLufs = -14.0f;
+            params.dbiasNorm = 0.5f;
+            sat.setParams (params);
+
+            sat.process (nullWriteIo, kBlockSize);
+            sat.process (badWriteIo, kBlockSize);
+            sat.process (badWriteIo, -1);
+            CHECK (std::isfinite (sat.getSatLevel()));
+        }
+
+        {
+            mkc::dsp::LoudnessMeter meter;
+            meter.prepare (kSampleRate, 2);
+
+            meter.process (nullReadIo, kBlockSize);
+            meter.process (badReadIo, kBlockSize);
+            meter.process (badReadIo, -1);
+            CHECK (std::isfinite (meter.getMomentaryLufs()));
+        }
+
+        {
+            mkc::dsp::SpectralFlatness flatness;
+            flatness.prepare (kSampleRate);
+
+            CHECK (std::isfinite (flatness.process (nullReadIo, kBlockSize)));
+            CHECK (std::isfinite (flatness.process (badReadIo, kBlockSize)));
+            CHECK (std::isfinite (flatness.process (badReadIo, -1)));
+            CHECK (std::isfinite (flatness.getFlatness()));
+        }
+    }
+
     void testDspPrepareHandlesHostileHostInputs()
     {
         const double hostileRates[] {
@@ -1379,6 +1451,7 @@ int main()
     testVariCompAndSatGeneratedSafety();
     testStereoStateDspIgnoresExtraPreparedChannels();
     testMalformedDspParamsStayFinite();
+    testDspRawPointerProcessorsIgnoreInvalidIo();
     testDspPrepareHandlesHostileHostInputs();
     testDspHandlesVariableBlockSizes();
     testProcessorHandlesHostileBlocks();

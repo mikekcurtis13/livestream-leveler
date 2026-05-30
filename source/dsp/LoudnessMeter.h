@@ -36,6 +36,9 @@ public:
 
     void process (const float* const* in, int numSamples) noexcept
     {
+        if (numSamples <= 0 || ! hasValidAudioPointers (in, nch) || buffer.empty())
+            return;
+
         const int windowSamples = (int) buffer.size();
         for (int n = 0; n < numSamples; ++n)
         {

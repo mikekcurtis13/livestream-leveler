@@ -16,4 +16,17 @@ inline double sanitizeSampleRate (double sampleRate) noexcept
 
     return std::clamp (sampleRate, kMinSampleRate, kMaxSampleRate);
 }
+
+template <typename AudioPointerArray>
+inline bool hasValidAudioPointers (AudioPointerArray io, int numChannels) noexcept
+{
+    if (io == nullptr || numChannels < 1)
+        return false;
+
+    for (int ch = 0; ch < numChannels; ++ch)
+        if (io[ch] == nullptr)
+            return false;
+
+    return true;
+}
 } // namespace mkc::dsp
