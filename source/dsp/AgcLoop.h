@@ -37,10 +37,13 @@ public:
         float voiceScore          = 0.0f;
         float dialogBiasDb        = 0.0f;
         float presence            = 0.0f;
+        float hfFraction          = 0.0f;
+        float applauseEvidence    = 0.0f;
         float sparseness          = 0.0f;
         float baselineLufs        = -23.0f;
         float levelerGrDb         = 0.0f;
         bool  gateActive          = false;
+        bool  applauseHoldActive  = false;
         bool  spectrallyCollapsed = false;
         bool  dialogSectionActive = false;
     };
@@ -136,6 +139,8 @@ public:
         // drop the bias target. Bias smoother adds its own 2.5 s release
         // on top, so total perceived hold is well over a phrase.
         scoreRelCoef = (float) std::exp (-1.0 / (sampleRate * 1.5));
+        applauseAttCoef = (float) std::exp (-1.0 / (sampleRate * 0.100));
+        applauseRelCoef = (float) std::exp (-1.0 / (sampleRate * 0.350));
 
         // Music-context EMA: ~30 s time constant. Reaches ~0.6 after 30s of
         // pure music, decays back to 0 after ~30s of voice/silence. Used to
@@ -199,6 +204,8 @@ public:
         SbpMs        = 1.0e-12f;
         modActive    = false;
         scoreEnv     = 0.0f;
+        applauseEvidence = 0.0f;
+        applauseHoldActive = false;
         musicCtx     = 0.0f;
         modAboveSamples = 0;
         dialogSectionActive = false;
@@ -563,30 +570,42 @@ public:
                 const float rawScore = modNorm * musicGate * centerWeight * harmGate;
 
                 // Applause / broadband-noise detector. Applause crashes the
-                // score because it has very low speechFrac (broadband, not
-                // speech-band) AND high HF fraction (clapping clicks are
-                // HF-rich). Voice has speechFrac > 0.85 even when loud;
-                // music varies but rarely combines low speechFrac with
-                // sustained high HF energy. When this fires we FREEZE
-                // scoreEnv at its current value rather than releasing — so
-                // dialog applause moments don't drop DBIAS, and the comp
-                // stays in dialog character through the gap.
-                //
-                // Thresholds are first-pass; tune against beta recordings.
-                //   speechFrac < 0.45 : broadband, not speech-dominant
-                //   hiFrac     > 0.30 : HF-rich, applause-typical
-                //   ! gated           : actual energy is present
+                // score because it has low speechFrac (broadband, not speech-
+                // band) AND high HF fraction (clapping clicks are HF-rich).
+                // Voice has speechFrac > 0.85 even when loud; music varies
+                // but rarely combines moderate/low speechFrac, sustained high
+                // HF energy, and a near-flat detector-band spectrum. Smooth +
+                // hysteresis keeps a stray cymbal tick from holding
+                // DBIAS, while real applause catches within ~100 ms and
+                // releases over a few clap gaps.
                 const float hiFrac = hiMs / std::max (bpMs + subMs + hiMs, 1.0e-12f);
-                const bool applauseLike = (! gated)
-                                       && (speechFrac < 0.45f)
-                                       && (hiFrac     > 0.30f);
+                diagnostics.hfFraction = hiFrac;
+                const float broadbandEvidence = std::clamp ((0.70f - speechFrac) / 0.20f, 0.0f, 1.0f);
+                const float hfRichEvidence    = std::clamp ((hiFrac - 0.22f) / 0.12f, 0.0f, 1.0f);
+                const float flatNoiseEvidence = std::clamp ((extFlatness - 0.20f) / 0.30f, 0.0f, 1.0f);
+                const float applauseTarget    = broadbandEvidence * hfRichEvidence * flatNoiseEvidence;
+                const float applauseCoef      = (applauseTarget > applauseEvidence)
+                                                ? applauseAttCoef
+                                                : applauseRelCoef;
+                applauseEvidence = applauseCoef * applauseEvidence
+                                 + (1.0f - applauseCoef) * applauseTarget;
+                diagnostics.applauseEvidence = applauseEvidence;
+                if (applauseHoldActive)
+                {
+                    if (applauseEvidence < 0.25f)
+                        applauseHoldActive = false;
+                }
+                else if (applauseEvidence > 0.55f)
+                {
+                    applauseHoldActive = true;
+                }
 
                 // Score hold: instant attack, ~800 ms release smooths brief
                 // mod dips through inter-phrase pauses. Applause freeze
                 // overrides the release so the score doesn't decay during
                 // detected applause moments.
                 if (rawScore >= scoreEnv)      scoreEnv = rawScore;
-                else if (applauseLike)         { /* hold scoreEnv — applause */ }
+                else if (applauseHoldActive)   { /* hold scoreEnv — applause */ }
                 else                           scoreEnv = scoreRelCoef * scoreEnv + (1.0f - scoreRelCoef) * rawScore;
 
                 // Dialog-section detection. Once voice has been confidently
@@ -928,10 +947,12 @@ private:
         diagnostics.voiceScore          = scoreEnv;
         diagnostics.dialogBiasDb        = lastBiasDb;
         diagnostics.presence            = presenceEma;
+        diagnostics.applauseEvidence    = applauseEvidence;
         diagnostics.sparseness          = lastSparseness;
         diagnostics.baselineLufs        = baselineLufs;
         diagnostics.levelerGrDb         = levelerGrDb;
         diagnostics.gateActive          = gated;
+        diagnostics.applauseHoldActive  = applauseHoldActive;
         diagnostics.spectrallyCollapsed = spectrallyCollapsed;
         diagnostics.dialogSectionActive = dialogSectionActive;
     }
@@ -1062,6 +1083,10 @@ private:
     bool  modActive    {false};
     float scoreEnv     {0.0f};
     float scoreRelCoef {0};
+    float applauseAttCoef {0};
+    float applauseRelCoef {0};
+    float applauseEvidence {0.0f};
+    bool  applauseHoldActive {false};
 
     // "Recent program type" memory. Slow EMA over ~30s of "this looks like
     // music" (audio present + mod low). When high, voice detection requires

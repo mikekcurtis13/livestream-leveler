@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <cstdint>
 #include <cmath>
 #include <iostream>
 #include <memory>
@@ -127,6 +128,36 @@ namespace
 
             buffer.setSample (0, n, x);
             buffer.setSample (1, n, x);
+        }
+    }
+
+    float nextNoiseSample (std::uint32_t& state)
+    {
+        state = state * 1664525u + 1013904223u;
+        return ((float) ((state >> 8) & 0x00ffffffu) / 8388607.5f) - 1.0f;
+    }
+
+    void fillApplauseLike (juce::AudioBuffer<float>& buffer,
+                           double& sampleClock,
+                           std::uint32_t& noiseState,
+                           float gain)
+    {
+        constexpr int clapPeriodSamples = (int) (kSampleRate * 0.050);
+        constexpr int clapBurstSamples = (int) (kSampleRate * 0.010);
+
+        for (int n = 0; n < buffer.getNumSamples(); ++n)
+        {
+            const int pos = ((int) sampleClock) % clapPeriodSamples;
+            const float clapEnv = (pos < clapBurstSamples)
+                ? std::exp ((float) -pos / (float) (kSampleRate * 0.0025))
+                : 0.0f;
+            const float env = 0.18f + clapEnv;
+            const float l = gain * env * nextNoiseSample (noiseState);
+            const float r = gain * env * nextNoiseSample (noiseState);
+
+            buffer.setSample (0, n, l);
+            buffer.setSample (1, n, r);
+            sampleClock += 1.0;
         }
     }
 
@@ -321,6 +352,8 @@ namespace
             CHECK (std::isfinite (diagnostics.voiceScore));
             CHECK (std::isfinite (diagnostics.baselineLufs));
             CHECK (std::isfinite (diagnostics.levelerGrDb));
+            CHECK (std::isfinite (diagnostics.hfFraction));
+            CHECK (std::isfinite (diagnostics.applauseEvidence));
             CHECK (diagnostics.speechFrac >= 0.0f && diagnostics.speechFrac <= 1.0f);
             CHECK (diagnostics.centerDominance >= 0.0f && diagnostics.centerDominance <= 1.0f);
 
@@ -333,6 +366,73 @@ namespace
 
         const auto cut = runAgcOnGenerated (-6.0f, -30.0f, false);
         CHECK_GT (cut.lastGrDb, 6.0f);
+    }
+
+    void testAgcApplauseHoldsDialogScore()
+    {
+        auto makeAgc = []
+        {
+            mkc::dsp::AgcLoop agc;
+            agc.prepare (kSampleRate, 2);
+
+            auto params = defaultAgcParams();
+            params.attackMs = 80.0f;
+            params.releaseMs = 250.0f;
+            params.gateLufs = -80.0f;
+            agc.setParams (params);
+            return agc;
+        };
+
+        auto warmWithSpeech = [] (mkc::dsp::AgcLoop& agc)
+        {
+            juce::AudioBuffer<float> buffer (2, kBlockSize);
+            double phase = 0.0;
+            constexpr int totalBlocks = (int) (kSampleRate * 5.0 / kBlockSize);
+            for (int block = 0; block < totalBlocks; ++block)
+            {
+                fillSpeechLike (buffer, phase, dbToGain (-24.0f));
+                float* io[2] = { buffer.getWritePointer (0), buffer.getWritePointer (1) };
+                agc.setSpectralFlatness (0.15f);
+                agc.process (io, buffer.getNumSamples());
+            }
+        };
+
+        auto applauseAgc = makeAgc();
+        auto toneAgc = makeAgc();
+        warmWithSpeech (applauseAgc);
+        warmWithSpeech (toneAgc);
+
+        const auto speechDiagnostics = applauseAgc.getDiagnostics();
+        CHECK_GT (speechDiagnostics.voiceScore, 0.55f);
+        CHECK (speechDiagnostics.dialogSectionActive);
+
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        double applauseClock = 0.0;
+        std::uint32_t noiseState = 0x12345678u;
+        double tonePhase = 0.0;
+        constexpr int tailBlocks = (int) (kSampleRate * 2.0 / kBlockSize);
+        for (int block = 0; block < tailBlocks; ++block)
+        {
+            fillApplauseLike (buffer, applauseClock, noiseState, dbToGain (-12.0f));
+            float* applauseIo[2] = { buffer.getWritePointer (0), buffer.getWritePointer (1) };
+            applauseAgc.setSpectralFlatness (1.0f);
+            applauseAgc.process (applauseIo, buffer.getNumSamples());
+
+            fillSine (buffer, tonePhase, 997.0, dbToGain (-12.0f));
+            float* toneIo[2] = { buffer.getWritePointer (0), buffer.getWritePointer (1) };
+            toneAgc.setSpectralFlatness (0.01f);
+            toneAgc.process (toneIo, buffer.getNumSamples());
+        }
+
+        const auto applauseDiagnostics = applauseAgc.getDiagnostics();
+        const auto toneDiagnostics = toneAgc.getDiagnostics();
+        CHECK_LT (applauseDiagnostics.speechFrac, 0.70f);
+        CHECK_GT (applauseDiagnostics.hfFraction, 0.22f);
+        CHECK_GT (applauseDiagnostics.applauseEvidence, 0.55f);
+        CHECK (applauseDiagnostics.applauseHoldActive);
+        CHECK_GT (applauseDiagnostics.voiceScore, 0.50f);
+        CHECK_LT (toneDiagnostics.voiceScore, 0.50f);
+        CHECK_GT (applauseDiagnostics.voiceScore, toneDiagnostics.voiceScore + 0.20f);
     }
 
     void testVariCompAndSatGeneratedSafety()
@@ -556,6 +656,7 @@ int main()
     testLoudnessMeterSanity();
     testTruePeakLimiterCeiling();
     testAgcGeneratedGainDirection();
+    testAgcApplauseHoldsDialogScore();
     testVariCompAndSatGeneratedSafety();
     testOptionalMosaicGoldenWindows();
 
