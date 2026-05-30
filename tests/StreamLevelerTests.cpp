@@ -393,6 +393,15 @@ namespace
         double avgBiasDb = 0.0;
         double maxBiasDb = 0.0;
         double avgGrDb = 0.0;
+        double avgModulationIndex = 0.0;
+        double avgSpeechFrac = 0.0;
+        double avgCenterDominance = 0.0;
+        double avgVoiceScore = 0.0;
+        double avgPresence = 0.0;
+        double avgSparseness = 0.0;
+        double dialogSectionFraction = 0.0;
+        double gateFraction = 0.0;
+        double spectralCollapseFraction = 0.0;
         int measuredBlocks = 0;
     };
 
@@ -430,9 +439,19 @@ namespace
             if (pos + todo > measureStartSample)
             {
                 const float bias = agc.getLastBiasDb();
+                const auto diagnostics = agc.getDiagnostics();
                 metrics.avgBiasDb += bias;
                 metrics.maxBiasDb = std::max (metrics.maxBiasDb, (double) bias);
                 metrics.avgGrDb += gr;
+                metrics.avgModulationIndex += diagnostics.modulationIndex;
+                metrics.avgSpeechFrac += diagnostics.speechFrac;
+                metrics.avgCenterDominance += diagnostics.centerDominance;
+                metrics.avgVoiceScore += diagnostics.voiceScore;
+                metrics.avgPresence += diagnostics.presence;
+                metrics.avgSparseness += diagnostics.sparseness;
+                metrics.dialogSectionFraction += diagnostics.dialogSectionActive ? 1.0 : 0.0;
+                metrics.gateFraction += diagnostics.gateActive ? 1.0 : 0.0;
+                metrics.spectralCollapseFraction += diagnostics.spectrallyCollapsed ? 1.0 : 0.0;
                 ++metrics.measuredBlocks;
             }
         }
@@ -441,9 +460,40 @@ namespace
         {
             metrics.avgBiasDb /= metrics.measuredBlocks;
             metrics.avgGrDb /= metrics.measuredBlocks;
+            metrics.avgModulationIndex /= metrics.measuredBlocks;
+            metrics.avgSpeechFrac /= metrics.measuredBlocks;
+            metrics.avgCenterDominance /= metrics.measuredBlocks;
+            metrics.avgVoiceScore /= metrics.measuredBlocks;
+            metrics.avgPresence /= metrics.measuredBlocks;
+            metrics.avgSparseness /= metrics.measuredBlocks;
+            metrics.dialogSectionFraction /= metrics.measuredBlocks;
+            metrics.gateFraction /= metrics.measuredBlocks;
+            metrics.spectralCollapseFraction /= metrics.measuredBlocks;
         }
 
         return metrics;
+    }
+
+    void printMosaicMetrics (const char* label, const MosaicMetrics& metrics)
+    {
+        if (std::getenv ("STREAM_LEVELER_PRINT_MOSAIC_METRICS") == nullptr)
+            return;
+
+        std::cout << label
+                  << " blocks=" << metrics.measuredBlocks
+                  << " biasAvg=" << metrics.avgBiasDb
+                  << " biasMax=" << metrics.maxBiasDb
+                  << " grAvg=" << metrics.avgGrDb
+                  << " modAvg=" << metrics.avgModulationIndex
+                  << " speechFracAvg=" << metrics.avgSpeechFrac
+                  << " centerAvg=" << metrics.avgCenterDominance
+                  << " voiceScoreAvg=" << metrics.avgVoiceScore
+                  << " presenceAvg=" << metrics.avgPresence
+                  << " sparsenessAvg=" << metrics.avgSparseness
+                  << " dialogSectionFrac=" << metrics.dialogSectionFraction
+                  << " gateFrac=" << metrics.gateFraction
+                  << " collapseFrac=" << metrics.spectralCollapseFraction
+                  << '\n';
     }
 
     void testOptionalMosaicGoldenWindows()
@@ -465,17 +515,37 @@ namespace
         CHECK_GT (reader->sampleRate, 0.0);
 
         const auto prayer = processMosaicWindow (*reader, 4.0 * 60.0, 5.0 * 60.0 + 4.0, 7.0 * 60.0 + 15.0);
+        printMosaicMetrics ("Mosaic prayer", prayer);
         CHECK (prayer.measuredBlocks > 0);
         CHECK_GT (prayer.avgBiasDb, 2.0);
         CHECK_LT (prayer.avgGrDb, -1.0);
+        CHECK_GT (prayer.avgVoiceScore, 0.35);
+        CHECK_GT (prayer.dialogSectionFraction, 0.75);
+        CHECK_LT (prayer.gateFraction, 0.10);
+        CHECK_LT (prayer.spectralCollapseFraction, 0.05);
 
         const auto chorus = processMosaicWindow (*reader, 9.0 * 60.0, 11.0 * 60.0, 11.0 * 60.0 + 20.0);
+        printMosaicMetrics ("Mosaic chorus", chorus);
         CHECK (chorus.measuredBlocks > 0);
         CHECK_LT (chorus.avgBiasDb, 2.0);
+        CHECK_LT (chorus.avgVoiceScore, 0.35);
+        CHECK_LT (chorus.dialogSectionFraction, 0.25);
+        CHECK_LT (chorus.gateFraction, 0.05);
+        CHECK_LT (chorus.spectralCollapseFraction, 0.05);
 
         const auto sermon = processMosaicWindow (*reader, 26.0 * 60.0 + 35.0, 28.0 * 60.0, 30.0 * 60.0 + 50.0);
+        printMosaicMetrics ("Mosaic sermon", sermon);
         CHECK (sermon.measuredBlocks > 0);
         CHECK_GT (sermon.avgBiasDb, 2.0);
+        CHECK_GT (sermon.avgVoiceScore, 0.35);
+        CHECK_GT (sermon.dialogSectionFraction, 0.75);
+        CHECK_LT (sermon.gateFraction, 0.40);
+        CHECK_LT (sermon.spectralCollapseFraction, 0.05);
+
+        CHECK_GT (prayer.avgSpeechFrac, chorus.avgSpeechFrac + 0.10);
+        CHECK_GT (sermon.avgSpeechFrac, chorus.avgSpeechFrac + 0.20);
+        CHECK_GT (prayer.avgSparseness, sermon.avgSparseness);
+        CHECK_LT (prayer.avgGrDb, sermon.avgGrDb);
     }
 }
 
