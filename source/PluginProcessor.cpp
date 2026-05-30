@@ -1,8 +1,19 @@
 #include "PluginProcessor.h"
-#include "PluginEditor.h"
 #include "PresetManager.h"
 #include "ActivationConfig.h"
 #include "OscBridge.h"
+
+#ifndef STREAM_LEVELER_PROCESSOR_TEST
+ #define STREAM_LEVELER_PROCESSOR_TEST 0
+#endif
+
+#if ! STREAM_LEVELER_PROCESSOR_TEST
+ #include "PluginEditor.h"
+#endif
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
 
 #include <juce_core/juce_core.h>
 
@@ -38,6 +49,18 @@ namespace
     // forced into Dialog mode regardless of the tandemMode param. The
     // user's Speed and Vari Mode settings are untouched while engaged.
     constexpr auto pVocalRider = "vocalRider";
+
+    void sanitizeNonFiniteSamples (juce::AudioBuffer<float>& buffer, int numSamples) noexcept
+    {
+        const int channels = buffer.getNumChannels();
+        for (int ch = 0; ch < channels; ++ch)
+        {
+            float* p = buffer.getWritePointer (ch);
+            for (int n = 0; n < numSamples; ++n)
+                if (! std::isfinite (p[n]))
+                    p[n] = 0.0f;
+        }
+    }
 }
 
 LivestreamLevelerProcessor::LivestreamLevelerProcessor()
@@ -100,24 +123,29 @@ LivestreamLevelerProcessor::LivestreamLevelerProcessor()
         }
     }
 
-    // OSC control surface for Bitfocus Companion (v0.8.0 experimental).
-    // Constructed after license state is loaded so the first license-state
-    // OSC broadcast carries the correct value. Best-effort: if UDP 9000
-    // is already bound by another instance, this no-ops on inbound but
-    // still emits outbound feedback.
-    oscBridge = std::make_unique<mkc::OscBridge>(
-        apvts,
-        [this] { return getLevelerGrDb(); },
-        [this] { return getShortTermLufs(); },
-        [this] { return getLimiterGrDb(); },
-        [this] { return isLicensed(); },
-        [this] { return isDemoExpired(); },
-        [this] (bool on)
-        {
-            if (auto* p = apvts.getParameter ("bypass"))
-                p->setValueNotifyingHost (on ? 1.0f : 0.0f);
-        });
+   #if ! STREAM_LEVELER_PROCESSOR_TEST
+    {
+        // OSC control surface for Bitfocus Companion (v0.8.0 experimental).
+        // Constructed after license state is loaded so the first license-state
+        // OSC broadcast carries the correct value. Best-effort: if UDP 9000
+        // is already bound by another instance, this no-ops on inbound but
+        // still emits outbound feedback.
+        oscBridge = std::make_unique<mkc::OscBridge>(
+            apvts,
+            [this] { return getLevelerGrDb(); },
+            [this] { return getShortTermLufs(); },
+            [this] { return getLimiterGrDb(); },
+            [this] { return isLicensed(); },
+            [this] { return isDemoExpired(); },
+            [this] (bool on)
+            {
+                if (auto* p = apvts.getParameter ("bypass"))
+                    p->setValueNotifyingHost (on ? 1.0f : 0.0f);
+            });
+    }
+   #endif
 
+   #if ! STREAM_LEVELER_PROCESSOR_TEST
     // Fresh instance — explicitly load the "Start Here" factory preset so
     // currentPreset holds a real name instead of being left empty (which
     // the editor only *displays* as "Start Here" via a fallback). The
@@ -135,6 +163,7 @@ LivestreamLevelerProcessor::LivestreamLevelerProcessor()
                 break;
             }
     }
+   #endif
 }
 
 LivestreamLevelerProcessor::~LivestreamLevelerProcessor() = default;
@@ -517,7 +546,14 @@ void LivestreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buff
     juce::ScopedNoDenormals noDenormals;
 
     const int numSamples = buffer.getNumSamples();
-    if (numSamples == 0 || buffer.getNumChannels() < 2)
+    if (numSamples == 0)
+        return;
+
+    // Contain bad upstream samples at the processor boundary before the dry
+    // delay, meters, or detector filters can store non-finite state.
+    sanitizeNonFiniteSamples (buffer, numSamples);
+
+    if (buffer.getNumChannels() < 2)
         return;
 
     const int maxChunkSamples = dryScratch.getNumSamples();
@@ -815,6 +851,7 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
         buffer.applyGain (std::exp (ln10over20 * outTrim));
 
     // True-peak brickwall.
+    sanitizeNonFiniteSamples (buffer, numSamples);
     const float limGr = limiter.process (buffer);
     limiterGrDb.store (limGr, std::memory_order_relaxed);
 
@@ -844,6 +881,10 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
             }
         }
     }
+
+    // Last-resort output guard. This keeps one numerical failure from sending
+    // NaN/inf downstream or poisoning the post-chain meters.
+    sanitizeNonFiniteSamples (buffer, numSamples);
 
     // Post-everything peak (sample peak — close enough for display).
     float peak = 0.0f;
@@ -888,7 +929,11 @@ void LivestreamLevelerProcessor::setStateInformation (const void* data, int size
 
 juce::AudioProcessorEditor* LivestreamLevelerProcessor::createEditor()
 {
+   #if STREAM_LEVELER_PROCESSOR_TEST
+    return nullptr;
+   #else
     return new LivestreamLevelerEditor (*this);
+   #endif
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()

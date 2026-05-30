@@ -212,6 +212,8 @@ juce_add_console_app(StreamLevelerTests
 
 target_sources(StreamLevelerTests PRIVATE
     tests/StreamLevelerTests.cpp
+    source/PluginProcessor.cpp
+    source/OscBridge.cpp
 )
 
 target_include_directories(StreamLevelerTests PRIVATE source)
@@ -220,6 +222,8 @@ target_compile_definitions(StreamLevelerTests PRIVATE
     JUCE_USE_CURL=0
     JUCE_WEB_BROWSER=0
     STREAM_LEVELER_ENABLE_BETA_EXPIRY=${STREAM_LEVELER_ENABLE_BETA_EXPIRY_VALUE}
+    STREAM_LEVELER_PROCESSOR_TEST=1
+    JucePlugin_Name="Livestream Leveler"
     _USE_MATH_DEFINES
 )
 
@@ -228,7 +232,9 @@ target_link_libraries(StreamLevelerTests PRIVATE
     juce::juce_cryptography
     juce::juce_audio_basics
     juce::juce_audio_formats
+    juce::juce_audio_processors
     juce::juce_dsp
+    juce::juce_osc
 PUBLIC
     juce::juce_recommended_config_flags
     juce::juce_recommended_warning_flags

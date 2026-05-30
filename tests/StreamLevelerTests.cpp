@@ -1,5 +1,6 @@
 #include "ActivationConfig.h"
 #include "LicenseGate.h"
+#include "PluginProcessor.h"
 #include "dsp/AgcLoop.h"
 #include "dsp/KWeighting.h"
 #include "dsp/LoudnessMeter.h"
@@ -349,6 +350,90 @@ namespace
         const double ceilingLin = std::pow (10.0, params.ceilingDb / 20.0);
         CHECK_GT (maxGr, 6.0f);
         CHECK_LE (maxPeak, (float) (ceilingLin * 1.02));
+    }
+
+    void testTruePeakLimiterTortureInputs()
+    {
+        auto runFixture = [] (auto&& fillBlock, float expectedMinGrDb)
+        {
+            mkc::dsp::TruePeakLimiter limiter;
+            limiter.prepare (kSampleRate, 2, kBlockSize);
+
+            mkc::dsp::TruePeakLimiter::Params params;
+            params.ceilingDb = -1.0f;
+            params.releaseMs = 25.0f;
+            params.lookaheadMs = 1.0f;
+            limiter.setParams (params);
+
+            juce::AudioBuffer<float> buffer (2, kBlockSize);
+            float maxPeak = 0.0f;
+            float maxGr = 0.0f;
+
+            for (int block = 0; block < 48; ++block)
+            {
+                fillBlock (buffer, block);
+                maxGr = std::max (maxGr, limiter.process (buffer));
+                CHECK (allSamplesFinite (buffer));
+                maxPeak = std::max (maxPeak, maxAbsSample (buffer));
+            }
+
+            const float ceilingLin = dbToGain (params.ceilingDb);
+            CHECK_GT (maxGr, expectedMinGrDb);
+            CHECK_LE (maxPeak, ceilingLin * 1.08f);
+        };
+
+        runFixture ([] (juce::AudioBuffer<float>& buffer, int)
+        {
+            buffer.clear();
+            buffer.setSample (0, 0, 24.0f);
+            buffer.setSample (1, 0, -24.0f);
+        }, 20.0f);
+
+        runFixture ([] (juce::AudioBuffer<float>& buffer, int)
+        {
+            for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+                for (int n = 0; n < buffer.getNumSamples(); ++n)
+                    buffer.setSample (ch, n, (n & 1) ? -4.0f : 4.0f);
+        }, 10.0f);
+
+        runFixture ([] (juce::AudioBuffer<float>& buffer, int)
+        {
+            for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+                for (int n = 0; n < buffer.getNumSamples(); ++n)
+                    buffer.setSample (ch, n, ch == 0 ? 3.0f : -3.0f);
+        }, 8.0f);
+
+        {
+            mkc::dsp::TruePeakLimiter limiter;
+            limiter.prepare (kSampleRate, 2, kBlockSize);
+
+            mkc::dsp::TruePeakLimiter::Params params;
+            params.ceilingDb = -1.0f;
+            params.releaseMs = 25.0f;
+            params.lookaheadMs = 1.0f;
+            limiter.setParams (params);
+
+            juce::AudioBuffer<float> buffer (2, kBlockSize);
+            for (int block = 0; block < 12; ++block)
+            {
+                for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+                    for (int n = 0; n < buffer.getNumSamples(); ++n)
+                        buffer.setSample (ch, n, (n & 1) ? -4.0f : 4.0f);
+                limiter.process (buffer);
+                CHECK (allSamplesFinite (buffer));
+            }
+
+            float tailPeak = 1.0f;
+            for (int block = 0; block < 24; ++block)
+            {
+                buffer.clear();
+                limiter.process (buffer);
+                CHECK (allSamplesFinite (buffer));
+                tailPeak = maxAbsSample (buffer);
+            }
+
+            CHECK_LE (tailPeak, 1.0e-4f);
+        }
     }
 
     void testAgcGeneratedGainDirection()
@@ -859,6 +944,53 @@ namespace
         }
     }
 
+    void testProcessorHandlesHostileBlocks()
+    {
+        LivestreamLevelerProcessor processor;
+        processor.prepareToPlay (kSampleRate, 128);
+
+        if (auto* bypass = processor.apvts.getParameter ("bypass"))
+            bypass->setValueNotifyingHost (0.0f);
+
+        const int blockSizes[] { 0, 1, 2, 7, 64, 129, 512, 2048 };
+        double phase = 0.0;
+        juce::MidiBuffer midi;
+
+        for (int round = 0; round < 3; ++round)
+        {
+            for (int i = 0; i < (int) std::size (blockSizes); ++i)
+            {
+                const int blockSize = blockSizes[i];
+                juce::AudioBuffer<float> buffer (2, blockSize);
+                if (blockSize > 0)
+                    fillSine (buffer, phase, 997.0, 0.25f);
+
+                if (blockSize > 0)
+                    buffer.setSample (0, 0, std::numeric_limits<float>::quiet_NaN());
+                if (blockSize > 1)
+                    buffer.setSample (1, 1, std::numeric_limits<float>::infinity());
+                if (blockSize > 3)
+                    buffer.setSample (0, 3, -std::numeric_limits<float>::infinity());
+
+                if (auto* bypass = processor.apvts.getParameter ("bypass"))
+                    bypass->setValueNotifyingHost (((round + i) & 1) ? 1.0f : 0.0f);
+
+                if (((round + i) % 3) == 0)
+                    processor.processBlockBypassed (buffer, midi);
+                else
+                    processor.processBlock (buffer, midi);
+
+                CHECK (allSamplesFinite (buffer));
+                CHECK (std::isfinite (processor.getOutputPeakDb()));
+                CHECK (std::isfinite (processor.getLevelerGrDb()));
+                CHECK (std::isfinite (processor.getDialogBiasDb()));
+                CHECK (std::isfinite (processor.getVariGrDb()));
+                CHECK (std::isfinite (processor.getLimiterGrDb()));
+                CHECK (std::isfinite (processor.getVariSatLevel()));
+            }
+        }
+    }
+
     struct MosaicMetrics
     {
         double avgBiasDb = 0.0;
@@ -1027,6 +1159,7 @@ int main()
     testKWeightingProducesFiniteOutput();
     testLoudnessMeterSanity();
     testTruePeakLimiterCeiling();
+    testTruePeakLimiterTortureInputs();
     testAgcGeneratedGainDirection();
     testAgcApplauseHoldsDialogScore();
     testVariCompAndSatGeneratedSafety();
@@ -1034,6 +1167,7 @@ int main()
     testMalformedDspParamsStayFinite();
     testDspPrepareHandlesHostileHostInputs();
     testDspHandlesVariableBlockSizes();
+    testProcessorHandlesHostileBlocks();
     testOptionalMosaicGoldenWindows();
 
     if (gFailures != 0)
