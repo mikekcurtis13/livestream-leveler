@@ -20,6 +20,7 @@ class AgcLoop
     static constexpr float kLufsOffset = -0.691f;
     static constexpr float kMinMeanSquare = 1.0e-12f;
     static constexpr float kMinPeakLin = 1.0e-6f;
+    static constexpr float kSectionVoiceActive = 0.30f;
 
     static float finiteOr (float value, float fallback) noexcept
     {
@@ -60,6 +61,12 @@ class AgcLoop
     {
         return std::clamp ((value - low) / (high - low), 0.0f, 1.0f);
     }
+
+    struct DetectorFrame
+    {
+        float lufs = -120.0f;
+        float gateLufs = -120.0f;
+    };
 
 public:
     struct Params
@@ -323,7 +330,6 @@ public:
     // Returns most recent gain reduction in dB (positive = attenuating).
     float process (float* const* io, int numSamples) noexcept
     {
-        constexpr float gateHystDb = 3.0f;
         float lastGrDb = 0.0f;
 
         if (numSamples == 0 || nch < 1)
@@ -334,159 +340,11 @@ public:
 
         for (int n = 0; n < numSamples; ++n)
         {
-            float msInst    = 0.0f;
-            float bpMsInst  = 0.0f;
-            float detMsInst = 0.0f;
-            float detPeakInst = 0.0f;
-            float detMonoAbs = 0.0f;
-            float subMsInst = 0.0f;
-            float hiMsInst  = 0.0f;
-            float hfMsInst  = 0.0f;
-            float hfMonoAbs = 0.0f;
-            float rawMsInst = 0.0f;
-            for (int ch = 0; ch < nch; ++ch)
-            {
-                const float xRaw = io[ch][n];
-                const float k = kw.processSample (ch, xRaw);
-                msInst += k * k;
+            const auto detectorFrame = updateDetectorFrame (io, n);
+            const float lufs = detectorFrame.lufs;
+            const float gateLufs = detectorFrame.gateLufs;
 
-                // bp band (200-4000 Hz) for broadband classification:
-                // speechFrac, M/S center-dominance.
-                const float hp = hpCoef * (hpY[ch] + k - hpX[ch]);
-                hpY[ch] = hp;
-                hpX[ch] = k;
-                lpY[ch] = (1.0f - lpCoef) * hp + lpCoef * lpY[ch];
-                const float bp = lpY[ch];
-
-                bpMsInst += bp * bp;
-
-                // det band (500-4000 Hz) for mod and crest. Tighter HP excludes
-                // pad warmth and male vocal fundamentals so the detector tracks
-                // articulation, not body.
-                const float hpDet = hpDetCoef * (hpDetY[ch] + k - hpDetX[ch]);
-                hpDetY[ch] = hpDet;
-                hpDetX[ch] = k;
-                lpDetY[ch] = (1.0f - lpCoef) * hpDet + lpCoef * lpDetY[ch];
-                const float det = lpDetY[ch];
-
-                detMsInst += det * det;
-                const float detAbs = std::abs (det);
-                if (detAbs > detPeakInst) detPeakInst = detAbs;
-                detMonoAbs += detAbs;
-
-                // Out-of-band measurement on the RAW input (not K-weighted),
-                // so the comparison to speech-band power isn't biased by the
-                // K-weight curve. LP at 80 Hz and HP at 5 kHz, summed across
-                // channels; their ms-smoothed sum is compared to bpMs to form
-                // the music gate.
-                subY[ch] = (1.0f - subLpCoef) * xRaw + subLpCoef * subY[ch];
-                subMsInst += subY[ch] * subY[ch];
-                const float hi = hiHpCoef * (hiY[ch] + xRaw - hiX[ch]);
-                hiY[ch] = hi;
-                hiX[ch] = xRaw;
-                hiMsInst += hi * hi;
-
-                // HF-presence numerator (>4 kHz). Parallel to hi-band but
-                // with a lower corner so consonant articulation around
-                // 4–6 kHz contributes — that's the band that separates
-                // intimate from projected dialog in the offline analysis.
-                const float hf = hfHpCoef * (hfHpY[ch] + xRaw - hfHpX[ch]);
-                hfHpY[ch] = hf;
-                hfHpX[ch] = xRaw;
-                hfMsInst += hf * hf;
-                hfMonoAbs += std::abs (hf);   // for the consonant-burst crest
-                // Raw broadband ms — total-power denominator for the
-                // HF/total ratio. Not K-weighted; matches the offline
-                // measurement that characterised the threshold values.
-                rawMsInst += xRaw * xRaw;
-            }
-            envMs     = smoothToward (envMs,     msCoef,     msInst);
-            gateEnvMs = smoothToward (gateEnvMs, gateMsCoef, msInst);
-            bpMs      = smoothToward (bpMs,      msCoef,     bpMsInst);
-            detMs     = smoothToward (detMs,     msCoef,     detMsInst);
-            subMs     = smoothToward (subMs,     bandMsCoef, subMsInst);
-            hiMs      = smoothToward (hiMs,      bandMsCoef, hiMsInst);
-            hfMs      = smoothToward (hfMs,      bandMsCoef, hfMsInst);
-            rawMs     = smoothToward (rawMs,     bandMsCoef, rawMsInst);
-
-            // Consonant-burst crest on the >4 kHz band, for the harmonicity
-            // gate. envFast (~20 ms) tracks the HF envelope; an instant-attack
-            // / ~1 s-release peak over a ~1 s mean gives peak/mean. Speech
-            // consonants spike this (~3+); a sustained tone — even a breathy
-            // flute with membrane HF — stays low (~1.5). Updated every sample,
-            // independent of the gate, so the reading is warm when voice lands.
-            hfEnvFast = smoothToward (hfEnvFast, envFastCoef, hfMonoAbs);
-            if (hfEnvFast > hfPeakEnv) hfPeakEnv = hfEnvFast;
-            else                       hfPeakEnv = hfCrestRelCoef * hfPeakEnv;
-            hfMeanEnv = smoothToward (hfMeanEnv, hfMeanCoef, hfEnvFast);
-
-            // M/S in the speech band, derived from the per-channel bp outputs
-            // we already computed (linear filter → M=(L+R)/2, S=(L-R)/2 are
-            // valid post-filter). Mono input → S=0 → centerDom=1.0, gate
-            // becomes a no-op which is the right behavior for mono plugin
-            // instances.
-            const float Lbp = lpY[0];
-            const float Rbp = (nch >= 2) ? lpY[1] : Lbp;
-            const float Mbp = 0.5f * (Lbp + Rbp);
-            const float Sbp = 0.5f * (Lbp - Rbp);
-            MbpMs = smoothToward (MbpMs, bandMsCoef, Mbp * Mbp);
-            SbpMs = smoothToward (SbpMs, bandMsCoef, Sbp * Sbp);
-
-            // Spectral-collapse detection: when the spectrum collapses to LF
-            // (lowpass effect / outro pad / kick-only breakdown), LUFS
-            // underreads perceptual loudness by 4–8 dB and the AGC would
-            // otherwise apply a large boost — then slam down when the full
-            // band returns. We freeze the AGC integrator the same way the
-            // silence gate does so the section plays at whatever gain we had
-            // entering it. The instantaneous subFrac swings on every kick
-            // hit, so we threshold off a 1.5 s smoothed version — a real
-            // lowpass effect sustains, a kick does not. Threshold sits well
-            // above any tested non-effect music (Storm Tamer p95 ≈ 0.68);
-            // a true lowpass-to-pad section reads 0.85+.
-            constexpr float collapseEnter = 0.75f;
-            constexpr float collapseExit  = 0.55f;
-            const float subFracInst = subMs / std::max (subMs + bpMs + hiMs, 1.0e-12f);
-            subFracSlow = smoothToward (subFracSlow, subFracSlowCoef, subFracInst);
-            if (spectrallyCollapsed) { if (subFracSlow < collapseExit)  spectrallyCollapsed = false; }
-            else                     { if (subFracSlow > collapseEnter) spectrallyCollapsed = true;  }
-
-            // det peak — drives the bedness crest factor on 500-4000 band.
-            if (detPeakInst > detPeakLin) detPeakLin = detPeakInst;
-            else                          detPeakLin = peakRelCoef * detPeakLin;
-
-            // Detector-band envelope follower → syllabic-modulation tracking
-            // on the 500-4000 Hz band (vocal articulation, not low-mid body).
-            // envFast chases the syllabic rate (~20 ms TC clean to ~8 Hz).
-            // modSlowEnv smooths over ~250 ms — averages out a few syllables
-            // for a DC reference. ac is the AC component of the envelope at
-            // 2–8 Hz syllabic rates. We square, average over ~250 ms, sqrt,
-            // and normalize by the DC reference: a proper RMS modulation
-            // index. Voice scores ~0.3–0.5; sustained music ~0.05–0.12.
-            envFast    = smoothToward (envFast, envFastCoef, detMonoAbs);
-            modSlowEnv = smoothToward (modSlowEnv, modSlowCoef, envFast);
-            const float ac = envFast - modSlowEnv;
-            modVarAvg = smoothToward (modVarAvg, modVarCoef, ac * ac);
-            const float modRms   = std::sqrt (std::max (modVarAvg, 0.0f));
-            const float modIndex = modRms / std::max (modSlowEnv, 1.0e-9f);
-            modAvg = smoothToward (modAvg, modAvgCoef, modIndex);
-
-            const float lufs     = lufsFromMeanSquare (envMs);
-            const float gateLufs = lufsFromMeanSquare (gateEnvMs);
-
-            // Gate decision uses the FAST detector so we freeze within a few ms
-            // of a phrase ending — before the slow AGC ballistics pull gain up.
-            // Once gated, hold for at least gateHoldMs so a stray mouth click or
-            // breath spike can't bounce the gate open mid-pause and let the AGC
-            // creep up before the next phrase lands.
-            if (gated)
-            {
-                if (gatedSamples < holdSamples) ++gatedSamples;
-                else if (gateLufs > params.gateLufs + gateHystDb) gated = false;
-            }
-            else
-            {
-                if (gateLufs < params.gateLufs) { gated = true; gatedSamples = 0; }
-            }
+            updateGateState (gateLufs);
 
             if (! gated && ! spectrallyCollapsed)
             {
@@ -666,72 +524,7 @@ public:
                 else if (applauseHoldActive)   { /* hold scoreEnv — applause */ }
                 else                           scoreEnv = smoothToward (scoreEnv, scoreRelCoef, rawScore);
 
-                // Dialog-section detection. Once voice has been confidently
-                // detected for ~2 s, enter "dialog section" — and stay in it
-                // through inter-phrase gaps up to ~20 s. Two complementary
-                // behaviors hang off this state:
-                //
-                //   1. Dialog floor (active when voice is sounding NOW within
-                //      a section): lift the gain so output reaches at least
-                //      (effTarget − dialogFloorOffsetLU), bypassing bedness
-                //      suppression. Catches soft prayer-over-pad where the
-                //      bedness logic was dragging dialog 10+ LU below intent.
-                //
-                //   2. Section gap freeze (active when voice is silent within
-                //      a section): freeze the AGC integrator so gain doesn't
-                //      ramp up during sparse-cadence pauses with continuing
-                //      pads. When voice resumes, the gain is already where
-                //      it was — no walk-up walk-down ride between sentences.
-                //
-                // scoreEnv has 1.5 s release, so it stays high for ~1.5 s
-                // after voice stops. Section-gap freeze kicks in only after
-                // sustained silence, not on inter-syllable gaps.
-                constexpr float sectionEngageScore  = 0.55f;
-                constexpr float sectionReleaseScore = 0.25f;
-                constexpr float sectionVoiceActive  = 0.30f;  // "voice sounding NOW"
-                const int sectionEngageHoldSamps  = (int)(sr * 2.0);   // 2 s of confident voice → enter
-                const int sectionReleaseHoldSamps = (int)(sr * 20.0);  // 20 s without voice → exit
-                if (dialogSectionActive)
-                {
-                    // Band-onset early release: a loud, music-spectral passage
-                    // (speechFrac collapsed below dialog levels, well above the
-                    // silence floor) means the band has come back in. End the
-                    // section in ~0.75 s instead of coasting the 20 s release
-                    // over a song start — that long hold froze the AGC at the
-                    // prior speech's boost and over-lifted the song's quiet
-                    // opening (the prechorus inversion). A prayer pause is quiet
-                    // pads (lufs low), so the loudness guard keeps it holding.
-                    const bool bandOnset   = (speechFrac < 0.78f) && (lufs > -25.0f);
-                    const int  releaseHold = bandOnset ? (int) (sr * 0.75)
-                                                       : sectionReleaseHoldSamps;
-                    if (scoreEnv >= sectionReleaseScore && ! bandOnset)
-                        sectionDecaySamps = 0;
-                    else
-                    {
-                        ++sectionDecaySamps;
-                        if (sectionDecaySamps >= releaseHold)
-                        {
-                            dialogSectionActive = false;
-                            sectionDecaySamps   = 0;
-                        }
-                    }
-                }
-                else
-                {
-                    if (scoreEnv >= sectionEngageScore)
-                    {
-                        ++sectionEngageSamps;
-                        if (sectionEngageSamps >= sectionEngageHoldSamps)
-                        {
-                            dialogSectionActive = true;
-                            sectionEngageSamps  = 0;
-                            sectionDecaySamps   = 0;
-                        }
-                    }
-                    else
-                        sectionEngageSamps = 0;
-                }
-                const bool inSectionGap = dialogSectionActive && (scoreEnv < sectionVoiceActive);
+                const bool inSectionGap = updateDialogSectionState (speechFrac, lufs);
 
                 // HF-presence index update. Hold through section gaps so
                 // the first phrase resuming after a 5–10 s pad-only pause
@@ -854,7 +647,7 @@ public:
                 // (e.g. 30 % short at Pull 0.7). Gated identically to the
                 // dialog floor below, so music — which never enters a dialog
                 // section — keeps the user's Pull setting and its dynamics.
-                const bool  dialogRide    = (dialogSectionActive && scoreEnv >= sectionVoiceActive);
+                const bool  dialogRide    = (dialogSectionActive && scoreEnv >= kSectionVoiceActive);
                 const float rideDepth     = dialogRide ? 1.0f : params.depth;
                 // On confirmed dialog, ease the bedness throttle to ~half
                 // (0.50 vs the 0.95 music keeps). Voice over a music bed (a
@@ -965,7 +758,7 @@ public:
                 constexpr float hfGuard          = 0.005f;
                 constexpr float hfPresLow        = 0.03f;  // intimate threshold
                 constexpr float hfPresHigh       = 0.10f;  // projected threshold
-                if (dialogSectionActive && scoreEnv >= sectionVoiceActive
+                if (dialogSectionActive && scoreEnv >= kSectionVoiceActive
                     && presenceEma >= hfGuard)
                 {
                     const float pres = normalise01 (presenceEma, hfPresLow, hfPresHigh);
@@ -983,11 +776,7 @@ public:
                 }
             }
 
-            const float gainLin = std::exp (kLn10Over20 * gainDb);
-            for (int ch = 0; ch < nch; ++ch)
-                io[ch][n] *= gainLin;
-
-            lastGrDb = -gainDb;
+            lastGrDb = applyCurrentGain (io, n);
         }
 
         updateDiagnostics (lastGrDb);
@@ -995,6 +784,246 @@ public:
     }
 
 private:
+    void updateGateState (float gateLufs) noexcept
+    {
+        constexpr float gateHystDb = 3.0f;
+
+        // Gate decision uses the FAST detector so we freeze within a few ms
+        // of a phrase ending — before the slow AGC ballistics pull gain up.
+        // Once gated, hold for at least gateHoldMs so a stray mouth click or
+        // breath spike can't bounce the gate open mid-pause and let the AGC
+        // creep up before the next phrase lands.
+        if (gated)
+        {
+            if (gatedSamples < holdSamples) ++gatedSamples;
+            else if (gateLufs > params.gateLufs + gateHystDb) gated = false;
+        }
+        else
+        {
+            if (gateLufs < params.gateLufs) { gated = true; gatedSamples = 0; }
+        }
+    }
+
+    float applyCurrentGain (float* const* io, int sampleIndex) noexcept
+    {
+        const float gainLin = std::exp (kLn10Over20 * gainDb);
+        for (int ch = 0; ch < nch; ++ch)
+            io[ch][sampleIndex] *= gainLin;
+
+        return -gainDb;
+    }
+
+    bool updateDialogSectionState (float speechFrac, float lufs) noexcept
+    {
+        // Dialog-section detection. Once voice has been confidently
+        // detected for ~2 s, enter "dialog section" — and stay in it
+        // through inter-phrase gaps up to ~20 s. Two complementary
+        // behaviors hang off this state:
+        //
+        //   1. Dialog floor (active when voice is sounding NOW within
+        //      a section): lift the gain so output reaches at least
+        //      (effTarget − dialogFloorOffsetLU), bypassing bedness
+        //      suppression. Catches soft prayer-over-pad where the
+        //      bedness logic was dragging dialog 10+ LU below intent.
+        //
+        //   2. Section gap freeze (active when voice is silent within
+        //      a section): freeze the AGC integrator so gain doesn't
+        //      ramp up during sparse-cadence pauses with continuing
+        //      pads. When voice resumes, the gain is already where
+        //      it was — no walk-up walk-down ride between sentences.
+        //
+        // scoreEnv has 1.5 s release, so it stays high for ~1.5 s
+        // after voice stops. Section-gap freeze kicks in only after
+        // sustained silence, not on inter-syllable gaps.
+        constexpr float sectionEngageScore  = 0.55f;
+        constexpr float sectionReleaseScore = 0.25f;
+        const int sectionEngageHoldSamps  = (int)(sr * 2.0);   // 2 s of confident voice → enter
+        const int sectionReleaseHoldSamps = (int)(sr * 20.0);  // 20 s without voice → exit
+        if (dialogSectionActive)
+        {
+            // Band-onset early release: a loud, music-spectral passage
+            // (speechFrac collapsed below dialog levels, well above the
+            // silence floor) means the band has come back in. End the
+            // section in ~0.75 s instead of coasting the 20 s release
+            // over a song start — that long hold froze the AGC at the
+            // prior speech's boost and over-lifted the song's quiet
+            // opening (the prechorus inversion). A prayer pause is quiet
+            // pads (lufs low), so the loudness guard keeps it holding.
+            const bool bandOnset   = (speechFrac < 0.78f) && (lufs > -25.0f);
+            const int  releaseHold = bandOnset ? (int) (sr * 0.75)
+                                               : sectionReleaseHoldSamps;
+            if (scoreEnv >= sectionReleaseScore && ! bandOnset)
+                sectionDecaySamps = 0;
+            else
+            {
+                ++sectionDecaySamps;
+                if (sectionDecaySamps >= releaseHold)
+                {
+                    dialogSectionActive = false;
+                    sectionDecaySamps   = 0;
+                }
+            }
+        }
+        else
+        {
+            if (scoreEnv >= sectionEngageScore)
+            {
+                ++sectionEngageSamps;
+                if (sectionEngageSamps >= sectionEngageHoldSamps)
+                {
+                    dialogSectionActive = true;
+                    sectionEngageSamps  = 0;
+                    sectionDecaySamps   = 0;
+                }
+            }
+            else
+                sectionEngageSamps = 0;
+        }
+
+        return dialogSectionActive && (scoreEnv < kSectionVoiceActive);
+    }
+
+    DetectorFrame updateDetectorFrame (float* const* io, int sampleIndex) noexcept
+    {
+        float msInst    = 0.0f;
+        float bpMsInst  = 0.0f;
+        float detMsInst = 0.0f;
+        float detPeakInst = 0.0f;
+        float detMonoAbs = 0.0f;
+        float subMsInst = 0.0f;
+        float hiMsInst  = 0.0f;
+        float hfMsInst  = 0.0f;
+        float hfMonoAbs = 0.0f;
+        float rawMsInst = 0.0f;
+        for (int ch = 0; ch < nch; ++ch)
+        {
+            const float xRaw = io[ch][sampleIndex];
+            const float k = kw.processSample (ch, xRaw);
+            msInst += k * k;
+
+            // bp band (200-4000 Hz) for broadband classification:
+            // speechFrac, M/S center-dominance.
+            const float hp = hpCoef * (hpY[ch] + k - hpX[ch]);
+            hpY[ch] = hp;
+            hpX[ch] = k;
+            lpY[ch] = (1.0f - lpCoef) * hp + lpCoef * lpY[ch];
+            const float bp = lpY[ch];
+
+            bpMsInst += bp * bp;
+
+            // det band (500-4000 Hz) for mod and crest. Tighter HP excludes
+            // pad warmth and male vocal fundamentals so the detector tracks
+            // articulation, not body.
+            const float hpDet = hpDetCoef * (hpDetY[ch] + k - hpDetX[ch]);
+            hpDetY[ch] = hpDet;
+            hpDetX[ch] = k;
+            lpDetY[ch] = (1.0f - lpCoef) * hpDet + lpCoef * lpDetY[ch];
+            const float det = lpDetY[ch];
+
+            detMsInst += det * det;
+            const float detAbs = std::abs (det);
+            if (detAbs > detPeakInst) detPeakInst = detAbs;
+            detMonoAbs += detAbs;
+
+            // Out-of-band measurement on the RAW input (not K-weighted),
+            // so the comparison to speech-band power isn't biased by the
+            // K-weight curve. LP at 80 Hz and HP at 5 kHz, summed across
+            // channels; their ms-smoothed sum is compared to bpMs to form
+            // the music gate.
+            subY[ch] = (1.0f - subLpCoef) * xRaw + subLpCoef * subY[ch];
+            subMsInst += subY[ch] * subY[ch];
+            const float hi = hiHpCoef * (hiY[ch] + xRaw - hiX[ch]);
+            hiY[ch] = hi;
+            hiX[ch] = xRaw;
+            hiMsInst += hi * hi;
+
+            // HF-presence numerator (>4 kHz). Parallel to hi-band but
+            // with a lower corner so consonant articulation around
+            // 4–6 kHz contributes — that's the band that separates
+            // intimate from projected dialog in the offline analysis.
+            const float hf = hfHpCoef * (hfHpY[ch] + xRaw - hfHpX[ch]);
+            hfHpY[ch] = hf;
+            hfHpX[ch] = xRaw;
+            hfMsInst += hf * hf;
+            hfMonoAbs += std::abs (hf);   // for the consonant-burst crest
+            // Raw broadband ms — total-power denominator for the
+            // HF/total ratio. Not K-weighted; matches the offline
+            // measurement that characterised the threshold values.
+            rawMsInst += xRaw * xRaw;
+        }
+        envMs     = smoothToward (envMs,     msCoef,     msInst);
+        gateEnvMs = smoothToward (gateEnvMs, gateMsCoef, msInst);
+        bpMs      = smoothToward (bpMs,      msCoef,     bpMsInst);
+        detMs     = smoothToward (detMs,     msCoef,     detMsInst);
+        subMs     = smoothToward (subMs,     bandMsCoef, subMsInst);
+        hiMs      = smoothToward (hiMs,      bandMsCoef, hiMsInst);
+        hfMs      = smoothToward (hfMs,      bandMsCoef, hfMsInst);
+        rawMs     = smoothToward (rawMs,     bandMsCoef, rawMsInst);
+
+        // Consonant-burst crest on the >4 kHz band, for the harmonicity
+        // gate. envFast (~20 ms) tracks the HF envelope; an instant-attack
+        // / ~1 s-release peak over a ~1 s mean gives peak/mean. Speech
+        // consonants spike this (~3+); a sustained tone — even a breathy
+        // flute with membrane HF — stays low (~1.5). Updated every sample,
+        // independent of the gate, so the reading is warm when voice lands.
+        hfEnvFast = smoothToward (hfEnvFast, envFastCoef, hfMonoAbs);
+        if (hfEnvFast > hfPeakEnv) hfPeakEnv = hfEnvFast;
+        else                       hfPeakEnv = hfCrestRelCoef * hfPeakEnv;
+        hfMeanEnv = smoothToward (hfMeanEnv, hfMeanCoef, hfEnvFast);
+
+        // M/S in the speech band, derived from the per-channel bp outputs
+        // we already computed (linear filter → M=(L+R)/2, S=(L-R)/2 are
+        // valid post-filter). Mono input → S=0 → centerDom=1.0, gate
+        // becomes a no-op which is the right behavior for mono plugin
+        // instances.
+        const float Lbp = lpY[0];
+        const float Rbp = (nch >= 2) ? lpY[1] : Lbp;
+        const float Mbp = 0.5f * (Lbp + Rbp);
+        const float Sbp = 0.5f * (Lbp - Rbp);
+        MbpMs = smoothToward (MbpMs, bandMsCoef, Mbp * Mbp);
+        SbpMs = smoothToward (SbpMs, bandMsCoef, Sbp * Sbp);
+
+        // Spectral-collapse detection: when the spectrum collapses to LF
+        // (lowpass effect / outro pad / kick-only breakdown), LUFS
+        // underreads perceptual loudness by 4–8 dB and the AGC would
+        // otherwise apply a large boost — then slam down when the full
+        // band returns. We freeze the AGC integrator the same way the
+        // silence gate does so the section plays at whatever gain we had
+        // entering it. The instantaneous subFrac swings on every kick
+        // hit, so we threshold off a 1.5 s smoothed version — a real
+        // lowpass effect sustains, a kick does not. Threshold sits well
+        // above any tested non-effect music (Storm Tamer p95 ≈ 0.68);
+        // a true lowpass-to-pad section reads 0.85+.
+        constexpr float collapseEnter = 0.75f;
+        constexpr float collapseExit  = 0.55f;
+        const float subFracInst = subMs / std::max (subMs + bpMs + hiMs, 1.0e-12f);
+        subFracSlow = smoothToward (subFracSlow, subFracSlowCoef, subFracInst);
+        if (spectrallyCollapsed) { if (subFracSlow < collapseExit)  spectrallyCollapsed = false; }
+        else                     { if (subFracSlow > collapseEnter) spectrallyCollapsed = true;  }
+
+        // det peak — drives the bedness crest factor on 500-4000 band.
+        if (detPeakInst > detPeakLin) detPeakLin = detPeakInst;
+        else                          detPeakLin = peakRelCoef * detPeakLin;
+
+        // Detector-band envelope follower → syllabic-modulation tracking
+        // on the 500-4000 Hz band (vocal articulation, not low-mid body).
+        // envFast chases the syllabic rate (~20 ms TC clean to ~8 Hz).
+        // modSlowEnv smooths over ~250 ms — averages out a few syllables
+        // for a DC reference. ac is the AC component of the envelope at
+        // 2–8 Hz syllabic rates. We square, average over ~250 ms, sqrt,
+        // and normalize by the DC reference: a proper RMS modulation
+        // index. Voice scores ~0.3–0.5; sustained music ~0.05–0.12.
+        envFast    = smoothToward (envFast, envFastCoef, detMonoAbs);
+        modSlowEnv = smoothToward (modSlowEnv, modSlowCoef, envFast);
+        const float ac = envFast - modSlowEnv;
+        modVarAvg = smoothToward (modVarAvg, modVarCoef, ac * ac);
+        const float modRms   = std::sqrt (std::max (modVarAvg, 0.0f));
+        const float modIndex = modRms / std::max (modSlowEnv, 1.0e-9f);
+        modAvg = smoothToward (modAvg, modAvgCoef, modIndex);
+
+        return { lufsFromMeanSquare (envMs), lufsFromMeanSquare (gateEnvMs) };
+    }
+
     void updateDiagnostics (float levelerGrDb) noexcept
     {
         diagnostics.modulationIndex     = modAvg;
