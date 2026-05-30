@@ -68,6 +68,12 @@ class AgcLoop
         float gateLufs = -120.0f;
     };
 
+    struct DialogScoreFrame
+    {
+        float speechFrac = 0.0f;
+        float centerGate = 1.0f;
+    };
+
 public:
     struct Params
     {
@@ -348,432 +354,10 @@ public:
 
             if (! gated && ! spectrallyCollapsed)
             {
-                // Dialog Bias: lower the effective target when the program is
-                // voice-dominant so a soloed pastor doesn't punch perceptually
-                // above the band at the same LUFS reading. Two features:
-                //   1. Speech-band crest factor (peak vs RMS, 200–4000 Hz):
-                //      voice runs ~7–14 dB; sparse music can also reach ~9 dB,
-                //      so crest alone is weak.
-                //   2. Modulation depth at syllabic rates (~2–8 Hz): voice
-                //      sits 0.30–0.50; music + sustained accompaniment caps
-                //      at ~0.18. Mod is the strong discriminator.
-                //
-                // Combiner: crest acts as a soft gate (clamp(cN * 3, 0, 1)),
-                // mod drives the strength once the gate is open. This matches
-                // the rationale "lean on mod as the gate" — once the gate is
-                // open (crest qualifies as voice-like), score = modNorm
-                // directly, which lets a typical voice file saturate the
-                // score. Music with high crest but low mod still scores 0.
-                //
-                // The Dialog Bias knob is a literal LU offset (0..10): knob 5
-                // means "dialog should sit 5 LU under target". Score = 1.0 on
-                // sustained dialog so the bias actually reaches the knob
-                // value rather than hanging halfway.
-                //
-                // Saturation thresholds calibrated to median voice features
-                // measured against a real reference: voice crest p25 ≈ 8 dB,
-                // mod p10 ≈ 0.37. The mod floor 0.18 sits exactly at the
-                // music ceiling — sustained accompaniment scores 0.
-                // Vocal-in-music is the false-positive we care about. Real
-                // measurement on a vocal-forward worship mix: speech-band crest
-                // median 10 dB (voice-class — crest cannot discriminate), mod
-                // median 0.27, p75 0.34. So mod is the only lever, and the
-                // floor must sit above music p75. Dry voice mod p25 ≈ 0.40,
-                // median ≈ 0.50, so we still saturate on real dialog.
-                // Speech-band fraction of the in-band + out-of-band energy.
-                // Voice ~0.85+; a music bed pulls it down (vocal-forward music
-                // ~0.6-0.75). Computed here, ahead of its use as the score's
-                // music gate below, because the section transition timing now
-                // keys off whether a music bed is actually present right now.
-                const float speechFrac = bpMs / std::max (bpMs + subMs + hiMs, 1.0e-12f);
-
-                // Update "recent program is music" memory: audio present
-                // (above silence gate) AND mod sits at music levels (< 0.20).
-                // EMA grows during music, decays during voice or silence.
-                const bool looksLikeMusic = (! gated) && (modAvg < 0.20f);
-                musicCtx = smoothToward (musicCtx, musicCtxCoef, looksLikeMusic ? 1.0f : 0.0f);
-
-                // Modulation hysteresis with context-scaled engage hold.
-                // Engage threshold 0.35, release 0.28. Once mod crosses the
-                // engage threshold, we require sustained dwell before flipping
-                // modActive — short with no recent music context (~0.5 s,
-                // sermon transitions), long when music has been the program
-                // (~10 s, song drops can't qualify).
-                constexpr float modEngage  = 0.35f;
-                constexpr float modRelease = 0.28f;
-                constexpr float modHigh    = 0.45f;
-                // The long, music-context-scaled hold stops a song's vocal
-                // drop from masquerading as dialog — but it only matters while
-                // a music bed is actually present. At a real song→speech
-                // handoff the band stops (speechFrac jumps to 0.88+), so there
-                // is no music to mistake the voice for: collapse the hold to
-                // the fast base and engage promptly. Without this, post-song
-                // announcements sat ~12 s too quiet before being recognized as
-                // dialog. A solo-vocal song intro keeps a bed (speechFrac
-                // ~0.80, acoustic/pad out-of-band) so it stays on the slow hold.
-                constexpr float noBedSpeechFrac = 0.88f;
-                constexpr float beddedSpeechFrac = 0.78f;
-                const float bedPresent     = std::clamp ((noBedSpeechFrac - speechFrac)
-                                                          / (noBedSpeechFrac - beddedSpeechFrac), 0.0f, 1.0f);
-                const float engageHoldSec  = 0.5f + 12.0f * musicCtx * bedPresent;
-                const int   engageHoldSamps = (int) (sr * engageHoldSec);
-                if (modActive)
-                {
-                    if (modAvg < modRelease) { modActive = false; modAboveSamples = 0; }
-                }
-                else
-                {
-                    if (modAvg > modEngage)
-                    {
-                        if (modAboveSamples < engageHoldSamps) ++modAboveSamples;
-                        else                                   modActive = true;
-                    }
-                    else
-                    {
-                        modAboveSamples = 0;
-                    }
-                }
-
-                // Voice-presence score (independent of the DBIAS knob, also
-                // used to scale AGC depth on bed-like content below).
-                const float modFloor  = modActive ? modRelease : modEngage;
-                const float modNorm   = modActive
-                                        ? std::clamp ((modAvg - modFloor) / (modHigh - modFloor), 0.0f, 1.0f)
-                                        : 0.0f;
-
-                // Broadband music gate: speech-band fraction of the in-band+
-                // out-of-band sum. Voice ~0.85+; vocal-forward music ~0.70.
-                constexpr float speechFracLow  = 0.55f;
-                constexpr float speechFracHigh = 0.75f;
-                const float musicGate  = normalise01 (speechFrac, speechFracLow, speechFracHigh);
-
-                // M/S center-dominance soft penalty (stereo only; mono → 1.0).
-                constexpr float centerDomLow  = 0.85f;
-                constexpr float centerDomHigh = 0.95f;
-                const float centerDom = MbpMs / std::max (MbpMs + SbpMs, 1.0e-12f);
-                const float centerGate = normalise01 (centerDom, centerDomLow, centerDomHigh);
-                const float centerWeight = 0.5f + 0.5f * centerGate;
-                diagnostics.speechFrac = speechFrac;
-                diagnostics.centerDominance = centerDom;
-
-                // Harmonicity gate (v0.8.5). A solo melodic instrument — the
-                // motivating case is a Traditional Chinese flute — modulates
-                // the 500–4k band at syllabic rates (note onsets, not vibrato)
-                // and passes mod/speechFrac/center, falsely reading as dialog
-                // and ducking the AGC target by up to ~3.7 LU. Two cheap
-                // features separate a tonal instrument from voice:
-                //   • spectral flatness (extFlatness, from the processor FFT):
-                //     a flute is near-tonal (deep nulls between harmonics)
-                //     ~0.01; speech has formants + consonant noise ~0.15.
-                //   • HF consonant-burst crest (hfCrest): speech bursts in the
-                //     >4 kHz consonant band; a sustained tone does not.
-                // They're complementary — flatness alone clips projected
-                // speech, crest alone clips intimate prayer. So keep when
-                // EITHER reads voice-like (max), suppress only when BOTH are
-                // low: the corner only a solo tonal instrument occupies.
-                // Endpoints and the max rule validated offline against the
-                // flute (suppressed) and every Mosaic dialog window (untouched)
-                // in analysis/v04 — gate_sim / detector_trace.
-                constexpr float flatGateLow   = 0.025f;
-                constexpr float flatGateHigh  = 0.050f;
-                constexpr float crestGateLow  = 1.8f;
-                constexpr float crestGateHigh = 2.8f;
-                const float hfCrest   = hfPeakEnv / std::max (hfMeanEnv, 1.0e-12f);
-                const float flatGate  = normalise01 (extFlatness, flatGateLow, flatGateHigh);
-                const float crestGate = normalise01 (hfCrest, crestGateLow, crestGateHigh);
-                const float harmTarget = std::max (flatGate, crestGate);
-                harmGate = smoothToward (harmGate, harmGateCoef, harmTarget);
-
-                const float rawScore = modNorm * musicGate * centerWeight * harmGate;
-
-                // Applause / broadband-noise detector. Applause crashes the
-                // score because it has low speechFrac (broadband, not speech-
-                // band) AND high HF fraction (clapping clicks are HF-rich).
-                // Voice has speechFrac > 0.85 even when loud; music varies
-                // but rarely combines moderate/low speechFrac, sustained high
-                // HF energy, and a near-flat detector-band spectrum. Smooth +
-                // hysteresis keeps a stray cymbal tick from holding
-                // DBIAS, while real applause catches within ~100 ms and
-                // releases over a few clap gaps.
-                const float hiFrac = hiMs / std::max (bpMs + subMs + hiMs, 1.0e-12f);
-                diagnostics.hfFraction = hiFrac;
-                const float broadbandEvidence = std::clamp ((0.70f - speechFrac) / 0.20f, 0.0f, 1.0f);
-                const float hfRichEvidence    = std::clamp ((hiFrac - 0.22f) / 0.12f, 0.0f, 1.0f);
-                const float flatNoiseEvidence = std::clamp ((extFlatness - 0.20f) / 0.30f, 0.0f, 1.0f);
-                const float applauseTarget    = broadbandEvidence * hfRichEvidence * flatNoiseEvidence;
-                const float applauseCoef      = (applauseTarget > applauseEvidence)
-                                                ? applauseAttCoef
-                                                : applauseRelCoef;
-                applauseEvidence = smoothToward (applauseEvidence, applauseCoef, applauseTarget);
-                diagnostics.applauseEvidence = applauseEvidence;
-                if (applauseHoldActive)
-                {
-                    if (applauseEvidence < 0.25f)
-                        applauseHoldActive = false;
-                }
-                else if (applauseEvidence > 0.55f)
-                {
-                    applauseHoldActive = true;
-                }
-
-                // Score hold: instant attack, ~800 ms release smooths brief
-                // mod dips through inter-phrase pauses. Applause freeze
-                // overrides the release so the score doesn't decay during
-                // detected applause moments.
-                if (rawScore >= scoreEnv)      scoreEnv = rawScore;
-                else if (applauseHoldActive)   { /* hold scoreEnv — applause */ }
-                else                           scoreEnv = smoothToward (scoreEnv, scoreRelCoef, rawScore);
-
-                const bool inSectionGap = updateDialogSectionState (speechFrac, lufs);
-
-                // HF-presence index update. Hold through section gaps so
-                // the first phrase resuming after a 5–10 s pad-only pause
-                // doesn't read pads-only HF (~0) and lose its dialog floor
-                // until the EMA re-rises. Asymmetric: fast attack on rising
-                // HF (200 ms), slow release on falling (3 s) — breath gaps
-                // and inter-phrase pauses don't drop presence below the
-                // music-suppression band on intimate prayer.
-                const float hfRatioInst = hfMs / std::max (rawMs, 1.0e-12f);
-                if (! inSectionGap)
-                {
-                    const float pCoef = (hfRatioInst > presenceEma)
-                                        ? presenceAttCoef : presenceRelCoef;
-                    presenceEma = smoothToward (presenceEma, pCoef, hfRatioInst);
-                }
-
-                // Baseline LUFS update — 45 s EMA, gated on inSectionGap and
-                // a hard −50 LUFS floor. Tracks recent program loudness;
-                // intimate prayer eventually pulls baseline down once it's
-                // sustained, so a 5 min prayer doesn't keep reading "very
-                // sparse" forever — that's intentional. Sparseness reflects
-                // *recent* contrast, not absolute level.
-                if (! inSectionGap && lufs > -50.0f)
-                    baselineLufs = smoothToward (baselineLufs, baselineLufsCoef, lufs);
-
-                // Sparseness signal: how far below recent baseline the
-                // current loudness sits, gated by HF-presence so music
-                // drops (chorus → verse, song → song transition) don't
-                // read as sparse intimate dialog. Validated offline on the
-                // labeled Mosaic segments (analysis/v04/labels.py): intimate
-                // prayer Δ=5–6 LU; projected sermon Δ ≈ −1; music drops with
-                // high Δ are filtered by HF gate.
-                //
-                // Δ threshold of 3 LU keeps the signal at 0 for projected
-                // dialog (Window B Δ=2.4 in measurement) and saturates at
-                // 8 LU for deep intimate moments. HF gate threshold 0.005
-                // matches the existing dialog-floor music-suppression guard.
-                const float deltaLufs   = baselineLufs - lufs;
-                const float deltaSpars  = normalise01 (deltaLufs, 3.0f, 8.0f);
-                const float hfGate      = normalise01 (presenceEma, 0.005f, 0.020f);
-                const float sparseness  = deltaSpars * hfGate;
-                lastSparseness = sparseness;
-
-                // DBIAS modulation: intimate dialog (sparseness ≈ 1) reduces
-                // the user-set DBIAS by up to 55%; projected dialog
-                // (sparseness=0) leaves DBIAS at the configured value.
-                //
-                // DBIAS is a *downward* target shift on dialog (effTarget =
-                // target − DBIAS), so REDUCING DBIAS on intimate raises
-                // effTarget back toward target and gives the AGC more lift.
-                // The first v0.5 attempt had this inverted — increasing
-                // DBIAS on intimate, which pulled effTarget further down
-                // and softened intimate output. v0.5.1 fixes the direction.
-                //
-                // Projected sermon (sparseness=0) keeps the full DBIAS so
-                // it still sits below band target (the v0.3.0+ "pastor
-                // shouldn't punch above the band at the same LUFS" intent).
-                // Music false-positives are filtered by the HF gate, so
-                // they can't reduce DBIAS on chorus content.
-                const float effDialogBias = std::max (
-                    params.dialogBias * (1.0f - sparseness * 0.55f),
-                    0.0f);
-                const float biasTargetDb = effDialogBias * scoreEnv;
-
-                // DBIAS = 0 short-circuits to a hard zero offset — no smoothing
-                // tail, no detector influence on the AGC target. Pull the knob
-                // to 0 and the perceptual layer is fully out of the chain.
-                if (params.dialogBias <= 0.0f) lastBiasDb = 0.0f;
-                else
-                {
-                    const float biasC = (biasTargetDb > lastBiasDb) ? biasAttCoef : biasRelCoef;
-                    lastBiasDb        = smoothToward (lastBiasDb, biasC, biasTargetDb);
-                }
-                const float effTarget = params.targetLufs - lastBiasDb;
-
-                // Section-gap freeze: hold gainDb at its current value through
-                // the rest of this sample. Voice detection above keeps running
-                // so section state and scoreEnv update normally — only the
-                // gain integrator stalls.
-                if (! inSectionGap)
-                {
-                // Bed-aware depth: when audio sits well below target AND any
-                // bed signal is present, scale depth down so quiet musical
-                // beds aren't slammed to target. Three OR'd indicators:
-                //
-                //   1. (1 - scoreEnv)  — no voice detected
-                //   2. (1 - centerGate) — stereo content alongside (dialog-on-bed)
-                //   3. (1 - crestFactor) — sustained low-crest content (pads)
-                //
-                // crestFactor ramps 0→1 over 5→9 dB. Pads run ~3-6 dB, voice
-                // 10-14 dB, music 8-11 dB. So crest catches a pad alone even
-                // when it's stereo (centerGate may be 0) or even mono (S=0).
-                //
-                //   bedness = deficitFactor × max(...)
-                //   effDepth = depth * (1 - 0.85 * bedness)
-                constexpr float crestBedLow  = 5.0f;   // below: clearly pad-like
-                constexpr float crestBedHigh = 9.0f;   // above: dynamic enough not to be a bed
-                const float detPeakDb  = dbFromPeak (detPeakLin);
-                const float detRmsDb   = dbFromPower (detMs);
-                const float bedCrestDb = detPeakDb - detRmsDb;
-                const float crestFactor = normalise01 (bedCrestDb, crestBedLow, crestBedHigh);
-
-                // Aggressive bedness — sparse low-density content perceptually
-                // sounds louder than dense content at the same LUFS, so we
-                // need to leave it under target rather than chase to it.
-                const float deficitDb     = effTarget - lufs;
-                const float deficitFactor = normalise01 (deficitDb, 1.0f, 13.0f);
-                const float bedness       = deficitFactor
-                                            * std::max ({ 1.0f - scoreEnv,
-                                                          1.0f - centerGate,
-                                                          1.0f - crestFactor });
-
-                // Dialog ride: in a confirmed dialog section with voice
-                // sounding right now, pull at FULL depth toward effTarget
-                // regardless of Pull. Pull governs the band/music ride; dialog
-                // adherence to its target (already lowered by DBIAS, and by
-                // the sparseness handling for intimate content) must not be
-                // throttled by it — at Pull < 1 a board-level pastor or prayer
-                // otherwise undershoots its own target by the Pull deficit
-                // (e.g. 30 % short at Pull 0.7). Gated identically to the
-                // dialog floor below, so music — which never enters a dialog
-                // section — keeps the user's Pull setting and its dynamics.
-                const bool  dialogRide    = (dialogSectionActive && scoreEnv >= kSectionVoiceActive);
-                const float rideDepth     = dialogRide ? 1.0f : params.depth;
-                // On confirmed dialog, ease the bedness throttle to ~half
-                // (0.50 vs the 0.95 music keeps). Voice over a music bed (a
-                // prayer with pads) reads low-crest, so bedness would otherwise
-                // hold its ride back and the intimate prayer lands ~2 LU under
-                // the projected dialog. Partial relief lifts it a hair (~1 LU)
-                // without the full bypass, which slammed it into the boost
-                // ceiling. Tuned on the Mosaic FOH-offset render. Music keeps
-                // full bedness — it never enters a dialog section.
-                const float bednessCoef   = dialogRide ? 0.50f : 0.95f;
-                const float effDepth      = rideDepth * (1.0f - bednessCoef * bedness);
-
-                // Comfort-band depth reduction (v0.5.4, scoreEnv-gated in
-                // v0.5.5): when program sits within ~10 dB of effTarget in
-                // either direction, reduce AGC depth so already-controlled
-                // *dialog* content keeps more of its natural dynamic.
-                // Sermon at −31 LUFS gets less aggressive lift → "hair too
-                // hot" feel relaxes. Stingers / hot transients aren't
-                // pulled toward target as aggressively. Extremes (intimate
-                // prayer at −38, hot material 20+ LU above target) still
-                // get full AGC treatment.
-                //
-                // scoreEnv gating: comfort effect scales with voice
-                // confidence so MUSIC is unaffected. Music has its own
-                // dynamics-preservation path via bedness + the music-
-                // quiet logic immediately below.
-                constexpr float comfortBandDb     = 10.0f;
-                // 0.3 (v0.5.5) — half of v0.5.4's 0.6, per listening
-                // feedback: sermon "relaxed too much" in v0.5.4. Halving
-                // splits the difference between v0.5.1 hot sermon (−24.7)
-                // and v0.5.4 relaxed sermon (−25.75) → target ~−25.2.
-                constexpr float comfortMaxReduce  = 0.3f;
-                const float distanceFromTarget    = std::abs (effTarget - lufs);
-                const float comfortT              = std::clamp (
-                    distanceFromTarget / comfortBandDb, 0.0f, 1.0f);
-                const float comfortNorm           =
-                    1.0f - comfortT * comfortT * (3.0f - 2.0f * comfortT);
-                const float comfortReduction     = comfortNorm * comfortMaxReduce * scoreEnv;
-
-                // Music-quiet dynamics preservation (v0.5.5): when content
-                // sits well below target AND classifies as music (low
-                // scoreEnv), additionally reduce depth so the natural
-                // dynamic between quiet music sections (verse, breakdown,
-                // bridge) and loud sections (chorus, climax) comes through.
-                // Goal: chorus moments feel bigger relative to down moments
-                // — bedness alone wasn't aggressive enough on the
-                // chorus-vs-verse contrast.
-                //
-                // Engages between 8 and 14 LU below target; up to 70 %
-                // additional depth reduction at full saturation. Composes
-                // multiplicatively with the comfort-band above (and with
-                // bedness upstream).
-                constexpr float musicQuietStartDb    = 8.0f;
-                constexpr float musicQuietFullDb     = 14.0f;
-                constexpr float musicQuietMaxReduce  = 0.7f;
-                const float musicQuietDeficit = effTarget - lufs;
-                const float musicQuietT = normalise01 (musicQuietDeficit,
-                                                       musicQuietStartDb,
-                                                       musicQuietFullDb);
-                // Gate on dialogSectionActive directly (v0.5.6): when in a
-                // confirmed dialog section, music-quiet is fully off. The
-                // dialog state machine has 20 s release through inter-phrase
-                // gaps, so brief breath-gap scoreEnv dips during intimate
-                // prayer don't trigger music-quiet (which would otherwise
-                // pull lift down on intimate content — measured 0.4 LU
-                // regression in v0.5.5 on Worship pastor 5:20).
-                const float musicQuietGate = dialogSectionActive
-                                             ? 0.0f
-                                             : (1.0f - scoreEnv);
-                const float musicQuietReduction = musicQuietGate * musicQuietT * musicQuietMaxReduce;
-
-                const float effDepthFinal = effDepth
-                                          * (1.0f - comfortReduction)
-                                          * (1.0f - musicQuietReduction);
-
-                float gainTarget = (effTarget - lufs) * effDepthFinal;
-
-                // Dialog floor: when in a confirmed dialog section AND voice
-                // is sounding right now, ensure the gain target is at least
-                // enough to lift output to (effTarget − floorOffsetLU).
-                // Uses full params.depth (not bedness-suppressed) so the
-                // floor actually pulls — bedness was the thing dragging
-                // dialog way below intent. Pull still applies via
-                // params.depth, so users at low Pull get a softer floor.
-                //
-                // v0.4: floor offset is HF-presence-modulated.
-                //   intimate (HF ~0.03)  → 3 LU offset → MORE lift
-                //   projected (HF ~0.08) → 5–7 LU offset → less lift than v0.3.0
-                //   handheld (HF ~0.15+) → 7 LU offset
-                // Smaller offset = floor sits closer to target = more lift
-                // requested. Intimate content reads quieter than its LUFS in
-                // K-weighted measurements, so it needs more lift to feel right.
-                // Projected speech reads hotter than its LUFS, so v0.3.0's
-                // 5 LU was "a hair hot" — backing off to 7 LU pulls the floor
-                // down so the lift requests less.
-                //
-                // Below the HF guard (~0.015) the floor is suppressed entirely.
-                // That band matches music with vocals where the dialog detector
-                // might false-positive — better to no-op than lift music.
-                constexpr float floorMinOffsetLU = 3.0f;   // intimate: more lift
-                constexpr float floorMaxOffsetLU = 7.0f;   // projected: less lift
-                // Guard at 0.005 — well below real intimate dialog (0.020+
-                // sustained) but above pure-music false-positives (0.000–0.003
-                // for full-band chorus, down chorus, tender acoustic with no
-                // articulation). v0.4.0 had this at 0.015 and the guard fired
-                // on real intimate-prayer breath gaps, suppressing the floor
-                // 27 % of the time → the regression we measured.
-                constexpr float hfGuard          = 0.005f;
-                constexpr float hfPresLow        = 0.03f;  // intimate threshold
-                constexpr float hfPresHigh       = 0.10f;  // projected threshold
-                if (dialogSectionActive && scoreEnv >= kSectionVoiceActive
-                    && presenceEma >= hfGuard)
-                {
-                    const float pres = normalise01 (presenceEma, hfPresLow, hfPresHigh);
-                    const float floorOffsetLU = floorMinOffsetLU
-                                              + (floorMaxOffsetLU - floorMinOffsetLU) * pres;
-                    const float floorLufs   = effTarget - floorOffsetLU;
-                    const float gainToFloor = (floorLufs - lufs) * params.depth;
-                    gainTarget = std::max (gainTarget, gainToFloor);
-                }
-
-                const float gainClamped = std::clamp (gainTarget, -params.maxCutDb, params.maxBoostDb);
-                const bool  reducing    = gainClamped < gainDb;
-                const float c           = reducing ? attCoef : relCoef;
-                gainDb = smoothToward (gainDb, c, gainClamped);
-                }
+                const auto dialogScoreFrame = updateDialogScoreState();
+                const bool inSectionGap = updateDialogSectionState (dialogScoreFrame.speechFrac, lufs);
+                const float effTarget = updateEffectiveTarget (lufs, inSectionGap);
+                updateGainRide (lufs, effTarget, inSectionGap, dialogScoreFrame.centerGate);
             }
 
             lastGrDb = applyCurrentGain (io, n);
@@ -811,6 +395,443 @@ private:
             io[ch][sampleIndex] *= gainLin;
 
         return -gainDb;
+    }
+
+    float updateEffectiveTarget (float lufs, bool inSectionGap) noexcept
+    {
+        // HF-presence index update. Hold through section gaps so
+        // the first phrase resuming after a 5–10 s pad-only pause
+        // doesn't read pads-only HF (~0) and lose its dialog floor
+        // until the EMA re-rises. Asymmetric: fast attack on rising
+        // HF (200 ms), slow release on falling (3 s) — breath gaps
+        // and inter-phrase pauses don't drop presence below the
+        // music-suppression band on intimate prayer.
+        const float hfRatioInst = hfMs / std::max (rawMs, 1.0e-12f);
+        if (! inSectionGap)
+        {
+            const float pCoef = (hfRatioInst > presenceEma)
+                                ? presenceAttCoef : presenceRelCoef;
+            presenceEma = smoothToward (presenceEma, pCoef, hfRatioInst);
+        }
+
+        // Baseline LUFS update — 45 s EMA, gated on inSectionGap and
+        // a hard −50 LUFS floor. Tracks recent program loudness;
+        // intimate prayer eventually pulls baseline down once it's
+        // sustained, so a 5 min prayer doesn't keep reading "very
+        // sparse" forever — that's intentional. Sparseness reflects
+        // *recent* contrast, not absolute level.
+        if (! inSectionGap && lufs > -50.0f)
+            baselineLufs = smoothToward (baselineLufs, baselineLufsCoef, lufs);
+
+        // Sparseness signal: how far below recent baseline the
+        // current loudness sits, gated by HF-presence so music
+        // drops (chorus → verse, song → song transition) don't
+        // read as sparse intimate dialog. Validated offline on the
+        // labeled Mosaic segments (analysis/v04/labels.py): intimate
+        // prayer Δ=5–6 LU; projected sermon Δ ≈ −1; music drops with
+        // high Δ are filtered by HF gate.
+        //
+        // Δ threshold of 3 LU keeps the signal at 0 for projected
+        // dialog (Window B Δ=2.4 in measurement) and saturates at
+        // 8 LU for deep intimate moments. HF gate threshold 0.005
+        // matches the existing dialog-floor music-suppression guard.
+        const float deltaLufs   = baselineLufs - lufs;
+        const float deltaSpars  = normalise01 (deltaLufs, 3.0f, 8.0f);
+        const float hfGate      = normalise01 (presenceEma, 0.005f, 0.020f);
+        const float sparseness  = deltaSpars * hfGate;
+        lastSparseness = sparseness;
+
+        // DBIAS modulation: intimate dialog (sparseness ≈ 1) reduces
+        // the user-set DBIAS by up to 55%; projected dialog
+        // (sparseness=0) leaves DBIAS at the configured value.
+        //
+        // DBIAS is a *downward* target shift on dialog (effTarget =
+        // target − DBIAS), so REDUCING DBIAS on intimate raises
+        // effTarget back toward target and gives the AGC more lift.
+        // The first v0.5 attempt had this inverted — increasing
+        // DBIAS on intimate, which pulled effTarget further down
+        // and softened intimate output. v0.5.1 fixes the direction.
+        //
+        // Projected sermon (sparseness=0) keeps the full DBIAS so
+        // it still sits below band target (the v0.3.0+ "pastor
+        // shouldn't punch above the band at the same LUFS" intent).
+        // Music false-positives are filtered by the HF gate, so
+        // they can't reduce DBIAS on chorus content.
+        const float effDialogBias = std::max (
+            params.dialogBias * (1.0f - sparseness * 0.55f),
+            0.0f);
+        const float biasTargetDb = effDialogBias * scoreEnv;
+
+        // DBIAS = 0 short-circuits to a hard zero offset — no smoothing
+        // tail, no detector influence on the AGC target. Pull the knob
+        // to 0 and the perceptual layer is fully out of the chain.
+        if (params.dialogBias <= 0.0f) lastBiasDb = 0.0f;
+        else
+        {
+            const float biasC = (biasTargetDb > lastBiasDb) ? biasAttCoef : biasRelCoef;
+            lastBiasDb        = smoothToward (lastBiasDb, biasC, biasTargetDb);
+        }
+
+        return params.targetLufs - lastBiasDb;
+    }
+
+    void updateGainRide (float lufs, float effTarget, bool inSectionGap, float centerGate) noexcept
+    {
+        // Section-gap freeze: hold gainDb at its current value through
+        // the rest of this sample. Voice detection above keeps running
+        // so section state and scoreEnv update normally — only the
+        // gain integrator stalls.
+        if (inSectionGap)
+            return;
+
+        // Bed-aware depth: when audio sits well below target AND any
+        // bed signal is present, scale depth down so quiet musical
+        // beds aren't slammed to target. Three OR'd indicators:
+        //
+        //   1. (1 - scoreEnv)  — no voice detected
+        //   2. (1 - centerGate) — stereo content alongside (dialog-on-bed)
+        //   3. (1 - crestFactor) — sustained low-crest content (pads)
+        //
+        // crestFactor ramps 0→1 over 5→9 dB. Pads run ~3-6 dB, voice
+        // 10-14 dB, music 8-11 dB. So crest catches a pad alone even
+        // when it's stereo (centerGate may be 0) or even mono (S=0).
+        //
+        //   bedness = deficitFactor × max(...)
+        //   effDepth = depth * (1 - 0.85 * bedness)
+        constexpr float crestBedLow  = 5.0f;   // below: clearly pad-like
+        constexpr float crestBedHigh = 9.0f;   // above: dynamic enough not to be a bed
+        const float detPeakDb  = dbFromPeak (detPeakLin);
+        const float detRmsDb   = dbFromPower (detMs);
+        const float bedCrestDb = detPeakDb - detRmsDb;
+        const float crestFactor = normalise01 (bedCrestDb, crestBedLow, crestBedHigh);
+
+        // Aggressive bedness — sparse low-density content perceptually
+        // sounds louder than dense content at the same LUFS, so we
+        // need to leave it under target rather than chase to it.
+        const float deficitDb     = effTarget - lufs;
+        const float deficitFactor = normalise01 (deficitDb, 1.0f, 13.0f);
+        const float bedness       = deficitFactor
+                                    * std::max ({ 1.0f - scoreEnv,
+                                                  1.0f - centerGate,
+                                                  1.0f - crestFactor });
+
+        // Dialog ride: in a confirmed dialog section with voice
+        // sounding right now, pull at FULL depth toward effTarget
+        // regardless of Pull. Pull governs the band/music ride; dialog
+        // adherence to its target (already lowered by DBIAS, and by
+        // the sparseness handling for intimate content) must not be
+        // throttled by it — at Pull < 1 a board-level pastor or prayer
+        // otherwise undershoots its own target by the Pull deficit
+        // (e.g. 30 % short at Pull 0.7). Gated identically to the
+        // dialog floor below, so music — which never enters a dialog
+        // section — keeps the user's Pull setting and its dynamics.
+        const bool  dialogRide    = (dialogSectionActive && scoreEnv >= kSectionVoiceActive);
+        const float rideDepth     = dialogRide ? 1.0f : params.depth;
+        // On confirmed dialog, ease the bedness throttle to ~half
+        // (0.50 vs the 0.95 music keeps). Voice over a music bed (a
+        // prayer with pads) reads low-crest, so bedness would otherwise
+        // hold its ride back and the intimate prayer lands ~2 LU under
+        // the projected dialog. Partial relief lifts it a hair (~1 LU)
+        // without the full bypass, which slammed it into the boost
+        // ceiling. Tuned on the Mosaic FOH-offset render. Music keeps
+        // full bedness — it never enters a dialog section.
+        const float bednessCoef   = dialogRide ? 0.50f : 0.95f;
+        const float effDepth      = rideDepth * (1.0f - bednessCoef * bedness);
+
+        // Comfort-band depth reduction (v0.5.4, scoreEnv-gated in
+        // v0.5.5): when program sits within ~10 dB of effTarget in
+        // either direction, reduce AGC depth so already-controlled
+        // *dialog* content keeps more of its natural dynamic.
+        // Sermon at −31 LUFS gets less aggressive lift → "hair too
+        // hot" feel relaxes. Stingers / hot transients aren't
+        // pulled toward target as aggressively. Extremes (intimate
+        // prayer at −38, hot material 20+ LU above target) still
+        // get full AGC treatment.
+        //
+        // scoreEnv gating: comfort effect scales with voice
+        // confidence so MUSIC is unaffected. Music has its own
+        // dynamics-preservation path via bedness + the music-
+        // quiet logic immediately below.
+        constexpr float comfortBandDb     = 10.0f;
+        // 0.3 (v0.5.5) — half of v0.5.4's 0.6, per listening
+        // feedback: sermon "relaxed too much" in v0.5.4. Halving
+        // splits the difference between v0.5.1 hot sermon (−24.7)
+        // and v0.5.4 relaxed sermon (−25.75) → target ~−25.2.
+        constexpr float comfortMaxReduce  = 0.3f;
+        const float distanceFromTarget    = std::abs (effTarget - lufs);
+        const float comfortT              = std::clamp (
+            distanceFromTarget / comfortBandDb, 0.0f, 1.0f);
+        const float comfortNorm           =
+            1.0f - comfortT * comfortT * (3.0f - 2.0f * comfortT);
+        const float comfortReduction     = comfortNorm * comfortMaxReduce * scoreEnv;
+
+        // Music-quiet dynamics preservation (v0.5.5): when content
+        // sits well below target AND classifies as music (low
+        // scoreEnv), additionally reduce depth so the natural
+        // dynamic between quiet music sections (verse, breakdown,
+        // bridge) and loud sections (chorus, climax) comes through.
+        // Goal: chorus moments feel bigger relative to down moments
+        // — bedness alone wasn't aggressive enough on the
+        // chorus-vs-verse contrast.
+        //
+        // Engages between 8 and 14 LU below target; up to 70 %
+        // additional depth reduction at full saturation. Composes
+        // multiplicatively with the comfort-band above (and with
+        // bedness upstream).
+        constexpr float musicQuietStartDb    = 8.0f;
+        constexpr float musicQuietFullDb     = 14.0f;
+        constexpr float musicQuietMaxReduce  = 0.7f;
+        const float musicQuietDeficit = effTarget - lufs;
+        const float musicQuietT = normalise01 (musicQuietDeficit,
+                                               musicQuietStartDb,
+                                               musicQuietFullDb);
+        // Gate on dialogSectionActive directly (v0.5.6): when in a
+        // confirmed dialog section, music-quiet is fully off. The
+        // dialog state machine has 20 s release through inter-phrase
+        // gaps, so brief breath-gap scoreEnv dips during intimate
+        // prayer don't trigger music-quiet (which would otherwise
+        // pull lift down on intimate content — measured 0.4 LU
+        // regression in v0.5.5 on Worship pastor 5:20).
+        const float musicQuietGate = dialogSectionActive
+                                     ? 0.0f
+                                     : (1.0f - scoreEnv);
+        const float musicQuietReduction = musicQuietGate * musicQuietT * musicQuietMaxReduce;
+
+        const float effDepthFinal = effDepth
+                                  * (1.0f - comfortReduction)
+                                  * (1.0f - musicQuietReduction);
+
+        float gainTarget = (effTarget - lufs) * effDepthFinal;
+
+        // Dialog floor: when in a confirmed dialog section AND voice
+        // is sounding right now, ensure the gain target is at least
+        // enough to lift output to (effTarget − floorOffsetLU).
+        // Uses full params.depth (not bedness-suppressed) so the
+        // floor actually pulls — bedness was the thing dragging
+        // dialog way below intent. Pull still applies via
+        // params.depth, so users at low Pull get a softer floor.
+        //
+        // v0.4: floor offset is HF-presence-modulated.
+        //   intimate (HF ~0.03)  → 3 LU offset → MORE lift
+        //   projected (HF ~0.08) → 5–7 LU offset → less lift than v0.3.0
+        //   handheld (HF ~0.15+) → 7 LU offset
+        // Smaller offset = floor sits closer to target = more lift
+        // requested. Intimate content reads quieter than its LUFS in
+        // K-weighted measurements, so it needs more lift to feel right.
+        // Projected speech reads hotter than its LUFS, so v0.3.0's
+        // 5 LU was "a hair hot" — backing off to 7 LU pulls the floor
+        // down so the lift requests less.
+        //
+        // Below the HF guard (~0.015) the floor is suppressed entirely.
+        // That band matches music with vocals where the dialog detector
+        // might false-positive — better to no-op than lift music.
+        constexpr float floorMinOffsetLU = 3.0f;   // intimate: more lift
+        constexpr float floorMaxOffsetLU = 7.0f;   // projected: less lift
+        // Guard at 0.005 — well below real intimate dialog (0.020+
+        // sustained) but above pure-music false-positives (0.000–0.003
+        // for full-band chorus, down chorus, tender acoustic with no
+        // articulation). v0.4.0 had this at 0.015 and the guard fired
+        // on real intimate-prayer breath gaps, suppressing the floor
+        // 27 % of the time → the regression we measured.
+        constexpr float hfGuard          = 0.005f;
+        constexpr float hfPresLow        = 0.03f;  // intimate threshold
+        constexpr float hfPresHigh       = 0.10f;  // projected threshold
+        if (dialogSectionActive && scoreEnv >= kSectionVoiceActive
+            && presenceEma >= hfGuard)
+        {
+            const float pres = normalise01 (presenceEma, hfPresLow, hfPresHigh);
+            const float floorOffsetLU = floorMinOffsetLU
+                                      + (floorMaxOffsetLU - floorMinOffsetLU) * pres;
+            const float floorLufs   = effTarget - floorOffsetLU;
+            const float gainToFloor = (floorLufs - lufs) * params.depth;
+            gainTarget = std::max (gainTarget, gainToFloor);
+        }
+
+        const float gainClamped = std::clamp (gainTarget, -params.maxCutDb, params.maxBoostDb);
+        const bool  reducing    = gainClamped < gainDb;
+        const float c           = reducing ? attCoef : relCoef;
+        gainDb = smoothToward (gainDb, c, gainClamped);
+    }
+
+    DialogScoreFrame updateDialogScoreState() noexcept
+    {
+        // Dialog Bias: lower the effective target when the program is
+        // voice-dominant so a soloed pastor doesn't punch perceptually
+        // above the band at the same LUFS reading. Two features:
+        //   1. Speech-band crest factor (peak vs RMS, 200–4000 Hz):
+        //      voice runs ~7–14 dB; sparse music can also reach ~9 dB,
+        //      so crest alone is weak.
+        //   2. Modulation depth at syllabic rates (~2–8 Hz): voice
+        //      sits 0.30–0.50; music + sustained accompaniment caps
+        //      at ~0.18. Mod is the strong discriminator.
+        //
+        // Combiner: crest acts as a soft gate (clamp(cN * 3, 0, 1)),
+        // mod drives the strength once the gate is open. This matches
+        // the rationale "lean on mod as the gate" — once the gate is
+        // open (crest qualifies as voice-like), score = modNorm
+        // directly, which lets a typical voice file saturate the
+        // score. Music with high crest but low mod still scores 0.
+        //
+        // The Dialog Bias knob is a literal LU offset (0..10): knob 5
+        // means "dialog should sit 5 LU under target". Score = 1.0 on
+        // sustained dialog so the bias actually reaches the knob
+        // value rather than hanging halfway.
+        //
+        // Saturation thresholds calibrated to median voice features
+        // measured against a real reference: voice crest p25 ≈ 8 dB,
+        // mod p10 ≈ 0.37. The mod floor 0.18 sits exactly at the
+        // music ceiling — sustained accompaniment scores 0.
+        // Vocal-in-music is the false-positive we care about. Real
+        // measurement on a vocal-forward worship mix: speech-band crest
+        // median 10 dB (voice-class — crest cannot discriminate), mod
+        // median 0.27, p75 0.34. So mod is the only lever, and the
+        // floor must sit above music p75. Dry voice mod p25 ≈ 0.40,
+        // median ≈ 0.50, so we still saturate on real dialog.
+        // Speech-band fraction of the in-band + out-of-band energy.
+        // Voice ~0.85+; a music bed pulls it down (vocal-forward music
+        // ~0.6-0.75). Computed here, ahead of its use as the score's
+        // music gate below, because the section transition timing now
+        // keys off whether a music bed is actually present right now.
+        const float speechFrac = bpMs / std::max (bpMs + subMs + hiMs, 1.0e-12f);
+
+        // Update "recent program is music" memory: audio present
+        // (above silence gate) AND mod sits at music levels (< 0.20).
+        // EMA grows during music, decays during voice or silence.
+        const bool looksLikeMusic = (! gated) && (modAvg < 0.20f);
+        musicCtx = smoothToward (musicCtx, musicCtxCoef, looksLikeMusic ? 1.0f : 0.0f);
+
+        // Modulation hysteresis with context-scaled engage hold.
+        // Engage threshold 0.35, release 0.28. Once mod crosses the
+        // engage threshold, we require sustained dwell before flipping
+        // modActive — short with no recent music context (~0.5 s,
+        // sermon transitions), long when music has been the program
+        // (~10 s, song drops can't qualify).
+        constexpr float modEngage  = 0.35f;
+        constexpr float modRelease = 0.28f;
+        constexpr float modHigh    = 0.45f;
+        // The long, music-context-scaled hold stops a song's vocal
+        // drop from masquerading as dialog — but it only matters while
+        // a music bed is actually present. At a real song→speech
+        // handoff the band stops (speechFrac jumps to 0.88+), so there
+        // is no music to mistake the voice for: collapse the hold to
+        // the fast base and engage promptly. Without this, post-song
+        // announcements sat ~12 s too quiet before being recognized as
+        // dialog. A solo-vocal song intro keeps a bed (speechFrac
+        // ~0.80, acoustic/pad out-of-band) so it stays on the slow hold.
+        constexpr float noBedSpeechFrac = 0.88f;
+        constexpr float beddedSpeechFrac = 0.78f;
+        const float bedPresent     = std::clamp ((noBedSpeechFrac - speechFrac)
+                                                  / (noBedSpeechFrac - beddedSpeechFrac), 0.0f, 1.0f);
+        const float engageHoldSec  = 0.5f + 12.0f * musicCtx * bedPresent;
+        const int   engageHoldSamps = (int) (sr * engageHoldSec);
+        if (modActive)
+        {
+            if (modAvg < modRelease) { modActive = false; modAboveSamples = 0; }
+        }
+        else
+        {
+            if (modAvg > modEngage)
+            {
+                if (modAboveSamples < engageHoldSamps) ++modAboveSamples;
+                else                                   modActive = true;
+            }
+            else
+            {
+                modAboveSamples = 0;
+            }
+        }
+
+        // Voice-presence score (independent of the DBIAS knob, also
+        // used to scale AGC depth on bed-like content below).
+        const float modFloor  = modActive ? modRelease : modEngage;
+        const float modNorm   = modActive
+                                ? std::clamp ((modAvg - modFloor) / (modHigh - modFloor), 0.0f, 1.0f)
+                                : 0.0f;
+
+        // Broadband music gate: speech-band fraction of the in-band+
+        // out-of-band sum. Voice ~0.85+; vocal-forward music ~0.70.
+        constexpr float speechFracLow  = 0.55f;
+        constexpr float speechFracHigh = 0.75f;
+        const float musicGate  = normalise01 (speechFrac, speechFracLow, speechFracHigh);
+
+        // M/S center-dominance soft penalty (stereo only; mono → 1.0).
+        constexpr float centerDomLow  = 0.85f;
+        constexpr float centerDomHigh = 0.95f;
+        const float centerDom = MbpMs / std::max (MbpMs + SbpMs, 1.0e-12f);
+        const float centerGate = normalise01 (centerDom, centerDomLow, centerDomHigh);
+        const float centerWeight = 0.5f + 0.5f * centerGate;
+        diagnostics.speechFrac = speechFrac;
+        diagnostics.centerDominance = centerDom;
+
+        // Harmonicity gate (v0.8.5). A solo melodic instrument — the
+        // motivating case is a Traditional Chinese flute — modulates
+        // the 500–4k band at syllabic rates (note onsets, not vibrato)
+        // and passes mod/speechFrac/center, falsely reading as dialog
+        // and ducking the AGC target by up to ~3.7 LU. Two cheap
+        // features separate a tonal instrument from voice:
+        //   • spectral flatness (extFlatness, from the processor FFT):
+        //     a flute is near-tonal (deep nulls between harmonics)
+        //     ~0.01; speech has formants + consonant noise ~0.15.
+        //   • HF consonant-burst crest (hfCrest): speech bursts in the
+        //     >4 kHz consonant band; a sustained tone does not.
+        // They're complementary — flatness alone clips projected
+        // speech, crest alone clips intimate prayer. So keep when
+        // EITHER reads voice-like (max), suppress only when BOTH are
+        // low: the corner only a solo tonal instrument occupies.
+        // Endpoints and the max rule validated offline against the
+        // flute (suppressed) and every Mosaic dialog window (untouched)
+        // in analysis/v04 — gate_sim / detector_trace.
+        constexpr float flatGateLow   = 0.025f;
+        constexpr float flatGateHigh  = 0.050f;
+        constexpr float crestGateLow  = 1.8f;
+        constexpr float crestGateHigh = 2.8f;
+        const float hfCrest   = hfPeakEnv / std::max (hfMeanEnv, 1.0e-12f);
+        const float flatGate  = normalise01 (extFlatness, flatGateLow, flatGateHigh);
+        const float crestGate = normalise01 (hfCrest, crestGateLow, crestGateHigh);
+        const float harmTarget = std::max (flatGate, crestGate);
+        harmGate = smoothToward (harmGate, harmGateCoef, harmTarget);
+
+        const float rawScore = modNorm * musicGate * centerWeight * harmGate;
+
+        // Applause / broadband-noise detector. Applause crashes the
+        // score because it has low speechFrac (broadband, not speech-
+        // band) AND high HF fraction (clapping clicks are HF-rich).
+        // Voice has speechFrac > 0.85 even when loud; music varies
+        // but rarely combines moderate/low speechFrac, sustained high
+        // HF energy, and a near-flat detector-band spectrum. Smooth +
+        // hysteresis keeps a stray cymbal tick from holding
+        // DBIAS, while real applause catches within ~100 ms and
+        // releases over a few clap gaps.
+        const float hiFrac = hiMs / std::max (bpMs + subMs + hiMs, 1.0e-12f);
+        diagnostics.hfFraction = hiFrac;
+        const float broadbandEvidence = std::clamp ((0.70f - speechFrac) / 0.20f, 0.0f, 1.0f);
+        const float hfRichEvidence    = std::clamp ((hiFrac - 0.22f) / 0.12f, 0.0f, 1.0f);
+        const float flatNoiseEvidence = std::clamp ((extFlatness - 0.20f) / 0.30f, 0.0f, 1.0f);
+        const float applauseTarget    = broadbandEvidence * hfRichEvidence * flatNoiseEvidence;
+        const float applauseCoef      = (applauseTarget > applauseEvidence)
+                                        ? applauseAttCoef
+                                        : applauseRelCoef;
+        applauseEvidence = smoothToward (applauseEvidence, applauseCoef, applauseTarget);
+        diagnostics.applauseEvidence = applauseEvidence;
+        if (applauseHoldActive)
+        {
+            if (applauseEvidence < 0.25f)
+                applauseHoldActive = false;
+        }
+        else if (applauseEvidence > 0.55f)
+        {
+            applauseHoldActive = true;
+        }
+
+        // Score hold: instant attack, ~800 ms release smooths brief
+        // mod dips through inter-phrase pauses. Applause freeze
+        // overrides the release so the score doesn't decay during
+        // detected applause moments.
+        if (rawScore >= scoreEnv)      scoreEnv = rawScore;
+        else if (applauseHoldActive)   { /* hold scoreEnv — applause */ }
+        else                           scoreEnv = smoothToward (scoreEnv, scoreRelCoef, rawScore);
+
+        return { speechFrac, centerGate };
     }
 
     bool updateDialogSectionState (float speechFrac, float lufs) noexcept
