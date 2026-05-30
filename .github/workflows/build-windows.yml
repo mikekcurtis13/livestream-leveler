@@ -39,9 +39,16 @@ jobs:
           -G "Visual Studio 17 2022" -A x64
           -DCMAKE_BUILD_TYPE=Release
           -DSTREAM_LEVELER_COPY_AFTER_BUILD=OFF
+          -DSTREAM_LEVELER_ENABLE_BETA_EXPIRY=OFF
 
       - name: Build VST3
         run: cmake --build build --config Release --target StreamLeveler_VST3 --parallel
+
+      - name: Build tests
+        run: cmake --build build --config Release --target StreamLevelerTests --parallel
+
+      - name: Run tests
+        run: ctest --test-dir build -C Release --output-on-failure
 
       - name: Stage VST3 bundle
         shell: pwsh

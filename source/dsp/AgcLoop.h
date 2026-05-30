@@ -935,8 +935,9 @@ public:
                 io[ch][n] *= gainLin;
 
             lastGrDb = -gainDb;
-            updateDiagnostics (lastGrDb);
         }
+
+        updateDiagnostics (lastGrDb);
         return lastGrDb;
     }
 
