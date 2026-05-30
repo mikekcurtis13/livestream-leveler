@@ -354,18 +354,13 @@ A later cleanup removed the remaining app-source JUCE deprecation warnings:
    and VST3 bundle; next verification is to run that installer on Windows and
    confirm activation plus audio-device behavior.
 
-2. **Vari Sat program-dependent drive**
+2. **Vari Sat program-dependent drive - dropped**
 
-   Add a slow program-level follower before the saturation shaper so quiet
-   material stays close to linear and loud material gets more harmonic drive.
-   Suggested starting shape:
-
-   - Attack around 50 ms.
-   - Release around 300 ms or slower.
-   - Modulate Tube2 input drive from the envelope.
-   - Add inverse output compensation so the knob does not become a hidden gain
-     control.
-   - Make it cooperate with existing target-relative Lo Pop drive scaling.
+   Do not pursue this for the next release. The product intent is subtle
+   low-end translation on small speakers, not a broad color box or dynamic
+   saturation effect. Keep the existing target-relative scaling plus dialog
+   tilt/cap as the boundary. If beta listening says Vari Sat is too weak,
+   prefer small static voicing or amount tweaks over envelope-modulated drive.
 
 3. **DBIAS applause threshold tuning**
 

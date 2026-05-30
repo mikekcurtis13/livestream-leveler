@@ -180,7 +180,7 @@ The dashed sage **DBIAS** line on the LUFS meter shows where dialog is being ste
 
 ## Vari Vibe & Limiter
 
-The tonal half of the chain. The Vari Mode pill — sitting between Vari Comp and Vari Sat — controls both knobs in lockstep so dialog and music get coherent treatment instead of one piece of the chain dragging behind.
+The vari pair handles final compression and subtle low-end translation. The Vari Mode pill, sitting between Vari Comp and Vari Sat, controls both knobs in lockstep so dialog and music get coherent treatment instead of one piece of the chain dragging behind.
 
 ### Vari Mode pill
 
@@ -208,13 +208,13 @@ The knob's outer arc stays tan; the inner ring's colour lerps coral → sage tra
 
 Asymmetric saturator after Vari Comp. Adds 2nd harmonic so the perceived bass survives translation to phones, laptops, and car dashboards that can't reproduce the fundamental — same psychoacoustic mechanism behind RBass, Maxx Bass, and Renaissance Bass. The downstream limiter catches anything that overshoots, so this stage doesn't need its own peak ceiling.
 
-**Dialog spectrum tilt.** The same dialog-bias signal that retunes Vari Comp also tilts the saturator's input spectrum. As the system leans toward dialog, a low-shelf cut (up to −6 dB below ~1.5 kHz) is applied to the shaper's input — drive itself stays at full strength either way, but the harmonics get weighted toward the upper mids. Net: low-end thickening backs off on voice content, vocal presence comes up. On music passages the cut returns to zero and the saturator runs as before.
+**Dialog spectrum tilt.** The same dialog-bias signal that retunes Vari Comp also tilts the saturator's input spectrum. As the system leans toward dialog, a low-shelf cut (up to −6 dB below ~1.5 kHz) is applied to the shaper's input — drive itself stays at full strength either way, but the harmonics get weighted toward the upper mids. Net: the low-end harmonic assist backs off on voice content, vocal presence comes up. On music passages the cut returns to zero and the saturator runs as before.
 
 The inner-disc saturation glow is sign-aware: coral while the system is in music tuning, sage while in dialog. Brightness scales with the residue magnitude — bright on heavy program, near-dark on transparent settings.
 
 **0** is fully bypassed. **3** (default) is a gentle 2nd-harmonic add that's transparent on voice. **10** is the maximum asymmetric shape.
 
-*Vari Sat is by design a tonal enhancement, not a transparent stage.* The 2nd harmonic of a 60–80 Hz fundamental lands at 120–160 Hz, which can mask the natural low-mid character of dense instruments. If you hear the low mids feel weaker than expected, drop Vari Sat to 1–2 or 0 — the rest of the chain is unchanged.
+*Vari Sat is a subtle translation helper, not a color box.* The 2nd harmonic of a 60–80 Hz fundamental lands at 120–160 Hz, which can mask the natural low-mid character of dense instruments. If you hear the low mids feel weaker than expected, drop Vari Sat to 1–2 or 0 — the rest of the chain is unchanged.
 
 Saturation drive scales inversely with Target LUFS, so the relative shaping stays consistent regardless of where you've set the loudness target.
 

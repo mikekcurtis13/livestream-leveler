@@ -393,10 +393,10 @@ LivestreamLevelerProcessor::createLayout()
         juce::ParameterID { pOutTrim, 1 }, "Output Trim",
         juce::NormalisableRange<float>(-12.0f, 12.0f, 0.1f), 0.0f));
 
-    // Glue — one-knob broadcast comp between AGC and limiter. Knob reads
+    // Vari Comp - one-knob broadcast comp between AGC and limiter. Knob reads
     // 0..10 (matches Speed / Pull / Dialog Bias visual scale); default
-    // 3.0 ≈ 30% strength, conservative — ~0.5–1 dB avg GR on dense program,
-    // transparent on sparse/voice. DSP normalizes to 0..1 internally.
+    // 5.0 is moderate program-dependent leveling. Param ID stays "glue" for
+    // state compatibility; DSP normalizes to 0..1 internally.
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pGlue, 1 }, "Vari Comp",
         juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 5.0f,
@@ -405,13 +405,12 @@ LivestreamLevelerProcessor::createLayout()
                 return juce::String (v, 1);
             })));
 
-    // Vari Sat — asymmetric saturator after Glue, before the limiter. Adds
+    // Vari Sat — asymmetric saturator after Vari Comp, before the limiter. Adds
     // 2nd harmonic so program with sub content translates on phones /
     // laptops / car dashboards that can't reproduce the fundamental.
     // 0..10 scale matches the rest of the "intensity" knobs; default 3.0
     // = ~30% strength, transparent on voice. Param ID is "pop" for state
-    // compat — display name carries the "Lo" prefix to make the bass-pop
-    // intent explicit.
+    // compatibility; display name is Vari Sat.
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pPop, 1 }, "Vari Sat",
         juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 3.0f,

@@ -5,18 +5,13 @@
 
 namespace mkc::dsp
 {
-// Vari Sat — the saturation side of the vari-mu story Vari Comp owns the
-// dynamics side of. One-knob asymmetric tube-style shaper that helps low
-// end translate on small speakers. Sits after Vari Comp, before the True-
-// Peak limiter.
+// Vari Sat is intentionally subtle: a low-end translation helper after
+// Vari Comp, before the True-Peak limiter. It adds controlled 2nd-harmonic
+// residue so bass fundamentals remain perceptible on small speakers without
+// turning the processor into a broad color box.
 //
-// In the broader signal chain Vari Sat is openly tagged a *tonal*
-// enhancement (not transparent) — it's where harmonic content gets added
-// on purpose. Vari Comp does the dynamics-shaping side of vari-mu (release
-// modulation, soft knee, dual-detector blend) without coloring; Vari Sat
-// does the harmonic-generation side. Together they cover the two halves
-// of what a real vari-mu compressor would do, but split into separate
-// stages so the user can dial each independently.
+// Vari Comp owns dynamics. Vari Sat supplies only the small harmonic assist
+// that helps low end survive phones, laptops, and car dashboards.
 //
 // Hybrid of two Airwindows ideas:
 //   - Density2's structural skeleton: half-sample interpolation, ATA
@@ -29,7 +24,7 @@ namespace mkc::dsp
 //
 // What was deliberately left out of Tube2: the polynomial tube stage and
 // the spiky-fuzz stage, which are the parts that misbehave on hot
-// post-Glue transients. Density2's symmetric sin() bridge rectifier is
+// post-Vari Comp transients. Density2's symmetric sin() bridge rectifier is
 // also gone — that produces mostly odd harmonics, the wrong palette for
 // the low-end-pop effect.
 //
@@ -37,10 +32,10 @@ namespace mkc::dsp
 // construction produces a DC component, and the ATA filter actually
 // amplifies DC by ~11x. Without the blocker the dry sum drifts.
 //
-// Knob is 0..1 internally (0..10 in the UI to match Glue/Speed/etc).
+// Knob is 0..1 internally (0..10 in the UI to match Vari Comp/Speed/etc).
 //   0.00 : short-circuit bypass — DSP fully off
 //   0.30 : default — gentle 2nd-harmonic add, transparent on voice
-//   1.00 : maximum asymmetric shape, audible bass thickening
+//   1.00 : maximum asymmetric shape, strongest low-end translation assist
 class VariSaturator
 {
 public:
@@ -51,14 +46,14 @@ public:
                                      // scales inversely so the relative
                                      // shaping stays consistent across targets
         // Dialog-bias modulation, fed by the same variDialogMix the
-        // Vari Comp uses. 0 = music endpoint (full bass-pop character);
-        // 1 = dialog endpoint (shaper input hard-capped well below its
-        // pre-clamp so dialog gets subtle warming with no audible
-        // distortion, and the input spectrum tilts toward upper mids so
-        // the harmonics that are generated land in the vocal-presence
-        // band). Lerps continuously along that axis so the saturator and
-        // comp shift together as program content moves between music and
-        // dialog.
+        // Vari Comp uses. 0 = music endpoint (full low-end translation
+        // assist); 1 = dialog endpoint (shaper input hard-capped well
+        // below its pre-clamp so dialog gets a subtle harmonic assist with
+        // no audible distortion, and the input spectrum tilts toward upper
+        // mids so the harmonics that are generated land in the vocal-
+        // presence band). Lerps continuously along that axis so the
+        // saturator and comp shift together as program content moves
+        // between music and dialog.
         float dbiasNorm  = 0.0f;     // 0..1
     };
 
@@ -313,7 +308,7 @@ private:
     static float shapeAsym (float x, float asymPad, float invAsymPad) noexcept
     {
         // Pre-clamp: outside ±1 the sqrt asymmetry would explode. Hot
-        // post-Glue transients can land outside, so this isn't optional.
+        // post-Vari Comp transients can land outside, so this isn't optional.
         if (x >  1.0f) x =  1.0f;
         if (x < -1.0f) x = -1.0f;
 

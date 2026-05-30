@@ -75,46 +75,27 @@ audio-device behavior from the installed app.
 **Fix size:** CI build/upload path and unsigned installer added; signing
 remains future work.
 
-## 3. Vari Sat — make saturation drive program-dependent
+## 3. Vari Sat — keep it subtle
 
-The user agreed during v0.7.2 planning: extend Vari Sat's existing
-Tube2/Density2 hybrid into the vari-mu *spirit* — saturation drive
-that scales with input level so the shaper sits near linear on quiet
-material and gets progressively more harmonic as level rises. That's
-the Manley Vari-Mu coloration recipe (gentle when quiet, more
-thickening as you push it) inside the existing PopSaturator framework.
+**Decision:** do not add program-dependent saturation drive.
 
-**Why not port VariMu's actual harmonic math:** VariMu's tonal
-character lives inside its compression loop (`(coef + coef²)/2` GR
-shaping, squared-sample detector, etc.) — it doesn't decompose into
-an extractable harmonic shaper. Port the principle, not the code.
+The current Vari Sat pitch is intentionally narrow: help low end pop
+on small speakers by blending controlled 2nd harmonic, while staying
+subtle enough for livestream leveling. It is not intended to become a
+broad color box or dynamic saturation effect.
 
-**Approach:**
-1. Add a level-tracking envelope follower at the input of
-   PopSaturator (~50 ms attack, ~300 ms release) — gives the
-   "current program loudness" estimate.
-2. Modulate the saturation drive (the input gain into the Tube2
-   sqrt shaper) as a function of that envelope. Quiet material →
-   shaper sees less drive → near-linear. Loud material → shaper
-   sees more drive → more harmonic content.
-3. Compensate output gain inversely so net level stays consistent
-   regardless of program-dependent drive — same pattern as the
-   target-relative scaling in v0.7.1.
-4. Keep the existing absolute-amount knob; the program-dependence
-   sits *on top* of it (a knob value of 5 still feels like 5, but
-   loud passages get more harmonic richness than quiet ones at
-   the same setting).
+Current behavior to keep:
+- Target-relative drive scaling keeps the knob consistent across LUFS
+  targets.
+- Dialog tilt/cap backs the low-end harmonic assist away from voice
+  content.
+- Amount remains a simple operator-facing intensity knob.
 
-**Risks:**
-- Pumping artifacts if the envelope follower is too fast — set the
-  release ≥300 ms, attack ≥50 ms.
-- Confusion if the same knob value sounds different on different
-  program. Document that this is by design (it's vari-mu spirit).
-- Could collide with the target-relative scaling that's already
-  there (Lo Pop drive scales with Target LUFS). The two need to
-  cooperate, not fight.
+Only revisit this if beta listening shows low-end translation is still
+too weak at conservative knob settings. Prefer small static voicing
+tweaks over envelope-modulated drive.
 
-**Fix size:** medium. Mostly contained in PopSaturator.h.
+**Fix size:** no action planned.
 
 ## 4. Other items rolled forward from v0.7.1 backlog
 
@@ -134,8 +115,9 @@ These were not addressed in v0.7.2:
    user who clicks that button.
 2. Windows standalone `.exe` build investigation — packaging/release
    clarity, but no DSP risk.
-3. Vari Sat program-dependent drive — main DSP work for the next
-   feature release.
-4. DBIAS applause + Vari Mode validation — opportunistic.
+3. DBIAS applause threshold tuning — opportunistic, only if beta
+   recordings show a miss.
+4. Optional custom standalone settings panel — only if the stock JUCE
+   settings UI remains confusing after Bluetooth MIDI is stable.
 
 mkc
