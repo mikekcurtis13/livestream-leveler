@@ -27,6 +27,8 @@
 #   STREAM_LEVELER_ENABLE_BETA_EXPIRY
 #                           OFF for normal release packages. Set ON only for
 #                           time-limited beta packages. Default: OFF.
+#   STREAM_LEVELER_LOAD_ENV "0" skips loading .env. Useful for ad-hoc dry runs.
+#                           Default: 1.
 #
 # ──────────────────────────────────────────────────────────────────────────
 # First-time setup for notarization (run once, manually):
@@ -50,7 +52,8 @@ cd "$REPO_DIR"
 # DEVELOPER_ID_INSTALLER / NOTARY_PROFILE / etc. can live there instead
 # of being typed on each invocation. .env is gitignored — it holds your
 # personal cert names and notary profile, not secrets.
-if [[ -f "$REPO_DIR/.env" ]]; then
+STREAM_LEVELER_LOAD_ENV="${STREAM_LEVELER_LOAD_ENV:-1}"
+if [[ "$STREAM_LEVELER_LOAD_ENV" != "0" && -f "$REPO_DIR/.env" ]]; then
     set -a
     # shellcheck disable=SC1091
     source "$REPO_DIR/.env"
