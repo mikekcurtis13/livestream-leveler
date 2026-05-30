@@ -1169,6 +1169,34 @@ namespace
         }
     }
 
+    void testAgcRejectsUnsafeSamples()
+    {
+        mkc::dsp::AgcLoop agc;
+        agc.prepare (kSampleRate, 2);
+        agc.setParams (defaultAgcParams());
+
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        double phase = 0.0;
+        fillSine (buffer, phase, 997.0, 0.25f);
+
+        buffer.setSample (0, 0, std::numeric_limits<float>::quiet_NaN());
+        buffer.setSample (1, 1, std::numeric_limits<float>::infinity());
+        buffer.setSample (0, 2, 1.0e30f);
+        buffer.setSample (1, 3, -1.0e30f);
+
+        float* io[2] = { buffer.getWritePointer (0), buffer.getWritePointer (1) };
+        const float gr = agc.process (io, buffer.getNumSamples());
+
+        CHECK (std::isfinite (gr));
+        CHECK (allSamplesFinite (buffer));
+        CHECK_LE (maxAbsSample (buffer), 1.0e6f);
+
+        const auto diagnostics = agc.getDiagnostics();
+        CHECK (std::isfinite (diagnostics.levelerGrDb));
+        CHECK (std::isfinite (diagnostics.voiceScore));
+        CHECK (std::isfinite (diagnostics.baselineLufs));
+    }
+
     void testSpectralFlatnessRejectsUnsafeSamples()
     {
         mkc::dsp::SpectralFlatness flatness;
@@ -1581,6 +1609,7 @@ int main()
     testStereoStateDspIgnoresExtraPreparedChannels();
     testMalformedDspParamsStayFinite();
     testDspRawPointerProcessorsIgnoreInvalidIo();
+    testAgcRejectsUnsafeSamples();
     testSpectralFlatnessRejectsUnsafeSamples();
     testDspPrepareHandlesHostileHostInputs();
     testDspHandlesVariableBlockSizes();

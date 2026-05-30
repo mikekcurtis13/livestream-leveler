@@ -392,7 +392,10 @@ private:
     {
         const float gainLin = std::exp (kLn10Over20 * gainDb);
         for (int ch = 0; ch < nch; ++ch)
-            io[ch][sampleIndex] *= gainLin;
+        {
+            const float x = sanitizeAudioSample (io[ch][sampleIndex]);
+            io[ch][sampleIndex] = sanitizeAudioSample (x * gainLin);
+        }
 
         return -gainDb;
     }
@@ -918,7 +921,7 @@ private:
         float rawMsInst = 0.0f;
         for (int ch = 0; ch < nch; ++ch)
         {
-            const float xRaw = io[ch][sampleIndex];
+            const float xRaw = sanitizeAudioSample (io[ch][sampleIndex]);
             const float k = kw.processSample (ch, xRaw);
             msInst += k * k;
 
