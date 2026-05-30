@@ -120,6 +120,7 @@ public:
 
 private:
     void processInternal (juce::AudioBuffer<float>&, bool isBypassed);
+    void processInternalChunk (juce::AudioBuffer<float>&, bool isBypassed);
     // Capture the latency-matched dry signal into dryScratch and advance the
     // delay line. Shared by the demo-passthrough branch and the main path.
     void captureDryDelay (const juce::AudioBuffer<float>& buffer, int numSamples);

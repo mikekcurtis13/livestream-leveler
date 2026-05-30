@@ -498,8 +498,7 @@ void LivestreamLevelerProcessor::processBlock (juce::AudioBuffer<float>& buffer,
 
 void LivestreamLevelerProcessor::captureDryDelay (const juce::AudioBuffer<float>& buffer, int numSamples)
 {
-    if (dryScratch.getNumSamples() < numSamples)
-        dryScratch.setSize (2, numSamples, false, false, true);
+    jassert (dryScratch.getNumSamples() >= numSamples);
 
     for (int n = 0; n < numSamples; ++n)
     {
@@ -518,6 +517,33 @@ void LivestreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buff
 {
     juce::ScopedNoDenormals noDenormals;
 
+    const int numSamples = buffer.getNumSamples();
+    if (numSamples == 0 || buffer.getNumChannels() < 2)
+        return;
+
+    const int maxChunkSamples = dryScratch.getNumSamples();
+    if (maxChunkSamples <= 0)
+        return;
+
+    if (numSamples > maxChunkSamples)
+    {
+        float* channels[2] = { buffer.getWritePointer (0), buffer.getWritePointer (1) };
+
+        for (int offset = 0; offset < numSamples; offset += maxChunkSamples)
+        {
+            const int todo = std::min (maxChunkSamples, numSamples - offset);
+            juce::AudioBuffer<float> chunk (channels, 2, offset, todo);
+            processInternalChunk (chunk, isBypassed);
+        }
+
+        return;
+    }
+
+    processInternalChunk (buffer, isBypassed);
+}
+
+void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>& buffer, bool isBypassed)
+{
     const int numSamples = buffer.getNumSamples();
     if (numSamples == 0 || buffer.getNumChannels() < 2)
         return;
