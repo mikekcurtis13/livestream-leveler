@@ -1,4 +1,4 @@
-name: Build Windows VST3
+name: Build Windows
 
 on:
   push:
@@ -44,6 +44,9 @@ jobs:
       - name: Build VST3
         run: cmake --build build --config Release --target StreamLeveler_VST3 --parallel
 
+      - name: Build Standalone
+        run: cmake --build build --config Release --target StreamLeveler_Standalone --parallel
+
       - name: Build tests
         run: cmake --build build --config Release --target StreamLevelerTests --parallel
 
@@ -63,6 +66,19 @@ jobs:
           Copy-Item -Path $src -Destination stage -Recurse
           Get-ChildItem -Path stage -Recurse | Select-Object FullName, Length
 
+      - name: Stage Standalone app
+        shell: pwsh
+        run: |
+          $src = "build/StreamLeveler_artefacts/Release/Standalone/Livestream Leveler.exe"
+          if (-not (Test-Path $src)) {
+            Write-Host "Expected path not found. Searching for .exe outputs:"
+            Get-ChildItem -Path build -Recurse -File -Filter "*.exe" | ForEach-Object { Write-Host $_.FullName }
+            throw "Standalone app not found at $src"
+          }
+          New-Item -ItemType Directory -Path stage-standalone -Force | Out-Null
+          Copy-Item -Path $src -Destination stage-standalone
+          Get-ChildItem -Path stage-standalone -Recurse | Select-Object FullName, Length
+
       - name: Upload VST3 artifact
         uses: actions/upload-artifact@v4
         with:
@@ -71,12 +87,21 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Upload Standalone artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LivestreamLeveler-${{ steps.version.outputs.version }}-windows-standalone
+          path: stage-standalone
+          if-no-files-found: error
+          retention-days: 30
+
       # ── Release flow (tag pushes only) ─────────────────────────────
-      # On any v* tag we zip the VST3 bundle and attach it to a GitHub
-      # Release named after the tag, marked as prerelease while the
-      # product is in beta. Auto-generates release notes from commits
-      # since the previous tag. Testers get a stable download URL
-      # instead of having to dig through Actions run artifacts.
+      # On any v* tag we zip the Windows VST3 and Standalone artifacts
+      # and attach them to a GitHub Release named after the tag, marked
+      # as prerelease while the product is in beta. Auto-generates
+      # release notes from commits since the previous tag. Testers get
+      # stable download URLs instead of having to dig through Actions
+      # run artifacts.
 
       - name: Zip VST3 bundle for release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -86,12 +111,22 @@ jobs:
           Compress-Archive -Path "stage/Livestream Leveler.vst3" -DestinationPath $zipName
           Write-Host "Created $zipName"
 
+      - name: Zip Standalone app for release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $zipName = "LivestreamLeveler-${{ steps.version.outputs.version }}-windows-standalone.zip"
+          Compress-Archive -Path "stage-standalone/Livestream Leveler.exe" -DestinationPath $zipName
+          Write-Host "Created $zipName"
+
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           name: Livestream Leveler ${{ github.ref_name }}
-          files: LivestreamLeveler-${{ steps.version.outputs.version }}-windows-vst3.zip
+          files: |
+            LivestreamLeveler-${{ steps.version.outputs.version }}-windows-vst3.zip
+            LivestreamLeveler-${{ steps.version.outputs.version }}-windows-standalone.zip
           draft: false
           prerelease: true
           generate_release_notes: true

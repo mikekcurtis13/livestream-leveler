@@ -52,21 +52,25 @@ alongside the Windows VST3. Current CMake formats already request
 standalone support, but the release flow only packages macOS bundles
 and the prior Windows beta appears to have shipped VST3-only.
 
+**Status:** CI now builds `StreamLeveler_Standalone`, uploads a
+`windows-standalone` artifact, and attaches a standalone zip to tagged
+GitHub Releases alongside the VST3 zip. Next check is to download the
+artifact from a Windows run and verify the `.exe` launches, activates,
+and sees audio devices.
+
 **Questions to answer later:**
-- Can the existing JUCE/CMake target produce a working Windows
-  standalone app with Visual Studio 2022 without source changes?
 - Do we need a Windows-specific icon/resource path beyond
   `ICON_BIG resources/app_icon.png`?
 - Where should user-facing activation/license state live on Windows,
   and does the current JUCE `userApplicationDataDirectory` path match
   the manual?
-- What should the packaging/signing path be: zipped `.exe`, installer,
-  or VST3 + standalone zip?
+- Is zipped `.exe` good enough for beta testers, or should the next
+  release grow an installer/signing path?
 - Should cross-compiling from macOS be avoided in favor of a native
   Windows or CI build machine?
 
-**Fix size:** investigation first; likely small build/docs work if the
-target already compiles, larger if packaging/signing is required.
+**Fix size:** CI build/upload path added; packaging/signing remains
+future work if needed.
 
 ## 3. Vari Sat — make saturation drive program-dependent
 

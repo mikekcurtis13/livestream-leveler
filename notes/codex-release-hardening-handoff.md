@@ -347,11 +347,11 @@ A later cleanup removed the remaining app-source JUCE deprecation warnings:
 
 1. **Windows standalone `.exe` investigation**
 
-   Current CMake already requests `VST3 Standalone` on non-Apple platforms, but
-   the release flow appears macOS-package-centric and previous Windows notes
-   mention VST3-only distribution. Confirm whether Visual Studio 2022 produces
-   a working standalone `.exe`, then decide whether to ship a zip, installer,
-   or VST3 + standalone bundle.
+   Current CMake already requests `VST3 Standalone` on non-Apple platforms, and
+   the Windows workflow now builds/uploads the standalone `.exe` beside the VST3
+   and attaches both zips to tagged releases. Download the artifact from a
+   Windows run and verify the `.exe` launches, activates, and sees audio
+   devices. Longer-term question: zipped `.exe` vs installer/signing path.
 
 2. **Vari Sat program-dependent drive**
 
