@@ -166,6 +166,27 @@ namespace
         }
     }
 
+    void addApplauseLike (juce::AudioBuffer<float>& buffer,
+                          double& sampleClock,
+                          std::uint32_t& noiseState,
+                          float gain)
+    {
+        constexpr int clapPeriodSamples = (int) (kSampleRate * 0.050);
+        constexpr int clapBurstSamples = (int) (kSampleRate * 0.010);
+
+        for (int n = 0; n < buffer.getNumSamples(); ++n)
+        {
+            const int pos = ((int) sampleClock) % clapPeriodSamples;
+            const float clapEnv = (pos < clapBurstSamples)
+                ? std::exp ((float) -pos / (float) (kSampleRate * 0.0025))
+                : 0.0f;
+            const float env = 0.18f + clapEnv;
+            buffer.addSample (0, n, gain * env * nextNoiseSample (noiseState));
+            buffer.addSample (1, n, gain * env * nextNoiseSample (noiseState));
+            sampleClock += 1.0;
+        }
+    }
+
     void fillLavClapTrain (juce::AudioBuffer<float>& buffer,
                            double& sampleClock,
                            std::uint32_t& noiseState,
@@ -874,7 +895,7 @@ namespace
         float speechGrDb = 0.0f;
         for (int block = 0; block < speechBlocks; ++block)
         {
-            fillSpeechLike (buffer, speechPhase, dbToGain (-24.0f));
+            fillSpeechLike (buffer, speechPhase, dbToGain (-12.0f));
             agc.setSpectralFlatness (0.15f);
             speechGrDb = processAgcBlock (agc, buffer);
         }
@@ -1114,6 +1135,106 @@ namespace
         CHECK_GT (biasBelowTwoSec, 0.0);
         CHECK_LT (biasBelowTwoSec, 6.0);
         CHECK (! agc.getDiagnostics().dialogSectionActive);
+        CHECK_LT (finalBiasDb, 1.0f);
+        CHECK (std::isfinite (finalGrDb));
+    }
+
+    void testAgcApplauseToWalkOnWithNatsReleasesSection()
+    {
+        mkc::dsp::AgcLoop agc;
+        agc.prepare (kSampleRate, 2);
+        agc.setParams (defaultAgcParams());
+
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        double speechPhase = 0.0;
+        std::uint32_t noiseState = 0x5eed1234u;
+        constexpr int speechBlocks = (int) (kSampleRate * 7.0 / kBlockSize);
+
+        for (int block = 0; block < speechBlocks; ++block)
+        {
+            fillSpeechLike (buffer, speechPhase, dbToGain (-24.0f));
+            addNatMicWash (buffer, noiseState, dbToGain (-29.0f));
+            agc.setSpectralFlatness (0.06f);
+            processAgcBlock (agc, buffer);
+        }
+
+        CHECK (agc.getDiagnostics().dialogSectionActive);
+        CHECK_GT (agc.getLastBiasDb(), 3.0f);
+
+        double applauseClock = 0.0;
+        std::uint32_t applauseNoise = 0xabcddcbau;
+        constexpr int applauseOnlyBlocks = (int) (kSampleRate * 2.0 / kBlockSize);
+
+        for (int block = 0; block < applauseOnlyBlocks; ++block)
+        {
+            fillApplauseLike (buffer, applauseClock, applauseNoise, dbToGain (-12.0f));
+            agc.setSpectralFlatness (1.0f);
+            processAgcBlock (agc, buffer);
+        }
+
+        if (std::getenv ("STREAM_LEVELER_PRINT_AUDIO_METRICS") != nullptr)
+        {
+            const auto diagnostics = agc.getDiagnostics();
+            std::cout << "Applause lead-in"
+                      << " evidence=" << diagnostics.applauseEvidence
+                      << " hold=" << diagnostics.applauseHoldActive
+                      << " speechFrac=" << diagnostics.speechFrac
+                      << " hf=" << diagnostics.hfFraction
+                      << " voiceScore=" << diagnostics.voiceScore
+                      << " dialog=" << diagnostics.dialogSectionActive
+                      << '\n';
+        }
+
+        CHECK (agc.getDiagnostics().applauseHoldActive);
+        CHECK (agc.getDiagnostics().dialogSectionActive);
+
+        double musicClock = 0.0;
+        double releaseSec = -1.0;
+        double applauseReleaseSec = -1.0;
+        double biasBelowTwoSec = -1.0;
+        float finalBiasDb = agc.getLastBiasDb();
+        float finalGrDb = 0.0f;
+        constexpr int walkOnBlocks = (int) (kSampleRate * 8.0 / kBlockSize);
+
+        for (int block = 0; block < walkOnBlocks; ++block)
+        {
+            fillDenseChorusLike (buffer, musicClock, noiseState, dbToGain (-12.0f));
+            addApplauseLike (buffer, applauseClock, applauseNoise, dbToGain (-18.0f));
+            addNatMicWash (buffer, noiseState, dbToGain (-24.0f));
+            agc.setSpectralFlatness (0.55f);
+            finalGrDb = processAgcBlock (agc, buffer);
+
+            const double elapsedSec = (double) ((block + 1) * kBlockSize) / kSampleRate;
+            const auto diagnostics = agc.getDiagnostics();
+            finalBiasDb = agc.getLastBiasDb();
+
+            if (releaseSec < 0.0 && ! diagnostics.dialogSectionActive)
+                releaseSec = elapsedSec;
+            if (applauseReleaseSec < 0.0 && ! diagnostics.applauseHoldActive)
+                applauseReleaseSec = elapsedSec;
+            if (biasBelowTwoSec < 0.0 && finalBiasDb < 2.0f)
+                biasBelowTwoSec = elapsedSec;
+        }
+
+        if (std::getenv ("STREAM_LEVELER_PRINT_AUDIO_METRICS") != nullptr)
+        {
+            std::cout << "Applause walk-on transition"
+                      << " releaseSec=" << releaseSec
+                      << " applauseReleaseSec=" << applauseReleaseSec
+                      << " biasBelowTwoSec=" << biasBelowTwoSec
+                      << " finalBiasDb=" << finalBiasDb
+                      << " finalGrDb=" << finalGrDb
+                      << '\n';
+        }
+
+        CHECK_GT (releaseSec, 0.0);
+        CHECK_LT (releaseSec, 4.0);
+        CHECK_GT (applauseReleaseSec, 0.0);
+        CHECK_LT (applauseReleaseSec, 5.0);
+        CHECK_GT (biasBelowTwoSec, 0.0);
+        CHECK_LT (biasBelowTwoSec, 7.0);
+        CHECK (! agc.getDiagnostics().dialogSectionActive);
+        CHECK (! agc.getDiagnostics().applauseHoldActive);
         CHECK_LT (finalBiasDb, 1.0f);
         CHECK (std::isfinite (finalGrDb));
     }
@@ -2317,6 +2438,7 @@ int main()
     testAgcKickSnareGrooveDoesNotActLikeApplause();
     testAgcDenseMusicBelowTargetGetsUsefulLift();
     testAgcDialogToWalkOnWithNatsReleasesSection();
+    testAgcApplauseToWalkOnWithNatsReleasesSection();
     testAgcSectionGapFreezesGainRide();
     testAgcDialogBiasZeroLeavesNoTail();
     testAgcGateAndCollapseFreezeGainRide();
