@@ -28,8 +28,17 @@ namespace {
     // depending on how the user wired the button — accept both.
     std::optional<float> readFloatArg (const juce::OSCArgument& arg)
     {
-        if (arg.isFloat32()) return arg.getFloat32();
-        if (arg.isInt32())   return (float) arg.getInt32();
+        if (arg.isFloat32())
+        {
+            const float value = arg.getFloat32();
+            if (std::isfinite (value))
+                return value;
+            return {};
+        }
+
+        if (arg.isInt32())
+            return (float) arg.getInt32();
+
         return {};
     }
 
@@ -164,6 +173,9 @@ void OscBridge::timerCallback()
         if (auto* raw = apvts.getRawParameterValue (kKnobs[i].paramId))
         {
             const float v = raw->load (std::memory_order_relaxed);
+            if (! std::isfinite (v))
+                continue;
+
             const bool firstSend = std::isnan (lastKnobValues[i]);
             if (firstSend || std::abs (v - lastKnobValues[i]) >= kKnobEpsilon)
             {
