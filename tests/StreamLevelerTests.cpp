@@ -3051,6 +3051,66 @@ namespace
         CHECK_LT (drums.avgApplauseEvidence, 0.20);
     }
 
+    void testOptionalGoogleStressAudioSections()
+    {
+        const char* audioPath = std::getenv ("STREAM_LEVELER_GOOGLE_STRESS_AUDIO");
+        if (audioPath == nullptr || audioPath[0] == '\0')
+            return;
+
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+
+        std::unique_ptr<juce::AudioFormatReader> reader (
+            formats.createReaderFor (juce::File (audioPath)));
+        CHECK (reader != nullptr);
+        if (reader == nullptr)
+            return;
+
+        CHECK (reader->numChannels >= 1);
+        CHECK_GT (reader->sampleRate, 0.0);
+
+        const double durationSec = (double) reader->lengthInSamples / reader->sampleRate;
+        CHECK_GT (durationSec, 170.0);
+        if (durationSec <= 170.0)
+            return;
+
+        auto section = [&] (const char* label, double startSec, double endSec)
+        {
+            const auto metrics = processAudioWindow (*reader, 0.0, startSec,
+                                                     std::min (endSec, durationSec));
+            printAudioWindowMetrics (label, metrics);
+            CHECK (metrics.measuredBlocks > 0);
+            CHECK_LT (metrics.spectralCollapseFraction, 0.20);
+            return metrics;
+        };
+
+        const auto walkOn = section ("Google stress walk-on", 0.0, 24.0);
+        CHECK_LT (walkOn.avgBiasDb, 2.0);
+        CHECK_LT (walkOn.dialogSectionFraction, 0.35);
+
+        const auto dialog = section ("Google stress dialog", 24.0, 72.0);
+        CHECK_GT (dialog.avgBiasDb, 1.0);
+        CHECK_GT (dialog.avgVoiceScore, 0.20);
+        CHECK_LT (dialog.gateFraction, 0.25);
+
+        const auto worship = section ("Google stress worship", 72.0, 108.0);
+        CHECK_LT (worship.avgBiasDb, 4.0);
+        CHECK_LT (worship.gateFraction, 0.25);
+
+        const auto quietPresenter = section ("Google stress quiet presenter", 108.0, 132.0);
+        CHECK_GT (quietPresenter.avgBiasDb, 1.0);
+        CHECK_LT (quietPresenter.gateFraction, 0.50);
+
+        const auto crescendo = section ("Google stress crescendo", 132.0, 168.0);
+        CHECK_LT (crescendo.avgBiasDb, 3.0);
+        CHECK_LT (crescendo.gateFraction, 0.10);
+
+        const auto clapping = section ("Google stress clapping", 168.0, durationSec);
+        CHECK_LT (clapping.avgBiasDb, 3.0);
+        CHECK_LT (clapping.dialogSectionFraction, 0.50);
+        CHECK_LT (clapping.maxApplauseHoldSec, 15.0);
+    }
+
     void checkOptionalCorporateReference (const char* envName, const char* label)
     {
         const char* wavPath = std::getenv (envName);
@@ -3139,6 +3199,7 @@ int main()
     testProcessorParameterIdsAreCurrent();
     testOptionalMosaicGoldenWindows();
     testOptionalDrumStemDoesNotReadAsDialogOrApplause();
+    testOptionalGoogleStressAudioSections();
     testOptionalCorporateReferencesDoNotStickAgcStates();
 
     if (gFailures != 0)
