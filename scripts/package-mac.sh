@@ -131,8 +131,8 @@ cmake -S "$REPO_DIR" -B "$BUILD_DIR" \
       -DSTREAM_LEVELER_COPY_AFTER_BUILD=OFF \
       -DSTREAM_LEVELER_ENABLE_BETA_EXPIRY="$STREAM_LEVELER_ENABLE_BETA_EXPIRY"
 
-say "Building $CONFIG..."
-cmake --build "$BUILD_DIR" --config "$CONFIG"
+say "Building $CONFIG plugin bundles..."
+cmake --build "$BUILD_DIR" --config "$CONFIG" --target StreamLeveler_All --parallel
 
 [[ -d "$AU_BUNDLE"   ]] || die "AU bundle missing: $AU_BUNDLE"
 [[ -d "$VST3_BUNDLE" ]] || die "VST3 bundle missing: $VST3_BUNDLE"

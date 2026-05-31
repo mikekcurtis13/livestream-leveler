@@ -148,6 +148,18 @@ if(APPLE)
             endif()
         endif()
     endforeach()
+
+    add_custom_target(StreamLeveler_InstallLocalMac
+        COMMAND ${CMAKE_COMMAND} -E env
+            BUILD_DIR=${CMAKE_BINARY_DIR}
+            CONFIG=$<CONFIG>
+            SKIP_CONFIGURE=1
+            SKIP_BUILD=1
+            "${CMAKE_CURRENT_SOURCE_DIR}/scripts/install-local-mac.sh"
+        DEPENDS StreamLeveler_All
+        USES_TERMINAL
+        VERBATIM
+        COMMENT "Installing local AU/VST3 bundles for DAW testing")
 endif()
 
 # ── Keygen CLI ────────────────────────────────────────────────────────────
