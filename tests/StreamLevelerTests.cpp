@@ -2412,6 +2412,167 @@ namespace
         }
     }
 
+    void testProcessorGeneratedShowTorture()
+    {
+        LivestreamLevelerProcessor processor;
+        processor.setRateAndBufferSizeDetails (kSampleRate, 512);
+        processor.prepareToPlay (kSampleRate, 512);
+
+        CHECK (setProcessorParameter (processor, "inTrim", 2.0f));
+        CHECK (setProcessorParameter (processor, "target", -11.0f));
+        CHECK (setProcessorParameter (processor, "agcRange", 10.0f));
+        CHECK (setProcessorParameter (processor, "pull", 7.0f));
+        CHECK (setProcessorParameter (processor, "speed", 5.0f));
+        CHECK (setProcessorParameter (processor, "dialogBias", 7.0f));
+        CHECK (setProcessorParameter (processor, "truePeak", -1.0f));
+        CHECK (setProcessorParameter (processor, "variComp", 5.0f));
+        CHECK (setProcessorParameter (processor, "variSat", 3.0f));
+        CHECK (setProcessorParameter (processor, "bypass", 0.0f));
+
+        juce::MidiBuffer midi;
+        double speechPhase = 0.0;
+        double musicClock = 0.0;
+        double applauseClock = 0.0;
+        double lavClapClock = 0.0;
+        std::uint32_t noiseState = 0x10203040u;
+        std::uint32_t applauseNoise = 0x55667788u;
+        std::uint32_t lavNoise = 0x90abcdefu;
+
+        const int blockSizes[] { 512, 129, 2048, 64, 7, 1024, 511 };
+        int blockIndex = 0;
+        double elapsedSec = 0.0;
+        float maxAbsAfterSettle = 0.0f;
+        float maxOutputPeakDb = -100.0f;
+        float maxLimiterGrDb = 0.0f;
+        float maxLevelerCutDb = 0.0f;
+        float minLevelerBoostDb = 0.0f;
+        bool sawGateOnFloor = false;
+
+        auto processGeneratedBlock = [&] (juce::AudioBuffer<float>& buffer)
+        {
+            processor.processBlock (buffer, midi);
+            CHECK (allSamplesFinite (buffer));
+            CHECK (std::isfinite (processor.getInputShortTermLufs()));
+            CHECK (std::isfinite (processor.getShortTermLufs()));
+            CHECK (std::isfinite (processor.getMomentaryLufs()));
+            CHECK (std::isfinite (processor.getOutputPeakDb()));
+            CHECK (std::isfinite (processor.getLevelerGrDb()));
+            CHECK (std::isfinite (processor.getDialogBiasDb()));
+            CHECK (std::isfinite (processor.getVariGrDb()));
+            CHECK (std::isfinite (processor.getLimiterGrDb()));
+            CHECK (std::isfinite (processor.getVariSatLevel()));
+            CHECK (std::isfinite (processor.getVariDialogMix()));
+
+            if (elapsedSec > 0.5)
+                maxAbsAfterSettle = std::max (maxAbsAfterSettle, maxAbsSample (buffer));
+
+            maxOutputPeakDb = std::max (maxOutputPeakDb, processor.getOutputPeakDb());
+            maxLimiterGrDb = std::max (maxLimiterGrDb, processor.getLimiterGrDb());
+            maxLevelerCutDb = std::max (maxLevelerCutDb, processor.getLevelerGrDb());
+            minLevelerBoostDb = std::min (minLevelerBoostDb, processor.getLevelerGrDb());
+            sawGateOnFloor = sawGateOnFloor || processor.isGateActive();
+            elapsedSec += (double) buffer.getNumSamples() / kSampleRate;
+        };
+
+        auto runForSeconds = [&] (double seconds, auto&& fillBlock)
+        {
+            const double endSec = elapsedSec + seconds;
+            while (elapsedSec < endSec)
+            {
+                const int blockSize = blockSizes[blockIndex++ % (int) std::size (blockSizes)];
+                juce::AudioBuffer<float> buffer (2, blockSize);
+                fillBlock (buffer);
+                processGeneratedBlock (buffer);
+            }
+        };
+
+        runForSeconds (8.0, [&] (juce::AudioBuffer<float>& buffer)
+        {
+            fillDenseChorusLike (buffer, musicClock, noiseState, dbToGain (-34.0f));
+            addSpeechLike (buffer, speechPhase, dbToGain (-16.5f));
+            addNatMicWash (buffer, noiseState, dbToGain (-34.0f));
+        });
+
+        CHECK_GT (processor.getDialogBiasDb(), 1.0f);
+
+        runForSeconds (6.0, [&] (juce::AudioBuffer<float>& buffer)
+        {
+            fillLavClapTrain (buffer, lavClapClock, lavNoise, 9.0f);
+            addApplauseLike (buffer, applauseClock, applauseNoise, dbToGain (-16.0f));
+            addNatMicWash (buffer, noiseState, dbToGain (-27.0f));
+        });
+
+        float videoBiasDb = 0.0f;
+        runForSeconds (8.0, [&] (juce::AudioBuffer<float>& buffer)
+        {
+            const double blockStart = musicClock;
+            fillDenseChorusLike (buffer, musicClock, noiseState, dbToGain (-3.0f));
+            addApplauseLike (buffer, applauseClock, applauseNoise, dbToGain (-20.0f));
+            addNatMicWash (buffer, noiseState, dbToGain (-24.0f));
+
+            constexpr int hitPeriodSamples = (int) (kSampleRate * 0.375);
+            constexpr int hitLengthSamples = (int) (kSampleRate * 0.018);
+            for (int n = 0; n < buffer.getNumSamples(); ++n)
+            {
+                const int hitPos = ((int) blockStart + n) % hitPeriodSamples;
+                const float hit = (hitPos < hitLengthSamples)
+                    ? 1.3f * std::exp ((float) -hitPos / (float) (kSampleRate * 0.004))
+                    : 0.0f;
+
+                for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+                {
+                    const float biasedHit = (ch == 0 ? hit : -0.82f * hit);
+                    const float driven = 2.4f * buffer.getSample (ch, n) + biasedHit;
+                    buffer.setSample (ch, n, std::clamp (driven, -1.25f, 1.25f));
+                }
+            }
+        });
+        videoBiasDb = processor.getDialogBiasDb();
+
+        runForSeconds (3.0, [&] (juce::AudioBuffer<float>& buffer)
+        {
+            for (int n = 0; n < buffer.getNumSamples(); ++n)
+            {
+                const float noise = dbToGain (-72.0f) * nextNoiseSample (noiseState);
+                buffer.setSample (0, n, noise);
+                buffer.setSample (1, n, 0.9f * noise);
+            }
+        });
+
+        runForSeconds (8.0, [&] (juce::AudioBuffer<float>& buffer)
+        {
+            fillDenseChorusLike (buffer, musicClock, noiseState, dbToGain (-34.0f));
+            addSpeechLike (buffer, speechPhase, dbToGain (-16.5f));
+            addNatMicWash (buffer, noiseState, dbToGain (-34.0f));
+        });
+
+        const float finalBiasDb = processor.getDialogBiasDb();
+
+        if (std::getenv ("STREAM_LEVELER_PRINT_AUDIO_METRICS") != nullptr)
+        {
+            std::cout << "Processor generated show torture"
+                      << " maxAbsAfterSettle=" << maxAbsAfterSettle
+                      << " maxOutputPeakDb=" << maxOutputPeakDb
+                      << " maxLimiterGrDb=" << maxLimiterGrDb
+                      << " maxLevelerCutDb=" << maxLevelerCutDb
+                      << " minLevelerBoostDb=" << minLevelerBoostDb
+                      << " videoBiasDb=" << videoBiasDb
+                      << " finalBiasDb=" << finalBiasDb
+                      << " gateOnFloor=" << sawGateOnFloor
+                      << '\n';
+        }
+
+        CHECK_LT (maxAbsAfterSettle, 1.05f);
+        CHECK_LT (maxOutputPeakDb, 0.25f);
+        CHECK_GT (maxLimiterGrDb, 2.0f);
+        CHECK_GT (maxLevelerCutDb, 1.0f);
+        CHECK_LT (minLevelerBoostDb, -2.0f);
+        CHECK_LT (videoBiasDb, 2.0f);
+        CHECK (sawGateOnFloor);
+        CHECK_GT (finalBiasDb, 2.0f);
+        CHECK_GT (finalBiasDb, videoBiasDb + 1.5f);
+    }
+
     void testProcessorHandlesHostilePrepareBlockSizes()
     {
         const int prepareBlockSizes[] { -1024, -1, 0, 1, 7, 64 };
@@ -2970,6 +3131,7 @@ int main()
     testDspPrepareHandlesHostileHostInputs();
     testDspHandlesVariableBlockSizes();
     testProcessorHandlesHostileBlocks();
+    testProcessorGeneratedShowTorture();
     testProcessorHandlesHostilePrepareBlockSizes();
     testProcessorReleaseClearsRuntimeReadouts();
     testProcessorRejectsMalformedState();
