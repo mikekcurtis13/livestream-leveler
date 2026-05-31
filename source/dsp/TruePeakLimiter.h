@@ -54,6 +54,8 @@ public:
         delayWritePos = 0;
         std::fill (reqGainBuffer.begin(), reqGainBuffer.end(), 1.0f);
         gainWritePos = 0;
+        currentMinReqGain = 1.0f;
+        currentMinReqGainPos = 0;
         envelope = 1.0f;
     }
 
@@ -104,11 +106,31 @@ public:
 
             const float reqGain = (peak > ceiling) ? (ceiling / peak) : 1.0f;
 
-            reqGainBuffer[(size_t) gainWritePos] = reqGain;
+            const int writePos = gainWritePos;
+            reqGainBuffer[(size_t) writePos] = reqGain;
 
-            float minReq = 1.0f;
-            for (float g : reqGainBuffer)
-                if (g < minReq) minReq = g;
+            if (reqGain <= currentMinReqGain)
+            {
+                currentMinReqGain = reqGain;
+                currentMinReqGainPos = writePos;
+            }
+            else if (writePos == currentMinReqGainPos)
+            {
+                currentMinReqGain = 1.0f;
+                currentMinReqGainPos = 0;
+
+                for (int pos = 0; pos <= lookaheadOsSamples; ++pos)
+                {
+                    const float g = reqGainBuffer[(size_t) pos];
+                    if (g < currentMinReqGain)
+                    {
+                        currentMinReqGain = g;
+                        currentMinReqGainPos = pos;
+                    }
+                }
+            }
+
+            const float minReq = currentMinReqGain;
 
             if (minReq < envelope) envelope = minReq;
             else                   envelope = relCoef * envelope + (1.0f - relCoef) * minReq;
@@ -169,6 +191,8 @@ private:
 
         reqGainBuffer.assign ((size_t) (osLookahead + 1), 1.0f);
         gainWritePos = 0;
+        currentMinReqGain = 1.0f;
+        currentMinReqGainPos = 0;
 
         envelope = 1.0f;
         baseLatency = ((os != nullptr) ? (int) std::ceil (os->getLatencyInSamples()) : 0)
@@ -191,6 +215,7 @@ private:
     int    lookaheadOsSamples {0};
     int    delayWritePos {0};
     int    gainWritePos {0};
+    int    currentMinReqGainPos {0};
     int    baseLatency {0};
 
     Params params;
@@ -199,6 +224,7 @@ private:
     std::vector<float>       reqGainBuffer;
 
     float envelope {1.0f};
+    float currentMinReqGain {1.0f};
     float relCoef  {0};
 };
 } // namespace mkc::dsp
