@@ -279,6 +279,8 @@ set(STREAM_LEVELER_CORPORATE_RAW_WAV "" CACHE FILEPATH
     "Optional raw corporate-event WAV used by the AGC stuck-state regression test")
 set(STREAM_LEVELER_CORPORATE_NAT_MICS_WAV "" CACHE FILEPATH
     "Optional raw corporate-event WAV with nat mics used by the AGC stuck-state regression test")
+set(STREAM_LEVELER_VOLVO_RAW_WAV "" CACHE FILEPATH
+    "Optional raw Volvo corporate-event WAV used by the AGC stuck-state regression test")
 
 set(STREAM_LEVELER_TEST_ENV "")
 if(STREAM_LEVELER_MOSAIC_PRE_WAV)
@@ -296,6 +298,10 @@ endif()
 if(STREAM_LEVELER_CORPORATE_NAT_MICS_WAV)
     list(APPEND STREAM_LEVELER_TEST_ENV
         "STREAM_LEVELER_CORPORATE_NAT_MICS_WAV=${STREAM_LEVELER_CORPORATE_NAT_MICS_WAV}")
+endif()
+if(STREAM_LEVELER_VOLVO_RAW_WAV)
+    list(APPEND STREAM_LEVELER_TEST_ENV
+        "STREAM_LEVELER_VOLVO_RAW_WAV=${STREAM_LEVELER_VOLVO_RAW_WAV}")
 endif()
 if(STREAM_LEVELER_TEST_ENV)
     set_tests_properties(StreamLevelerTests PROPERTIES

@@ -2212,6 +2212,7 @@ namespace
     {
         checkOptionalCorporateReference ("STREAM_LEVELER_CORPORATE_RAW_WAV", "Corporate raw");
         checkOptionalCorporateReference ("STREAM_LEVELER_CORPORATE_NAT_MICS_WAV", "Corporate raw with nats");
+        checkOptionalCorporateReference ("STREAM_LEVELER_VOLVO_RAW_WAV", "Volvo corporate raw");
     }
 }
 
