@@ -566,6 +566,22 @@ void LivestreamLevelerProcessor::prepareToPlay (double sampleRate, int blockSize
     refreshBetaExpiration();
 }
 
+void LivestreamLevelerProcessor::releaseResources()
+{
+    // The standalone wrapper calls this when the selected device stops or
+    // changes. Clear live readouts so the UI does not keep showing stale
+    // "healthy" activity while the audio device layer is idle.
+    levelerGrDb.store (0.0f, std::memory_order_relaxed);
+    dialogBiasDb.store (0.0f, std::memory_order_relaxed);
+    variGrDb.store (0.0f, std::memory_order_relaxed);
+    limiterGrDb.store (0.0f, std::memory_order_relaxed);
+    variSatLevel.store (0.0f, std::memory_order_relaxed);
+    gateActive.store (false, std::memory_order_relaxed);
+    variDialogMix.store (0.0f, std::memory_order_relaxed);
+    outputPeakDb.store (-100.0f, std::memory_order_relaxed);
+    heldPeakDb = -100.0f;
+}
+
 bool LivestreamLevelerProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
     return layouts.getMainInputChannelSet()  == juce::AudioChannelSet::stereo()

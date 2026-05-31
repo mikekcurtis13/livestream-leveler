@@ -2264,6 +2264,39 @@ namespace
         }
     }
 
+    void testProcessorReleaseClearsRuntimeReadouts()
+    {
+        LivestreamLevelerProcessor processor;
+        processor.prepareToPlay (kSampleRate, 128);
+
+        juce::AudioBuffer<float> buffer (2, 512);
+        double phase = 0.0;
+        juce::MidiBuffer midi;
+
+        for (int i = 0; i < 6; ++i)
+        {
+            fillSine (buffer, phase, 997.0, 0.75f);
+            processor.processBlock (buffer, midi);
+        }
+
+        processor.releaseResources();
+
+        CHECK (std::abs (processor.getOutputPeakDb() - -100.0f) < 0.001f);
+        CHECK (std::abs (processor.getLevelerGrDb()) < 0.001f);
+        CHECK (std::abs (processor.getDialogBiasDb()) < 0.001f);
+        CHECK (std::abs (processor.getVariGrDb()) < 0.001f);
+        CHECK (std::abs (processor.getLimiterGrDb()) < 0.001f);
+        CHECK (std::abs (processor.getVariSatLevel()) < 0.001f);
+        CHECK (! processor.isGateActive());
+
+        processor.prepareToPlay (kSampleRate, 128);
+        fillSine (buffer, phase, 997.0, 0.75f);
+        processor.processBlock (buffer, midi);
+        CHECK (allSamplesFinite (buffer));
+        CHECK (std::isfinite (processor.getOutputPeakDb()));
+        CHECK (std::isfinite (processor.getLevelerGrDb()));
+    }
+
     void testProcessorRejectsMalformedState()
     {
         LivestreamLevelerProcessor processor;
@@ -2764,6 +2797,7 @@ int main()
     testDspHandlesVariableBlockSizes();
     testProcessorHandlesHostileBlocks();
     testProcessorHandlesHostilePrepareBlockSizes();
+    testProcessorReleaseClearsRuntimeReadouts();
     testProcessorRejectsMalformedState();
     testProcessorClampsRestoredParameterState();
     testProcessorParameterIdsAreCurrent();
