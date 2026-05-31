@@ -2403,6 +2403,17 @@ namespace
         CHECK_LT (loweredChorus.gateFraction, 0.05);
         CHECK_LT (loweredChorus.spectralCollapseFraction, 0.05);
 
+        const auto downChorus = processAudioWindow (*reader, 7.0 * 60.0 + 30.0,
+                                                    13.0 * 60.0 + 24.0,
+                                                    14.0 * 60.0 + 24.0);
+        printMosaicMetric ("down chorus 13:24", downChorus);
+        CHECK (downChorus.measuredBlocks > 0);
+        CHECK_GT (downChorus.avgGrDb, -5.75);
+        CHECK_GT (downChorus.avgGrDb, prayer.avgGrDb + 4.0);
+        CHECK_LT (downChorus.avgBiasDb, 2.0);
+        CHECK_LT (downChorus.gateFraction, 0.05);
+        CHECK_LT (downChorus.spectralCollapseFraction, 0.05);
+
         const auto bridgeChorus = processAudioWindow (*reader, 16.0 * 60.0 + 30.0,
                                                       17.0 * 60.0 + 8.0,
                                                       18.0 * 60.0 + 58.0);

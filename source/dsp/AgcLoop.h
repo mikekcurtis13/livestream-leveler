@@ -20,7 +20,11 @@ class AgcLoop
     static constexpr float kLufsOffset = -0.691f;
     static constexpr float kMinMeanSquare = 1.0e-12f;
     static constexpr float kMinPeakLin = 1.0e-6f;
-    static constexpr float kSectionVoiceActive = 0.30f;
+    // Keep section gaps sticky for real speech/prayer pauses, but require
+    // stronger current voice evidence before granting the full dialog ride
+    // and floor. Sung vocal over pads often lives in the gap between these.
+    static constexpr float kSectionGapVoiceActive = 0.30f;
+    static constexpr float kDialogRideVoiceActive = 0.45f;
 
     static float finiteOr (float value, float fallback) noexcept
     {
@@ -552,7 +556,7 @@ private:
         // (e.g. 30 % short at Pull 0.7). Gated identically to the
         // dialog floor below, so music — which never enters a dialog
         // section — keeps the user's Pull setting and its dynamics.
-        const bool  dialogRide    = (dialogSectionActive && scoreEnv >= kSectionVoiceActive);
+        const bool  dialogRide    = (dialogSectionActive && scoreEnv >= kDialogRideVoiceActive);
         const float rideDepth     = dialogRide ? 1.0f : params.depth;
         // On confirmed dialog, ease the bedness throttle to ~half
         // (0.50 vs the 0.95 music keeps). Voice over a music bed (a
@@ -687,7 +691,7 @@ private:
         constexpr float hfGuard          = 0.005f;
         constexpr float hfPresLow        = 0.03f;  // intimate threshold
         constexpr float hfPresHigh       = 0.10f;  // projected threshold
-        if (dialogSectionActive && scoreEnv >= kSectionVoiceActive
+        if (dialogSectionActive && scoreEnv >= kDialogRideVoiceActive
             && presenceEma >= hfGuard)
         {
             const float pres = normalise01 (presenceEma, hfPresLow, hfPresHigh);
@@ -934,9 +938,21 @@ private:
             const bool bandOnset   = ! applauseCandidateActive
                                    && (speechFrac < 0.78f)
                                    && (lufs > -25.0f);
+            // Ambiguous vocal-music release: sung voice over pads can sit in
+            // the detector's mid-confidence band (above "gap", below confident
+            // dialog) for a long time. Holding that as dialog pulls down-chorus
+            // moments up toward speech level. Real dialog/prayer stays above
+            // sectionEngageScore once active; true pauses stay on the long
+            // section-gap hold.
+            const bool recentMusicContext = musicCtx >= 0.25f;
+            const bool ambiguousVocalMusic = recentMusicContext
+                                           && ! applauseCandidateActive
+                                           && scoreEnv < sectionEngageScore
+                                           && scoreEnv >= sectionReleaseScore;
             const int  releaseHold = bandOnset ? (int) (sr * 0.75)
-                                               : sectionReleaseHoldSamps;
-            if (scoreEnv >= sectionReleaseScore && ! bandOnset)
+                                   : ambiguousVocalMusic ? (int) (sr * 1.0)
+                                                         : sectionReleaseHoldSamps;
+            if (scoreEnv >= sectionEngageScore && ! bandOnset)
                 sectionDecaySamps = 0;
             else
             {
@@ -964,7 +980,7 @@ private:
                 sectionEngageSamps = 0;
         }
 
-        return dialogSectionActive && (scoreEnv < kSectionVoiceActive);
+        return dialogSectionActive && (scoreEnv < kSectionGapVoiceActive);
     }
 
     DetectorFrame updateDetectorFrame (float* const* io, int sampleIndex) noexcept
