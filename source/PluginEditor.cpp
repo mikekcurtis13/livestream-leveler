@@ -7,6 +7,8 @@
 
 #include "BetaConfig.h"
 
+#include <cmath>
+
 namespace
 {
     // ── Brand palette (matches handoff design tokens) ──────────────────────
@@ -145,6 +147,38 @@ namespace
         const float clamped = juce::jlimit (kPeakBottom, kPeakTop, pkDb);
         return juce::jmap (clamped, kPeakBottom, kPeakTop,
                            (float) kBarBottomY, (float) kBarTopY);
+    }
+
+    float readUiParamValue (juce::AudioProcessorValueTreeState& apvts,
+                            const char* id,
+                            float fallback,
+                            float minValue,
+                            float maxValue) noexcept
+    {
+        if (auto* raw = apvts.getRawParameterValue (id))
+        {
+            const float value = raw->load (std::memory_order_relaxed);
+            if (std::isfinite (value))
+                return juce::jlimit (minValue, maxValue, value);
+        }
+
+        return fallback;
+    }
+
+    bool readUiBoolParam (juce::AudioProcessorValueTreeState& apvts,
+                          const char* id,
+                          bool fallback) noexcept
+    {
+        return readUiParamValue (apvts, id, fallback ? 1.0f : 0.0f, 0.0f, 1.0f) > 0.5f;
+    }
+
+    int readUiChoiceParam (juce::AudioProcessorValueTreeState& apvts,
+                           const char* id,
+                           int fallback,
+                           int maxChoice) noexcept
+    {
+        const float value = readUiParamValue (apvts, id, (float) fallback, 0.0f, (float) maxChoice);
+        return juce::jlimit (0, maxChoice, (int) std::lround (value));
     }
 
     inline juce::Rectangle<float> markerHitArea (float cx, float markerY)
@@ -1071,7 +1105,9 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     {
         if (auto* tp = proc.apvts.getParameter ("variMode"))
         {
-            const int curIdx = (int) (tp->getValue() * 2.0f + 0.5f);
+            const float rawValue = tp->getValue();
+            const float safeValue = std::isfinite (rawValue) ? rawValue : 0.0f;
+            const int curIdx = (int) (safeValue * 2.0f + 0.5f);
             const int nxtIdx = (curIdx + 1) % 3;
             tp->beginChangeGesture();
             tp->setValueNotifyingHost (tp->convertTo0to1 ((float) nxtIdx));
@@ -1141,7 +1177,8 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
         }
         else
         {
-            proc.apvts.getParameter ("oneKnobMode")->setValueNotifyingHost (0.0f);
+            if (auto* param = proc.apvts.getParameter ("oneKnobMode"))
+                param->setValueNotifyingHost (0.0f);
         }
     };
     addAndMakeVisible (detailButton);
@@ -1241,7 +1278,7 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     // Apply one-knob mode at construction so a fresh instance boots
     // with knobs hidden / Detail toggle dim. The timerCallback keeps
     // it in sync if the param changes later.
-    applyOneKnobMode (proc.apvts.getRawParameterValue ("oneKnobMode")->load() > 0.5f);
+    applyOneKnobMode (readUiBoolParam (proc.apvts, "oneKnobMode", true));
 
     startTimerHz (30);
 }
@@ -2592,7 +2629,8 @@ void LivestreamLevelerEditor::promptEnterOneKnobMode()
                 return;
             }
             resetParamsToDefaults();
-            proc.apvts.getParameter ("oneKnobMode")->setValueNotifyingHost (1.0f);
+            if (auto* p = proc.apvts.getParameter ("oneKnobMode"))
+                p->setValueNotifyingHost (1.0f);
         });
 }
 
@@ -2845,12 +2883,18 @@ void LivestreamLevelerEditor::mouseDown (const juce::MouseEvent& e)
     if (activeDrag == Drag::Target)
     {
         dragOffsetY = p.y - ty;
-        proc.apvts.getParameter ("target")->beginChangeGesture();
+        if (auto* param = proc.apvts.getParameter ("target"))
+            param->beginChangeGesture();
+        else
+            activeDrag = Drag::None;
     }
     else if (activeDrag == Drag::Floor)
     {
         dragOffsetY = p.y - gy;
-        proc.apvts.getParameter ("floor")->beginChangeGesture();
+        if (auto* param = proc.apvts.getParameter ("floor"))
+            param->beginChangeGesture();
+        else
+            activeDrag = Drag::None;
     }
 }
 
@@ -2863,7 +2907,10 @@ void LivestreamLevelerEditor::mouseDrag (const juce::MouseEvent& e)
 
     const char* paramId = (activeDrag == Drag::Target) ? "target" : "floor";
     auto* param = proc.apvts.getParameter (paramId);
-    const auto& range = static_cast<juce::AudioParameterFloat*> (param)->getNormalisableRange();
+    if (param == nullptr)
+        return;
+
+    const auto& range = param->getNormalisableRange();
     const float clamped = juce::jlimit (range.start, range.end, lufs);
     param->setValueNotifyingHost (range.convertTo0to1 (clamped));
 }
@@ -2871,9 +2918,15 @@ void LivestreamLevelerEditor::mouseDrag (const juce::MouseEvent& e)
 void LivestreamLevelerEditor::mouseUp (const juce::MouseEvent&)
 {
     if (activeDrag == Drag::Target)
-        proc.apvts.getParameter ("target")->endChangeGesture();
+    {
+        if (auto* param = proc.apvts.getParameter ("target"))
+            param->endChangeGesture();
+    }
     else if (activeDrag == Drag::Floor)
-        proc.apvts.getParameter ("floor")->endChangeGesture();
+    {
+        if (auto* param = proc.apvts.getParameter ("floor"))
+            param->endChangeGesture();
+    }
 
     activeDrag = Drag::None;
 }
@@ -2894,7 +2947,7 @@ void LivestreamLevelerEditor::timerCallback()
     // One-knob mode follows the APVTS param. Detect changes (e.g. the
     // host restored a session in the other mode, or the user toggled
     // via automation) and re-apply visibility.
-    const bool oneKnobNow = proc.apvts.getRawParameterValue ("oneKnobMode")->load() > 0.5f;
+    const bool oneKnobNow = readUiBoolParam (proc.apvts, "oneKnobMode", true);
     if (oneKnobNow != currentOneKnobMode)
         applyOneKnobMode (oneKnobNow);
 
@@ -2933,18 +2986,18 @@ void LivestreamLevelerEditor::timerCallback()
     const float lvl = proc.getLevelerGrDb();
     const float vb  = proc.getDialogBiasDb();
     const float lim = proc.getLimiterGrDb();
-    const float tg  = proc.apvts.getRawParameterValue ("target")   ->load();
-    const float gt  = proc.apvts.getRawParameterValue ("floor")     ->load();
+    const float tg  = readUiParamValue (proc.apvts, "target", -14.0f, -32.0f,  -8.0f);
+    const float gt  = readUiParamValue (proc.apvts, "floor",  -55.0f, -60.0f, -20.0f);
     // Boost / cut zones on the LUFS meter mirror the AGC's actual reach.
     // The processor derives these from agcRange (×1.5 boost, ×2.4 cut as
     // of v0.4.2); re-derive them here with the same scaling so the visible
     // zones expand and contract as the Range knob moves. Cut stays signed
     // negative — the paint code uses (centerY − mc·pixPerDb) and
     // expects mc < 0 to walk downward.
-    const float ar  = proc.apvts.getRawParameterValue ("agcRange") ->load();
+    const float ar  = readUiParamValue (proc.apvts, "agcRange", 10.0f, 0.0f, 10.0f);
     const float mb  =  ar * 1.5f;
     const float mc  = -ar * 2.4f;
-    const float dbk = proc.apvts.getRawParameterValue ("dialogBias")->load();
+    const float dbk = readUiParamValue (proc.apvts, "dialogBias", 7.0f, 0.0f, 10.0f);
     const bool  ga  = proc.isGateActive();
 
     // Peak-hold ballistics: instant attack, 1.5s hold, 12 dB/s decay.
@@ -3109,7 +3162,7 @@ void LivestreamLevelerEditor::timerCallback()
         // user can see at a glance the knob isn't currently driving
         // anything. Inner-disc motion glow stays bright (still shows
         // real AGC motion regardless of what's setting attack/release).
-        const bool riderOn = proc.apvts.getRawParameterValue ("vocalRider")->load() > 0.5f;
+        const bool riderOn = readUiBoolParam (proc.apvts, "vocalRider", false);
         if (riderOn != currentSpeedDimOuter)
         {
             currentSpeedDimOuter = riderOn;
@@ -3156,7 +3209,7 @@ void LivestreamLevelerEditor::timerCallback()
     // and host automation update the pill's render state.
     if (variModeButton)
     {
-        const int tm = (int) proc.apvts.getRawParameterValue ("variMode")->load();
+        const int tm = readUiChoiceParam (proc.apvts, "variMode", 0, 2);
         if (tm != currentVariMode)
         {
             currentVariMode = tm;
@@ -3227,7 +3280,7 @@ void LivestreamLevelerEditor::timerCallback()
     // alone instead of duplicating across two knobs.
     {
         const float lvlGr       = proc.getLevelerGrDb();   // +cut, -boost
-        const float pullSetting = proc.apvts.getRawParameterValue ("pull")->load();
+        const float pullSetting = readUiParamValue (proc.apvts, "pull", 7.0f, 0.0f, 10.0f);
         constexpr float kMaxBoostDb = 15.0f;   // ar*1.5 at ar=10
         constexpr float kMaxCutDb   = 24.0f;   // ar*2.4 at ar=10
 
