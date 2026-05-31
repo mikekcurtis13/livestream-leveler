@@ -254,6 +254,43 @@ PUBLIC
 
 add_test(NAME StreamLevelerTests COMMAND StreamLevelerTests)
 
+# ── Offline render helper ─────────────────────────────────────────────────
+# Manual fixture renderer for long-form stress audio. This is intentionally
+# not a CTest target; it writes processed WAVs through the full processor path.
+juce_add_console_app(StreamLevelerRender
+    PRODUCT_NAME "stream-leveler-render"
+)
+
+target_sources(StreamLevelerRender PRIVATE
+    tests/StreamLevelerRender.cpp
+    source/PluginProcessor.cpp
+    source/OscBridge.cpp
+)
+
+target_include_directories(StreamLevelerRender PRIVATE source)
+
+target_compile_definitions(StreamLevelerRender PRIVATE
+    JUCE_USE_CURL=0
+    JUCE_WEB_BROWSER=0
+    STREAM_LEVELER_ENABLE_BETA_EXPIRY=${STREAM_LEVELER_ENABLE_BETA_EXPIRY_VALUE}
+    STREAM_LEVELER_PROCESSOR_TEST=1
+    JucePlugin_Name="Livestream Leveler"
+    _USE_MATH_DEFINES
+)
+
+target_link_libraries(StreamLevelerRender PRIVATE
+    juce::juce_core
+    juce::juce_cryptography
+    juce::juce_audio_basics
+    juce::juce_audio_formats
+    juce::juce_audio_processors
+    juce::juce_dsp
+    juce::juce_osc
+PUBLIC
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_warning_flags
+)
+
 # ── Local performance benchmark ──────────────────────────────────────────────
 # Not a CTest target: run manually when checking DSP cost, e.g.
 #   cmake --build build --target StreamLevelerBench --parallel
