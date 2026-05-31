@@ -687,6 +687,64 @@ namespace
 
             mkc::dsp::TruePeakLimiter::Params params;
             params.ceilingDb = -1.0f;
+            limiter.setParams (params);
+
+            juce::AudioBuffer<float> buffer (2, kBlockSize);
+            buffer.clear();
+            for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+                for (int n = 0; n < buffer.getNumSamples(); ++n)
+                    buffer.setSample (ch, n, 0.01f);
+
+            const float gr = limiter.process (buffer);
+            CHECK_LT (gr, 1.0e-6f);
+            CHECK_GT (maxAbsSample (buffer), 0.009f);
+        }
+
+        {
+            mkc::dsp::TruePeakLimiter limiter;
+            limiter.prepare (kSampleRate, 2, kBlockSize);
+
+            mkc::dsp::TruePeakLimiter::Params params;
+            params.ceilingDb = -1.0f;
+            params.releaseMs = 25.0f;
+            params.lookaheadMs = 1.0f;
+            limiter.setParams (params);
+
+            juce::AudioBuffer<float> buffer (2, kBlockSize);
+            float maxPeak = 0.0f;
+            float maxGr = 0.0f;
+            const int pulsePeriodSamples = (int) (kSampleRate / 2.0);
+
+            for (int block = 0; block < 96; ++block)
+            {
+                buffer.clear();
+
+                for (int n = 0; n < kBlockSize; ++n)
+                {
+                    const int absoluteSample = block * kBlockSize + n;
+                    const int phase = absoluteSample % pulsePeriodSamples;
+                    if (phase < 800)
+                    {
+                        buffer.setSample (0, n, 0.80f);
+                        buffer.setSample (1, n, -0.80f);
+                    }
+                }
+
+                maxGr = std::max (maxGr, limiter.process (buffer));
+                CHECK (allSamplesFinite (buffer));
+                maxPeak = std::max (maxPeak, maxAbsSample (buffer));
+            }
+
+            CHECK_GT (maxGr, 0.1f);
+            CHECK_LE (maxPeak, dbToGain (params.ceilingDb) * 1.02f);
+        }
+
+        {
+            mkc::dsp::TruePeakLimiter limiter;
+            limiter.prepare (kSampleRate, 2, kBlockSize);
+
+            mkc::dsp::TruePeakLimiter::Params params;
+            params.ceilingDb = -1.0f;
             params.releaseMs = 25.0f;
             params.lookaheadMs = 1.0f;
             limiter.setParams (params);

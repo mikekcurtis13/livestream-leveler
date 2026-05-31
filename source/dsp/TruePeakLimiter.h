@@ -42,14 +42,28 @@ public:
         os->initProcessing ((size_t) std::max (1, maxBlockSize));
         os->reset();
 
+        postOs = std::make_unique<juce::dsp::Oversampling<float>>(
+                     (size_t) nch,
+                     2u,
+                     juce::dsp::Oversampling<float>::filterHalfBandFIREquiripple,
+                     true,
+                     true);
+        postOs->initProcessing ((size_t) std::max (1, maxBlockSize));
+        postOs->reset();
+        postScratch.setSize (nch, std::max (1, maxBlockSize));
+        postScratch.clear();
+
         osFactor = 4;
         configureLookaheadState();
+        startupSafetySamplesRemaining = computeStartupSafetySamples();
         updateReleaseCoef();
     }
 
     void reset()
     {
         if (os) os->reset();
+        if (postOs) postOs->reset();
+        postScratch.clear();
         osDelay.clear();
         delayWritePos = 0;
         std::fill (reqGainBuffer.begin(), reqGainBuffer.end(), 1.0f);
@@ -57,6 +71,7 @@ public:
         currentMinReqGain = 1.0f;
         currentMinReqGainPos = 0;
         envelope = 1.0f;
+        startupSafetySamplesRemaining = computeStartupSafetySamples();
     }
 
     void setParams (const Params& p)
@@ -155,10 +170,89 @@ public:
         }
 
         os->processSamplesDown (bbBlock);
+        const float postGain = applyPostDownsampleSafetyTrim (buffer);
+        if (postGain < 1.0f)
+        {
+            const float grDb = -20.0f * std::log10 (std::max (postGain, 1.0e-6f));
+            if (grDb > maxGrDb) maxGrDb = grDb;
+        }
+
+        const float startupGain = applyStartupSafetyTrim (buffer);
+        if (startupGain < 1.0f)
+        {
+            const float grDb = -20.0f * std::log10 (std::max (startupGain, 1.0e-6f));
+            if (grDb > maxGrDb) maxGrDb = grDb;
+        }
+
         return maxGrDb;
     }
 
 private:
+    float applyStartupSafetyTrim (juce::AudioBuffer<float>& buffer) noexcept
+    {
+        const int n = buffer.getNumSamples();
+        const int count = std::min (n, startupSafetySamplesRemaining);
+        if (count <= 0)
+            return 1.0f;
+
+        startupSafetySamplesRemaining -= count;
+
+        float peak = 0.0f;
+        for (int ch = 0; ch < nch; ++ch)
+            for (int i = 0; i < count; ++i)
+                peak = std::max (peak, std::abs (buffer.getSample (ch, i)));
+
+        const float loudStartupThreshold = std::exp (0.11512925465f * (params.ceilingDb - 6.0f));
+        if (peak < loudStartupThreshold)
+            return 1.0f;
+
+        // The first oversampled block starts from silence, so pathological
+        // step-like transients can reconstruct higher than the steady-state
+        // post meter predicts. Give only loud cold starts a short cushion.
+        constexpr float kStartupSafetyGain = 0.79432823472f; // -2 dB
+        for (int ch = 0; ch < nch; ++ch)
+            buffer.applyGain (ch, 0, count, kStartupSafetyGain);
+
+        return kStartupSafetyGain;
+    }
+
+    float applyPostDownsampleSafetyTrim (juce::AudioBuffer<float>& buffer) noexcept
+    {
+        if (postOs == nullptr || postScratch.getNumChannels() != nch)
+            return 1.0f;
+
+        const int n = buffer.getNumSamples();
+        if (n <= 0 || postScratch.getNumSamples() < n)
+            return 1.0f;
+
+        for (int ch = 0; ch < nch; ++ch)
+            postScratch.copyFrom (ch, 0, buffer, ch, 0, n);
+
+        juce::dsp::AudioBlock<float> scratchBlock (postScratch);
+        auto activeBlock = scratchBlock.getSubBlock (0, (size_t) n);
+        auto osBlock = postOs->processSamplesUp (activeBlock);
+
+        float peak = 0.0f;
+        const int osN = (int) osBlock.getNumSamples();
+        for (int i = 0; i < osN; ++i)
+            for (int ch = 0; ch < nch; ++ch)
+                peak = std::max (peak, std::abs (osBlock.getSample (ch, i)));
+
+        // External true-peak meters can still see a little reconstruction
+        // energy after the main oversampled limiter has downsampled back to
+        // the project rate. Keep this final measurement trim conservative so
+        // rendered files land below the requested ceiling.
+        constexpr float kPostSafetyMarginDb = 0.25f;
+        const float ceiling = std::exp (0.11512925465f
+                                        * (params.ceilingDb - kPostSafetyMarginDb));
+        if (peak <= ceiling)
+            return 1.0f;
+
+        const float gain = ceiling / std::max (peak, 1.0e-12f);
+        buffer.applyGain (gain);
+        return gain;
+    }
+
     static float finiteOr (float value, float fallback) noexcept
     {
         return std::isfinite (value) ? value : fallback;
@@ -172,6 +266,11 @@ private:
     int computeLookaheadOsSamples() const noexcept
     {
         return std::max (1, (int) std::ceil (getOversampledRate() * params.lookaheadMs * 1.0e-3));
+    }
+
+    int computeStartupSafetySamples() const noexcept
+    {
+        return std::max (1, (int) std::ceil (sr * 0.5));
     }
 
     void updateReleaseCoef() noexcept
@@ -217,10 +316,13 @@ private:
     int    gainWritePos {0};
     int    currentMinReqGainPos {0};
     int    baseLatency {0};
+    int    startupSafetySamplesRemaining {0};
 
     Params params;
     std::unique_ptr<juce::dsp::Oversampling<float>> os;
+    std::unique_ptr<juce::dsp::Oversampling<float>> postOs;
     juce::AudioBuffer<float> osDelay;
+    juce::AudioBuffer<float> postScratch;
     std::vector<float>       reqGainBuffer;
 
     float envelope {1.0f};
