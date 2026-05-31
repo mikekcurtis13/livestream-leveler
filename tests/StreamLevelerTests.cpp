@@ -2240,6 +2240,30 @@ namespace
         }
     }
 
+    void testProcessorHandlesHostilePrepareBlockSizes()
+    {
+        const int prepareBlockSizes[] { -1024, -1, 0, 1, 7, 64 };
+        juce::MidiBuffer midi;
+
+        for (int prepareBlockSize : prepareBlockSizes)
+        {
+            LivestreamLevelerProcessor processor;
+            processor.prepareToPlay (kSampleRate, prepareBlockSize);
+
+            juce::AudioBuffer<float> buffer (2, 2048);
+            double phase = 0.0;
+            fillSine (buffer, phase, 997.0, 0.25f);
+
+            processor.processBlock (buffer, midi);
+
+            CHECK (allSamplesFinite (buffer));
+            CHECK_LE (maxAbsSample (buffer), 64.0f);
+            CHECK (std::isfinite (processor.getOutputPeakDb()));
+            CHECK (std::isfinite (processor.getLevelerGrDb()));
+            CHECK (std::isfinite (processor.getLimiterGrDb()));
+        }
+    }
+
     void testProcessorRejectsMalformedState()
     {
         LivestreamLevelerProcessor processor;
@@ -2739,6 +2763,7 @@ int main()
     testDspPrepareHandlesHostileHostInputs();
     testDspHandlesVariableBlockSizes();
     testProcessorHandlesHostileBlocks();
+    testProcessorHandlesHostilePrepareBlockSizes();
     testProcessorRejectsMalformedState();
     testProcessorClampsRestoredParameterState();
     testProcessorParameterIdsAreCurrent();

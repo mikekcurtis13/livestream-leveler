@@ -534,11 +534,14 @@ LivestreamLevelerProcessor::createLayout()
 
 void LivestreamLevelerProcessor::prepareToPlay (double sampleRate, int blockSize)
 {
+    constexpr int kMinProcessingBlockSize = 64;
+    const int safeBlockSize = std::max (kMinProcessingBlockSize, blockSize);
+
     leveler.prepare (sampleRate, 2);
     flatness.prepare (sampleRate);
     vari   .prepare (sampleRate, 2);
     variSat.prepare (sampleRate, 2);
-    limiter.prepare (sampleRate, 2, blockSize);
+    limiter.prepare (sampleRate, 2, safeBlockSize);
 
     // Reset detector so a fresh playback session doesn't open with a
     // stale "quiet" baseline triggering a surge on first block.
@@ -554,7 +557,7 @@ void LivestreamLevelerProcessor::prepareToPlay (double sampleRate, int blockSize
     dryDelayBuf.setSize (2, dryDelayLength);
     dryDelayBuf.clear();
     dryDelayPos = 0;
-    dryScratch.setSize (2, std::max (1, blockSize));
+    dryScratch.setSize (2, safeBlockSize);
     dryScratch.clear();
     bypassRamp = 0.0f;   // start in dry/passthrough until the chain settles
 
