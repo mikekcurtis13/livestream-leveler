@@ -245,7 +245,7 @@ add_test(NAME StreamLevelerTests COMMAND StreamLevelerTests)
 # ── Local performance benchmark ──────────────────────────────────────────────
 # Not a CTest target: run manually when checking DSP cost, e.g.
 #   cmake --build build --target StreamLevelerBench --parallel
-#   build/StreamLevelerBench_artefacts/Release/stream-leveler-bench
+#   build/StreamLevelerBench_artefacts/Release/StreamLevelerBench
 juce_add_console_app(StreamLevelerBench
     PRODUCT_NAME "stream-leveler-bench"
 )

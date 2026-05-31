@@ -227,6 +227,94 @@ namespace
         }
     }
 
+    void fillDenseChorusLike (juce::AudioBuffer<float>& buffer,
+                              double& sampleClock,
+                              std::uint32_t& noiseState,
+                              float gain)
+    {
+        constexpr int beatSamples = (int) (kSampleRate * 0.500);
+
+        for (int n = 0; n < buffer.getNumSamples(); ++n)
+        {
+            const double t = sampleClock / kSampleRate;
+            const int pos = ((int) sampleClock) % beatSamples;
+
+            const float pulse = 0.78f + 0.22f * (float) std::pow (
+                0.5 + 0.5 * std::sin (2.0 * kPi * 2.0 * t), 2.0);
+            const float bass = 0.42f * (float) std::sin (2.0 * kPi * 55.0 * t)
+                             + 0.18f * (float) std::sin (2.0 * kPi * 110.0 * t);
+            const float chordL = 0.24f * (float) std::sin (2.0 * kPi * 220.0 * t)
+                               + 0.20f * (float) std::sin (2.0 * kPi * 330.0 * t)
+                               + 0.16f * (float) std::sin (2.0 * kPi * 554.0 * t)
+                               + 0.12f * (float) std::sin (2.0 * kPi * 880.0 * t)
+                               + 0.08f * (float) std::sin (2.0 * kPi * 1760.0 * t);
+            const float chordR = 0.22f * (float) std::sin (2.0 * kPi * 221.5 * t + 0.3)
+                               + 0.18f * (float) std::sin (2.0 * kPi * 333.0 * t + 0.2)
+                               + 0.16f * (float) std::sin (2.0 * kPi * 557.0 * t + 0.5)
+                               + 0.10f * (float) std::sin (2.0 * kPi * 884.0 * t + 0.1)
+                               + 0.08f * (float) std::sin (2.0 * kPi * 1768.0 * t + 0.4);
+
+            float kick = 0.0f;
+            if (pos < (int) (kSampleRate * 0.070))
+            {
+                const float kt = (float) pos / (float) kSampleRate;
+                kick = 0.85f * std::sin (2.0f * (float) kPi * 58.0f * kt)
+                     * std::exp (-kt / 0.030f);
+            }
+
+            float snare = 0.0f;
+            const int snarePos = pos - (int) (kSampleRate * 0.250);
+            if (snarePos >= 0 && snarePos < (int) (kSampleRate * 0.050))
+                snare = 0.30f * nextNoiseSample (noiseState)
+                      * std::exp ((float) -snarePos / (float) (kSampleRate * 0.011));
+
+            const float hat = 0.035f * nextNoiseSample (noiseState);
+            buffer.setSample (0, n, gain * (bass + pulse * chordL + kick + snare + hat));
+            buffer.setSample (1, n, gain * (0.92f * bass + pulse * chordR + 0.95f * kick + snare - hat));
+            sampleClock += 1.0;
+        }
+    }
+
+    void fillSparseVerseLike (juce::AudioBuffer<float>& buffer,
+                              double& sampleClock,
+                              std::uint32_t& noiseState,
+                              float gain)
+    {
+        constexpr int beatSamples = (int) (kSampleRate * 0.500);
+
+        for (int n = 0; n < buffer.getNumSamples(); ++n)
+        {
+            const double t = sampleClock / kSampleRate;
+            const int pos = ((int) sampleClock) % beatSamples;
+
+            const float bass = 0.24f * (float) std::sin (2.0 * kPi * 55.0 * t);
+            const int pluckPos = pos % (int) (kSampleRate * 0.250);
+            const float pluckEnv = std::exp ((float) -pluckPos / (float) (kSampleRate * 0.040));
+            const float pluckGate = (pluckPos < (int) (kSampleRate * 0.120)) ? 1.0f : 0.0f;
+            const float chordL = pluckGate * pluckEnv
+                               * (0.22f * (float) std::sin (2.0 * kPi * 330.0 * t)
+                                  + 0.16f * (float) std::sin (2.0 * kPi * 660.0 * t)
+                                  + 0.10f * (float) std::sin (2.0 * kPi * 990.0 * t));
+            const float chordR = pluckGate * pluckEnv
+                               * (0.20f * (float) std::sin (2.0 * kPi * 333.0 * t + 0.2)
+                                  + 0.14f * (float) std::sin (2.0 * kPi * 666.0 * t + 0.4)
+                                  + 0.10f * (float) std::sin (2.0 * kPi * 999.0 * t + 0.1));
+
+            float kick = 0.0f;
+            if (pos < (int) (kSampleRate * 0.060))
+            {
+                const float kt = (float) pos / (float) kSampleRate;
+                kick = 0.32f * std::sin (2.0f * (float) kPi * 58.0f * kt)
+                     * std::exp (-kt / 0.035f);
+            }
+
+            const float air = 0.012f * nextNoiseSample (noiseState);
+            buffer.setSample (0, n, gain * (bass + chordL + kick + air));
+            buffer.setSample (1, n, gain * (0.92f * bass + chordR + 0.9f * kick - air));
+            sampleClock += 1.0;
+        }
+    }
+
     float maxAbsSample (const juce::AudioBuffer<float>& buffer)
     {
         float maxAbs = 0.0f;
@@ -862,6 +950,99 @@ namespace
         CHECK (! sawApplauseHold);
         CHECK (! agc.getDiagnostics().dialogSectionActive);
         CHECK_GT (std::abs (postGrooveGrDb - preGrooveGrDb), 0.25f);
+    }
+
+    void testAgcDenseMusicBelowTargetGetsUsefulLift()
+    {
+        struct MusicResult
+        {
+            float boostDb = 0.0f;
+            mkc::dsp::AgcLoop::Diagnostics diagnostics;
+        };
+
+        enum class MusicTexture
+        {
+            denseChorus,
+            sparseVerse,
+            sustainedBed
+        };
+
+        auto runMusic = [] (MusicTexture texture)
+        {
+            mkc::dsp::AgcLoop agc;
+            agc.prepare (kSampleRate, 2);
+
+            auto params = defaultAgcParams();
+            params.targetLufs = -14.0f;
+            params.attackMs = 80.0f;
+            params.releaseMs = 250.0f;
+            params.depth = 0.7f;
+            params.maxBoostDb = 15.0f;
+            params.maxCutDb = 24.0f;
+            params.gateLufs = -80.0f;
+            params.dialogBias = 0.0f;
+            agc.setParams (params);
+
+            juce::AudioBuffer<float> buffer (2, kBlockSize);
+            double phase = 0.0;
+            std::uint32_t noiseState = 0xdecafbadu;
+            float grDb = 0.0f;
+            constexpr int totalBlocks = (int) (kSampleRate * 8.0 / kBlockSize);
+
+            for (int block = 0; block < totalBlocks; ++block)
+            {
+                if (texture == MusicTexture::denseChorus)
+                {
+                    fillDenseChorusLike (buffer, phase, noiseState, dbToGain (-15.0f));
+                    agc.setSpectralFlatness (0.08f);
+                }
+                else if (texture == MusicTexture::sparseVerse)
+                {
+                    fillSparseVerseLike (buffer, phase, noiseState, dbToGain (-15.0f));
+                    agc.setSpectralFlatness (0.04f);
+                }
+                else
+                {
+                    fillSine (buffer, phase, 440.0, dbToGain (-30.0f));
+                    agc.setSpectralFlatness (0.01f);
+                }
+
+                grDb = processAgcBlock (agc, buffer);
+            }
+
+            CHECK (! agc.getDiagnostics().dialogSectionActive);
+            return MusicResult { -grDb, agc.getDiagnostics() };
+        };
+
+        const auto dense = runMusic (MusicTexture::denseChorus);
+        const auto sparse = runMusic (MusicTexture::sparseVerse);
+        const auto bed = runMusic (MusicTexture::sustainedBed);
+
+        if (std::getenv ("STREAM_LEVELER_PRINT_AUDIO_METRICS") != nullptr)
+        {
+            auto printMusic = [] (const char* label, const MusicResult& result)
+            {
+                std::cout << label
+                          << " boostDb=" << result.boostDb
+                          << " mod=" << result.diagnostics.modulationIndex
+                          << " speechFrac=" << result.diagnostics.speechFrac
+                          << " center=" << result.diagnostics.centerDominance
+                          << " voiceScore=" << result.diagnostics.voiceScore
+                          << " presence=" << result.diagnostics.presence
+                          << " sparseness=" << result.diagnostics.sparseness
+                          << '\n';
+            };
+
+            printMusic ("Dense chorus synthetic", dense);
+            printMusic ("Sparse verse synthetic", sparse);
+            printMusic ("Sustained bed synthetic", bed);
+        }
+
+        CHECK_GT (dense.boostDb, 3.0f);
+        CHECK_LT (sparse.boostDb, dense.boostDb - 0.75f);
+        CHECK_LT (bed.boostDb, 2.0f);
+        CHECK_GT (dense.boostDb, bed.boostDb + 1.5f);
+        CHECK_GT (sparse.boostDb, bed.boostDb + 0.2f);
     }
 
     void testAgcSectionGapFreezesGainRide()
@@ -1700,7 +1881,8 @@ namespace
     AudioWindowMetrics processAudioWindow (juce::AudioFormatReader& reader,
                                        double processStartSec,
                                        double measureStartSec,
-                                       double measureEndSec)
+                                       double measureEndSec,
+                                       float inputTrimDb = 0.0f)
     {
         mkc::dsp::AgcLoop agc;
         mkc::dsp::SpectralFlatness flatness;
@@ -1725,6 +1907,8 @@ namespace
             reader.read (&buffer, 0, todo, pos, true, true);
             if (reader.numChannels == 1)
                 buffer.copyFrom (1, 0, buffer, 0, 0, todo);
+            if (inputTrimDb != 0.0f)
+                buffer.applyGain (0, todo, dbToGain (inputTrimDb));
 
             float* io[2] = { buffer.getWritePointer (0), buffer.getWritePointer (1) };
             agc.setSpectralFlatness (flatness.process (io, todo));
@@ -1888,14 +2072,57 @@ namespace
         CHECK_LT (prayer.gateFraction, 0.10);
         CHECK_LT (prayer.spectralCollapseFraction, 0.05);
 
-        const auto chorus = processAudioWindow (*reader, 9.0 * 60.0, 11.0 * 60.0, 11.0 * 60.0 + 20.0);
-        printAudioWindowMetrics ("Mosaic chorus", chorus);
+        const auto verse = processAudioWindow (*reader, 8.0 * 60.0 + 45.0, 9.0 * 60.0 + 1.0, 9.0 * 60.0 + 34.0);
+        printAudioWindowMetrics ("Mosaic verse", verse);
+        CHECK (verse.measuredBlocks > 0);
+        CHECK_LT (verse.avgVoiceScore, 0.35);
+        CHECK_LT (verse.dialogSectionFraction, 0.25);
+        CHECK_LT (verse.gateFraction, 0.05);
+        CHECK_LT (verse.spectralCollapseFraction, 0.05);
+
+        const auto chorus = processAudioWindow (*reader, 9.0 * 60.0 + 1.0, 9.0 * 60.0 + 34.0, 10.0 * 60.0 + 5.0);
+        printAudioWindowMetrics ("Mosaic chorus 9:34", chorus);
         CHECK (chorus.measuredBlocks > 0);
         CHECK_LT (chorus.avgBiasDb, 2.0);
         CHECK_LT (chorus.avgVoiceScore, 0.35);
         CHECK_LT (chorus.dialogSectionFraction, 0.25);
         CHECK_LT (chorus.gateFraction, 0.05);
         CHECK_LT (chorus.spectralCollapseFraction, 0.05);
+
+        const auto loweredVerse = processAudioWindow (*reader, 8.0 * 60.0 + 45.0,
+                                                      9.0 * 60.0 + 1.0,
+                                                      9.0 * 60.0 + 34.0,
+                                                      -6.0f);
+        printAudioWindowMetrics ("Mosaic verse -6 dB trim", loweredVerse);
+        CHECK (loweredVerse.measuredBlocks > 0);
+        CHECK_LT (loweredVerse.avgVoiceScore, 0.35);
+        CHECK_LT (loweredVerse.dialogSectionFraction, 0.25);
+        CHECK_LT (loweredVerse.gateFraction, 0.05);
+        CHECK_LT (loweredVerse.spectralCollapseFraction, 0.05);
+
+        const auto loweredChorus = processAudioWindow (*reader, 9.0 * 60.0 + 1.0,
+                                                       9.0 * 60.0 + 34.0,
+                                                       10.0 * 60.0 + 5.0,
+                                                       -6.0f);
+        printAudioWindowMetrics ("Mosaic chorus 9:34 -6 dB trim", loweredChorus);
+        CHECK (loweredChorus.measuredBlocks > 0);
+        CHECK_LT (loweredChorus.avgGrDb, -2.5);
+        CHECK_LT (loweredChorus.avgGrDb, loweredVerse.avgGrDb - 0.40);
+        CHECK_LT (loweredChorus.avgVoiceScore, 0.35);
+        CHECK_LT (loweredChorus.dialogSectionFraction, 0.25);
+        CHECK_LT (loweredChorus.gateFraction, 0.05);
+        CHECK_LT (loweredChorus.spectralCollapseFraction, 0.05);
+
+        const auto bridgeChorus = processAudioWindow (*reader, 16.0 * 60.0 + 30.0,
+                                                      17.0 * 60.0 + 8.0,
+                                                      18.0 * 60.0 + 58.0);
+        printAudioWindowMetrics ("Mosaic bridge-to-chorus 17:08", bridgeChorus);
+        CHECK (bridgeChorus.measuredBlocks > 0);
+        CHECK_LT (bridgeChorus.avgBiasDb, 2.0);
+        CHECK_LT (bridgeChorus.avgVoiceScore, 0.35);
+        CHECK_LT (bridgeChorus.dialogSectionFraction, 0.25);
+        CHECK_LT (bridgeChorus.gateFraction, 0.05);
+        CHECK_LT (bridgeChorus.spectralCollapseFraction, 0.05);
 
         const auto sermon = processAudioWindow (*reader, 26.0 * 60.0 + 35.0, 28.0 * 60.0, 30.0 * 60.0 + 50.0);
         printAudioWindowMetrics ("Mosaic sermon", sermon);
@@ -2002,6 +2229,7 @@ int main()
     testAgcApplauseHoldsDialogScore();
     testAgcLavClapTrainDoesNotDragGainRide();
     testAgcKickSnareGrooveDoesNotActLikeApplause();
+    testAgcDenseMusicBelowTargetGetsUsefulLift();
     testAgcSectionGapFreezesGainRide();
     testAgcDialogBiasZeroLeavesNoTail();
     testAgcGateAndCollapseFreezeGainRide();

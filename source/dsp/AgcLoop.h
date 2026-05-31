@@ -505,20 +505,23 @@ private:
         if (inSectionGap || (applauseCandidateActive && dialogSectionActive))
             return;
 
-        // Bed-aware depth: when audio sits well below target AND any
-        // bed signal is present, scale depth down so quiet musical
-        // beds aren't slammed to target. Three OR'd indicators:
+        // Bed-aware depth: when audio sits well below target AND a
+        // bed-like signal is present, scale depth down so quiet musical
+        // beds aren't slammed to target. Three cues feed the detector:
         //
-        //   1. (1 - scoreEnv)  — no voice detected
-        //   2. (1 - centerGate) — stereo content alongside (dialog-on-bed)
-        //   3. (1 - crestFactor) — sustained low-crest content (pads)
+        //   1. low-density/low-crest content (pads, sustained beds)
+        //   2. no-voice + low-density content (instrumental bed)
+        //   3. stereo width while voice is present, or while low-density
+        //      content is present (dialog-on-bed or wide pad)
         //
         // crestFactor ramps 0→1 over 5→9 dB. Pads run ~3-6 dB, voice
         // 10-14 dB, music 8-11 dB. So crest catches a pad alone even
         // when it's stereo (centerGate may be 0) or even mono (S=0).
+        // Dense full-band music can be low because Input Trim was pulled
+        // down; absence of voice alone must not make it a bed.
         //
-        //   bedness = deficitFactor × max(...)
-        //   effDepth = depth * (1 - 0.85 * bedness)
+        //   bedness = deficitFactor × max(cues)
+        //   effDepth = depth * (1 - bednessCoef * bedness)
         constexpr float crestBedLow  = 5.0f;   // below: clearly pad-like
         constexpr float crestBedHigh = 9.0f;   // above: dynamic enough not to be a bed
         const float detPeakDb  = dbFromPeak (detPeakLin);
@@ -531,10 +534,13 @@ private:
         // need to leave it under target rather than chase to it.
         const float deficitDb     = effTarget - lufs;
         const float deficitFactor = normalise01 (deficitDb, 1.0f, 13.0f);
+        const float lowDensityCue = 1.0f - crestFactor;
+        const float noVoiceBedCue = (1.0f - scoreEnv) * lowDensityCue;
+        const float stereoBedCue  = (1.0f - centerGate) * std::max (scoreEnv, lowDensityCue);
         const float bedness       = deficitFactor
-                                    * std::max ({ 1.0f - scoreEnv,
-                                                  1.0f - centerGate,
-                                                  1.0f - crestFactor });
+                                    * std::max ({ lowDensityCue,
+                                                  noVoiceBedCue,
+                                                  stereoBedCue });
 
         // Dialog ride: in a confirmed dialog section with voice
         // sounding right now, pull at FULL depth toward effTarget
@@ -595,17 +601,34 @@ private:
         // — bedness alone wasn't aggressive enough on the
         // chorus-vs-verse contrast.
         //
-        // Engages between 8 and 14 LU below target; up to 70 %
-        // additional depth reduction at full saturation. Composes
-        // multiplicatively with the comfort-band above (and with
-        // bedness upstream).
+        // Engages between 8 and 14 LU below target; up to 55 %
+        // additional depth reduction at full saturation for generic
+        // quiet music. Sparse, transient, center-weighted music
+        // (plucks/verse groove: higher modulation without a confirmed
+        // dialog section) can extend that toward 95 % so verses don't get
+        // pulled up as hard as dense choruses. A lighter sparse-only brake
+        // starts earlier, covering the real "Input Trim pulled the song
+        // 6 dB low" case where the chorus should recover but the verse
+        // should still sit back. Composes multiplicatively with the
+        // comfort-band above (and with bedness upstream).
         constexpr float musicQuietStartDb    = 8.0f;
         constexpr float musicQuietFullDb     = 14.0f;
-        constexpr float musicQuietMaxReduce  = 0.7f;
+        constexpr float musicQuietMaxReduce  = 0.55f;
+        constexpr float sparseMusicExtraReduce = 0.40f;
         const float musicQuietDeficit = effTarget - lufs;
         const float musicQuietT = normalise01 (musicQuietDeficit,
                                                musicQuietStartDb,
                                                musicQuietFullDb);
+        const float sparseMusicModCue = normalise01 (modAvg, 0.20f, 0.34f);
+        const float sparseMusicBandCue = 1.0f - normalise01 (diagnostics.speechFrac, 0.58f, 0.78f);
+        const float sparseMusicCenterCue = normalise01 (centerGate, 0.90f, 0.97f);
+        const float sparseMusicCue = sparseMusicBandCue
+                                     * std::clamp (0.65f * sparseMusicModCue
+                                                   + 0.35f * sparseMusicCenterCue,
+                                                   0.0f,
+                                                   1.0f);
+        constexpr float sparseMusicEarlyMaxReduce = 0.60f;
+        const float sparseMusicEarlyT = normalise01 (musicQuietDeficit, 1.0f, 7.0f);
         // Gate on dialogSectionActive directly (v0.5.6): when in a
         // confirmed dialog section, music-quiet is fully off. The
         // dialog state machine has 20 s release through inter-phrase
@@ -616,11 +639,18 @@ private:
         const float musicQuietGate = dialogSectionActive
                                      ? 0.0f
                                      : (1.0f - scoreEnv);
-        const float musicQuietReduction = musicQuietGate * musicQuietT * musicQuietMaxReduce;
+        const float musicQuietReduction = musicQuietGate * musicQuietT
+                                        * (musicQuietMaxReduce
+                                           + sparseMusicExtraReduce * sparseMusicCue);
+        const float sparseMusicEarlyReduction = musicQuietGate
+                                              * sparseMusicEarlyT
+                                              * sparseMusicEarlyMaxReduce
+                                              * sparseMusicCue;
 
         const float effDepthFinal = effDepth
                                   * (1.0f - comfortReduction)
-                                  * (1.0f - musicQuietReduction);
+                                  * (1.0f - musicQuietReduction)
+                                  * (1.0f - sparseMusicEarlyReduction);
 
         float gainTarget = (effTarget - lufs) * effDepthFinal;
 

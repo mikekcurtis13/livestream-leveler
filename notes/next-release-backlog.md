@@ -97,7 +97,45 @@ tweaks over envelope-modulated drive.
 
 **Fix size:** no action planned.
 
-## 4. Other items rolled forward from v0.7.1 backlog
+## 4. AGC full-band music lift below target
+
+Observed in v0.8.6 during Reaper validation: a big chorus was
+intentionally trimmed down until the input was roughly 6-7 dB below
+Target LUFS, but the AGC only returned about +2.3 dB with Range at 10
+and Pull at 7. The result was still about 3 dB under target.
+
+This is likely the current music-preservation logic doing exactly what
+it was designed to do, but in the wrong case:
+- `musicQuietReduction` protects quiet music sections, beds, verses, and
+  breakdowns from being pulled all the way to target.
+- Dense full-band chorus material that is low only because Input Trim was
+  pulled down should recover more strongly.
+
+**Goal:** keep quiet-section preservation, but reduce or bypass that
+extra depth reduction for dense/full-program music. A chorus under target
+should not be treated the same as a pad bed or sparse verse.
+
+**Status:** addressed in the working tree. The `bedness` throttle now
+requires low-density/low-crest evidence instead of treating "no voice"
+alone as a bed, and the music-quiet reducer has an earlier sparse-music
+brake so a lowered verse stays behind a lowered chorus. Synthetic
+dense-chorus/sparse-verse/bed tests added; optional Mosaic golden now
+checks the 9:01 verse, 9:34 chorus, and 17:08 bridge-to-chorus anchors,
+including a `-6 dB` verse-vs-chorus trim comparison.
+
+**Implementation area:** `AgcLoop::updateGainRide()`, around the `bedness`,
+crest/density, and score-env gates.
+
+**Validation case:** Mosaic big chorus lowered with Input Trim so it hits
+6-7 dB below Target. Expected behavior is not necessarily pinning to
+target, but AGC should give back substantially more than +2.3 dB at
+Range 10 / Pull 7.
+
+**Fix size:** small-to-medium DSP tuning; needs listening pass against
+Mosaic chorus, Mosaic tender/quiet worship, TMM walk-ons, and presenter
+sections to avoid over-lifting genuinely quiet material.
+
+## 5. Other items rolled forward from v0.7.1 backlog
 
 These were not addressed in v0.7.2:
 
@@ -115,9 +153,11 @@ These were not addressed in v0.7.2:
    user who clicks that button.
 2. Windows standalone `.exe` build investigation — packaging/release
    clarity, but no DSP risk.
-3. DBIAS applause threshold tuning — opportunistic, only if beta
+3. AGC full-band music lift below target — useful DSP polish before
+   expanding AGC behavior further.
+4. DBIAS applause threshold tuning — opportunistic, only if beta
    recordings show a miss.
-4. Optional custom standalone settings panel — only if the stock JUCE
+5. Optional custom standalone settings panel — only if the stock JUCE
    settings UI remains confusing after Bluetooth MIDI is stable.
 
 mkc
