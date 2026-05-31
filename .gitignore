@@ -17,3 +17,6 @@ out/
 analysis/**/.venv/
 analysis/**/out/
 .streamleveler-keyserver/
+
+# Large generated AGC stress-test audio fixtures.
+STREAM_LEVELER_*_STRESS_AUDIO.wav
