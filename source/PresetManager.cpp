@@ -1,5 +1,7 @@
 #include "PresetManager.h"
 
+#include <cmath>
+
 namespace mkc
 {
     PresetManager::PresetManager (juce::AudioProcessorValueTreeState& a)
@@ -218,9 +220,18 @@ namespace mkc
                 continue;
             if (auto* p = apvts.getParameter (kv.first))
             {
-                const auto norm = p->convertTo0to1 (kv.second);
+                if (! std::isfinite (kv.second))
+                    continue;
+
+                const auto range = p->getNormalisableRange();
+                const auto value = range.snapToLegalValue (
+                    juce::jlimit (range.start, range.end, kv.second));
+                const auto norm = range.convertTo0to1 (value);
+                if (! std::isfinite (norm))
+                    continue;
+
                 p->beginChangeGesture();
-                p->setValueNotifyingHost (norm);
+                p->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, norm));
                 p->endChangeGesture();
             }
         }
@@ -244,6 +255,8 @@ namespace mkc
             if (id.isEmpty())
                 continue;
             const auto val = (float) child->getDoubleAttribute ("value");
+            if (! std::isfinite (val))
+                continue;
             out.add ({ id, val });
         }
         return ! out.isEmpty();
