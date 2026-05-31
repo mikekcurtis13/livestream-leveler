@@ -41,6 +41,9 @@ UninstallDisplayIcon={app}\Livestream Leveler.exe
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
+[Messages]
+FinishedLabel=Setup has finished installing [name] on your computer.%n%nStandalone opens with audio input muted to prevent feedback. Choose Options > Audio/MIDI Settings, then Unmute Input when routing is safe.
+
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 

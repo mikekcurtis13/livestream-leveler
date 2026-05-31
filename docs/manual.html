@@ -351,6 +351,7 @@
     <li><a href="#quickstart">Quick start</a>
       <ul>
         <li><a href="#one-knob">One Knob mode</a></li>
+        <li><a href="#live-preflight">Live preflight</a></li>
         <li><a href="#two-anchors">Two anchors</a></li>
       </ul>
     </li>
@@ -426,6 +427,18 @@
 <div class="callout sage">
   <p><strong>What's still adjustable in One Knob mode:</strong> Input Trim (the one knob), Bypass, and the Show-mode Lock. The Target and Floor markers on the LUFS bar are locked down so the underlying defaults stay defaults.</p>
 </div>
+
+<h3 id="live-preflight">Live preflight</h3>
+
+<p>Before the stream goes live:</p>
+
+<ol>
+  <li>Run Livestream Leveler as the standalone app for the lowest-variable live path, or host the AU/VST3 in the DAW/live-plugin rig you already trust.</li>
+  <li>In standalone, open <strong>Options → Audio/MIDI Settings</strong>, select the show interface, confirm the intended input/output channels, and unmute input only after routing is safe.</li>
+  <li>Play the loudest sustained program at show level — a chorus, walk-on track, video roll, or keynote stinger — and set <strong>Input Trim</strong> so the IN half of the LUFS bar sits on the coral TRGT line.</li>
+  <li>Have the presenter speak at show level. For board mixes with a separate stream send, place dialog around the sage DBIAS line; for muxed board+nats feeds, get the source close and let the AGC handle the last mile.</li>
+  <li>Turn on <strong>LOCK</strong> once the show is set. It keeps casual clicks from moving controls mid-stream while leaving the audio path running.</li>
+</ol>
 
 <h3 id="two-anchors">Two anchors</h3>
 

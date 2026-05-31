@@ -25,6 +25,7 @@ While you mix FOH, Livestream Leveler helps you wrangle:
 - [Install & activate](#install--activate)
 - [Quick start](#quick-start)
   - [One Knob mode](#one-knob-mode)
+  - [Live preflight](#live-preflight)
   - [Two anchors](#two-anchors)
 - [The interface](#the-interface)
 - [Automatic Gain Control](#automatic-gain-control)
@@ -78,6 +79,11 @@ While you mix FOH, Livestream Leveler helps you wrangle:
 > **Standalone first launch:** JUCE starts the standalone app with audio input muted to prevent accidental speaker feedback. Pick your input/output device from **Options → Audio/MIDI Settings**, then click **Unmute Input** in the safety banner when your routing is safe.
 
 ---
+
+## Quick Start
+
+Most users won't need to leave One Knob mode. The defaults are tuned to sound great on most live program; for the majority of broadcasts the only adjustment that matters is landing Input Trim so the AGC has the right range to work in.
+
 ### One Knob mode
 
 The plugin boots with the **ONE KNOB** pill engaged in the header — every parameter except Input Trim is parked at the factory defaults and hidden, and the right side of the editor becomes a single large *Gain Activity* spark trace showing what the AGC has been doing over the last 8 seconds.
@@ -88,18 +94,26 @@ Toggle the **ONE KNOB** pill off to reveal the full editor. Toggling it back on 
 
 > **What's still adjustable in One Knob mode:** Input Trim (the one knob), Bypass, and the Show-mode Lock. The Target and Floor markers on the LUFS bar are locked down so the underlying defaults stay defaults.
 
-![[one-knob-ui.jpg]]
-### Quick Start
+![Livestream Leveler in One Knob mode](screenshots/one-knob-ui.jpg)
 
-> ADD QUICKSTART VIDEO
+### Live preflight
 
-Livestream Leveler is bumper bowling — it keeps things from going off the edges, but it's not a fix-everything. The engineer's job is to deliver a stream-ready feed; the plugin's job is to catch the edges. Two "anchors" (TRGT and DBIAS) get you there:
+Before the stream goes live:
 
-1. Run Livestream Leveler as a standalone app and use the Options menu to select your IO or host the VST/AU in a DAW of your choice (GigPerformer, SuperRack Performer, Live Professor, etc.)
-2. Play a big chorus, video roll, or walk on stinger at *show level* in your venue and use Input trim knob to get your incoming levels to land in the shaded coral part of the input trim inner circle meter. You will see the tan inner circle meter move as levels change.
-3. 
-4. ---
-5. Dialog or Music only
+1. Run Livestream Leveler as the standalone app for the lowest-variable live path, or host the AU/VST3 in the DAW/live-plugin rig you already trust.
+2. In standalone, open **Options → Audio/MIDI Settings**, select the show interface, confirm the intended input/output channels, and unmute input only after routing is safe.
+3. Play the loudest sustained program at show level — a chorus, walk-on track, video roll, or keynote stinger — and set **Input Trim** so the IN half of the LUFS bar sits on the coral TRGT line.
+4. Have the presenter speak at show level. For board mixes with a separate stream send, place dialog around the sage DBIAS line; for muxed board+nats feeds, get the source close and let the AGC handle the last mile.
+5. Turn on **LOCK** once the show is set. It keeps casual clicks from moving controls mid-stream while leaving the audio path running.
+
+### Two anchors
+
+Livestream Leveler is bumper bowling — it keeps things from going off the edges, but it's not a fix-everything. The engineer's job is to deliver a stream-ready feed; the plugin's job is to catch the edges. Two anchors get you there:
+
+1. **Anchor on the loudest sustained content at show level.** While the program is playing its loudest, most spectrally complete moment — a full-energy chorus, a hyped crowd swell, the climax of a keynote video, a peak musical cue — adjust **Input Trim** until the **IN half of the LUFS bar** sits on the coral TRGT line. The same value lights up at higher resolution on the Input Trim ring: land the cream fill in the **coral wash at 1:30** (the ±1.5 LU TRGT zone). If that's where it lands, the AGC has almost no work to do — the OUT half of the bar should agree with TRGT and the right side of the chain rides easy.
+2. **Place dialog with the desk's variable mix send.** When the presenter speaks, use the variable send that drives their mic into the stream bus to land dialog at the sage **DBIAS** line on the LUFS meter (sitting `Target − Dialog Bias` LU below Target — at the defaults that's `−21 LUFS`). On the Input Trim ring this is the **sage wash at 10:30** — the cream fill walks CCW from TRGT through that zone as dialog drops in. This is the stream listener's perceptual home for spoken word.
+
+> **Why two anchors instead of one knob.** The loud anchor pins the ceiling; the dialog placement pins the conversational floor. Between them the AGC has a sane working range and dialog vs program sits where listeners expect on a stream feed. A common practice that helps: send the presenter's mic ~+10 dB hotter to the stream bus than to the house. Stream listeners don't have the room context that fills out perception live, so dialog has to carry harder — that pre-boost at the desk is the kind of macro perceptual placement an experienced engineer does anyway. The leveler then picks up the micro: catching deviations, applying the dialog floor on soft passages, smoothing through sparse cadence.
 
 ---
 
