@@ -1362,6 +1362,178 @@ namespace
         CHECK (std::isfinite (finalGrDb));
     }
 
+    void testAgcPresenterVideoRollPresenterRoundTrip()
+    {
+        mkc::dsp::AgcLoop agc;
+        agc.prepare (kSampleRate, 2);
+
+        auto params = defaultAgcParams();
+        params.targetLufs = -11.0f;
+        agc.setParams (params);
+
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        double speechPhase = 0.0;
+        double musicClock = 0.0;
+        std::uint32_t noiseState = 0x76543210u;
+
+        constexpr int presenterBlocks = (int) (kSampleRate * 8.0 / kBlockSize);
+        for (int block = 0; block < presenterBlocks; ++block)
+        {
+            fillDenseChorusLike (buffer, musicClock, noiseState, dbToGain (-26.0f));
+            addSpeechLike (buffer, speechPhase, dbToGain (-18.0f));
+            addNatMicWash (buffer, noiseState, dbToGain (-30.0f));
+            agc.setSpectralFlatness (0.08f);
+            processAgcBlock (agc, buffer);
+        }
+
+        CHECK (agc.getDiagnostics().dialogSectionActive);
+        CHECK_GT (agc.getLastBiasDb(), 3.0f);
+
+        double videoReleaseSec = -1.0;
+        double videoBiasBelowTwoSec = -1.0;
+        float videoGrDb = 0.0f;
+        float videoBiasDb = agc.getLastBiasDb();
+        constexpr int videoBlocks = (int) (kSampleRate * 8.0 / kBlockSize);
+        for (int block = 0; block < videoBlocks; ++block)
+        {
+            fillDenseChorusLike (buffer, musicClock, noiseState, dbToGain (-8.0f));
+            addNatMicWash (buffer, noiseState, dbToGain (-23.0f));
+            agc.setSpectralFlatness (0.16f);
+            videoGrDb = processAgcBlock (agc, buffer);
+
+            const double elapsedSec = (double) ((block + 1) * kBlockSize) / kSampleRate;
+            const auto diagnostics = agc.getDiagnostics();
+            videoBiasDb = agc.getLastBiasDb();
+
+            if (videoReleaseSec < 0.0 && ! diagnostics.dialogSectionActive)
+                videoReleaseSec = elapsedSec;
+            if (videoBiasBelowTwoSec < 0.0 && videoBiasDb < 2.0f)
+                videoBiasBelowTwoSec = elapsedSec;
+        }
+
+        CHECK_GT (videoReleaseSec, 0.0);
+        CHECK_LT (videoReleaseSec, 4.0);
+        CHECK_GT (videoBiasBelowTwoSec, 0.0);
+        CHECK_LT (videoBiasBelowTwoSec, 7.0);
+        CHECK (! agc.getDiagnostics().dialogSectionActive);
+        CHECK_LT (videoBiasDb, 1.0f);
+        CHECK (std::isfinite (videoGrDb));
+
+        double reengageSec = -1.0;
+        double rebiasSec = -1.0;
+        float presenterGrDb = 0.0f;
+        float presenterBiasDb = 0.0f;
+        for (int block = 0; block < presenterBlocks; ++block)
+        {
+            fillDenseChorusLike (buffer, musicClock, noiseState, dbToGain (-27.0f));
+            addSpeechLike (buffer, speechPhase, dbToGain (-18.5f));
+            addNatMicWash (buffer, noiseState, dbToGain (-30.0f));
+            agc.setSpectralFlatness (0.08f);
+            presenterGrDb = processAgcBlock (agc, buffer);
+
+            const double elapsedSec = (double) ((block + 1) * kBlockSize) / kSampleRate;
+            const auto diagnostics = agc.getDiagnostics();
+            presenterBiasDb = agc.getLastBiasDb();
+
+            if (reengageSec < 0.0 && diagnostics.dialogSectionActive)
+                reengageSec = elapsedSec;
+            if (rebiasSec < 0.0 && presenterBiasDb > 2.0f)
+                rebiasSec = elapsedSec;
+        }
+
+        if (std::getenv ("STREAM_LEVELER_PRINT_AUDIO_METRICS") != nullptr)
+        {
+            std::cout << "Presenter/video/presenter transition"
+                      << " videoReleaseSec=" << videoReleaseSec
+                      << " videoBiasBelowTwoSec=" << videoBiasBelowTwoSec
+                      << " reengageSec=" << reengageSec
+                      << " rebiasSec=" << rebiasSec
+                      << " presenterBiasDb=" << presenterBiasDb
+                      << " presenterGrDb=" << presenterGrDb
+                      << '\n';
+        }
+
+        CHECK_GT (reengageSec, 0.0);
+        CHECK_LT (reengageSec, 5.0);
+        CHECK_GT (rebiasSec, 0.0);
+        CHECK_LT (rebiasSec, 7.0);
+        CHECK (agc.getDiagnostics().dialogSectionActive);
+        CHECK_GT (presenterBiasDb, 3.0f);
+        CHECK (std::isfinite (presenterGrDb));
+    }
+
+    void testAgcNoiseFloorDoesNotCrawlUp()
+    {
+        mkc::dsp::AgcLoop agc;
+        agc.prepare (kSampleRate, 2);
+
+        auto params = defaultAgcParams();
+        params.targetLufs = -14.0f;
+        params.attackMs = 80.0f;
+        params.releaseMs = 250.0f;
+        params.maxBoostDb = 18.0f;
+        params.depth = 1.0f;
+        params.gateLufs = -55.0f;
+        agc.setParams (params);
+
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        double speechPhase = 0.0;
+        constexpr int speechBlocks = (int) (kSampleRate * 5.0 / kBlockSize);
+        float speechGrDb = 0.0f;
+        for (int block = 0; block < speechBlocks; ++block)
+        {
+            fillSpeechLike (buffer, speechPhase, dbToGain (-24.0f));
+            agc.setSpectralFlatness (0.15f);
+            speechGrDb = processAgcBlock (agc, buffer);
+        }
+
+        CHECK (agc.getDiagnostics().dialogSectionActive);
+
+        std::uint32_t noiseState = 0x0badc0deu;
+        int gateBlocks = 0;
+        float maxDriftDb = 0.0f;
+        float finalGrDb = speechGrDb;
+        constexpr int floorBlocks = (int) (kSampleRate * 12.0 / kBlockSize);
+        constexpr int pulsePeriodSamples = (int) kSampleRate;
+        constexpr int pulseLengthSamples = (int) (kSampleRate * 0.004);
+
+        for (int block = 0; block < floorBlocks; ++block)
+        {
+            const int blockStartSample = block * kBlockSize;
+            for (int n = 0; n < buffer.getNumSamples(); ++n)
+            {
+                const int pulsePos = (blockStartSample + n) % pulsePeriodSamples;
+                const float pulse = (pulsePos < pulseLengthSamples)
+                    ? dbToGain (-58.0f) * std::exp ((float) -pulsePos / (float) (kSampleRate * 0.001))
+                    : 0.0f;
+                const float noise = dbToGain (-72.0f) * nextNoiseSample (noiseState);
+                const float x = noise + pulse;
+                buffer.setSample (0, n, x);
+                buffer.setSample (1, n, 0.95f * x);
+            }
+
+            agc.setSpectralFlatness (0.80f);
+            finalGrDb = processAgcBlock (agc, buffer);
+            maxDriftDb = std::max (maxDriftDb, std::abs (finalGrDb - speechGrDb));
+            if (agc.getDiagnostics().gateActive)
+                ++gateBlocks;
+        }
+
+        if (std::getenv ("STREAM_LEVELER_PRINT_AUDIO_METRICS") != nullptr)
+        {
+            std::cout << "Noise-floor crawl"
+                      << " speechGrDb=" << speechGrDb
+                      << " finalGrDb=" << finalGrDb
+                      << " maxDriftDb=" << maxDriftDb
+                      << " gateFraction=" << ((double) gateBlocks / (double) floorBlocks)
+                      << '\n';
+        }
+
+        CHECK_GT (gateBlocks, floorBlocks / 2);
+        CHECK_LT (maxDriftDb, 1.0f);
+        CHECK (std::isfinite (finalGrDb));
+    }
+
     void testAgcSectionGapFreezesGainRide()
     {
         mkc::dsp::AgcLoop agc;
@@ -2782,6 +2954,8 @@ int main()
     testAgcDialogToWalkOnWithNatsReleasesSection();
     testAgcApplauseToWalkOnWithNatsReleasesSection();
     testAgcWalkOnToBoardDialogWithNatsEngagesSection();
+    testAgcPresenterVideoRollPresenterRoundTrip();
+    testAgcNoiseFloorDoesNotCrawlUp();
     testAgcSectionGapFreezesGainRide();
     testAgcDialogBiasZeroLeavesNoTail();
     testAgcGateAndCollapseFreezeGainRide();
