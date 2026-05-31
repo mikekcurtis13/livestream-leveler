@@ -403,6 +403,10 @@
   <p>Don't have a key yet? Open the plugin without one and it runs the full chain for 30 minutes per session in <strong>Demo mode</strong>. After the timer expires, audio passes through unprocessed until you activate — live feeds never go silent. Click the pulsing <strong>ACTIVATE</strong> pill in the AGC banner any time to jump to the overlay.</p>
 </div>
 
+<div class="callout sage">
+  <p><strong>Standalone first launch:</strong> JUCE starts the standalone app with audio input muted to prevent accidental speaker feedback. Pick your input/output device from <strong>Options → Audio/MIDI Settings</strong>, then click <strong>Unmute Input</strong> in the safety banner when your routing is safe.</p>
+</div>
+
 <h2 class="section start" id="quickstart"><span class="accent"></span>Quick start</h2>
 
 <p>Most users won't need to leave One Knob mode. The defaults are tuned to sound great on most live program. If you do want to dig in, the two-anchor setup below is the map.</p>
@@ -476,7 +480,7 @@
     <div class="range">0 to 10 · default 10</div>
   </div>
   <div class="body">
-    <p>How far the AGC is allowed to move. Single magnitude knob that scales boost authority and cut authority together — boost tops out at +12 dB, cut at −24 dB. Cut is given more depth on purpose: amplifying a noise floor while chasing target is worse than ducking a loud one.</p>
+    <p>How far the AGC is allowed to move. Single magnitude knob that scales boost authority and cut authority together — boost tops out at +15 dB, cut at −24 dB. Cut is given more depth on purpose: amplifying a noise floor while chasing target is worse than ducking a loud one.</p>
     <p>The inner ring is a bidirectional live-GR meter — sage clockwise = boost, coral counter-clockwise = cut. White ticks mark the user's current cap (Range × the AGC's full authority); fill rises to meet the tick when the AGC is using everything Range allows. Faint ghost arcs underneath the solid fill show what the AGC <em>would have</em> applied if Pull were 10 — the visible gap is the throttle Pull is currently holding back.</p>
     <p><strong>10</strong> (default) is full broadcast authority — what most program wants. <strong>5</strong> halves it (+6 / −12). <strong>0</strong> freezes the AGC entirely, useful for A/B-ing the rest of the chain.</p>
   </div>
@@ -517,7 +521,7 @@
   </div>
   <div class="body">
     <p>LUFS level below which the AGC stops chasing. Prevents the leveler from boosting silence and noise floors. The sage tint in the LUFS bar shows when the floor is active; drag the <strong>FLOOR</strong> marker to set it directly on the meter.</p>
-    <p style="font-size:14px;color:var(--dim);margin-top:8px;"><em>This is a safety net for silence, not a noise gate in the dynamics sense.</em> On most live program the input never gets quiet enough to trip it, so the floor sits idle by design. It only fires during dead silence between sets, comms drops, or pre-show — when you don't want the AGC pulling +12 dB on a noise floor.</p>
+    <p style="font-size:14px;color:var(--dim);margin-top:8px;"><em>This is a safety net for silence, not a noise gate in the dynamics sense.</em> On most live program the input never gets quiet enough to trip it, so the floor sits idle by design. It only fires during dead silence between sets, comms drops, or pre-show — when you don't want the AGC pulling +15 dB on a noise floor.</p>
   </div>
 </div>
 

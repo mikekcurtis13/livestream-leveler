@@ -75,6 +75,8 @@ While you mix FOH, Livestream Leveler helps you wrangle:
 
 > Don't have a key yet? Open the plugin without one and it runs the full chain for 30 minutes per session in **Demo mode**. After the timer expires, audio passes through unprocessed until you activate — live feeds never go silent. Click the pulsing **ACTIVATE** pill in the AGC banner any time to jump to the overlay.
 
+> **Standalone first launch:** JUCE starts the standalone app with audio input muted to prevent accidental speaker feedback. Pick your input/output device from **Options → Audio/MIDI Settings**, then click **Unmute Input** in the safety banner when your routing is safe.
+
 ---
 ### One Knob mode
 
@@ -131,7 +133,7 @@ Drag the TRGT line directly on the meter for a faster setup.
 
 *Range: 0 to 10 · default 10*
 
-How far the AGC is allowed to move. Single magnitude knob that scales boost authority and cut authority together — boost tops out at +12 dB, cut at −24 dB. Cut is given more depth on purpose: amplifying a noise floor while chasing target is worse than ducking a loud one.
+How far the AGC is allowed to move. Single magnitude knob that scales boost authority and cut authority together — boost tops out at +15 dB, cut at −24 dB. Cut is given more depth on purpose: amplifying a noise floor while chasing target is worse than ducking a loud one.
 
 The inner ring is a bidirectional live-GR meter — sage clockwise = boost, coral counter-clockwise = cut. White ticks mark the user's current cap (Range × the AGC's full authority); fill rises to meet the tick when the AGC is using everything Range allows. Faint ghost arcs underneath the solid fill show what the AGC *would have* applied if Pull were 10 — the visible gap is the throttle Pull is currently holding back.
 
@@ -166,7 +168,7 @@ Higher chases faster, lower is smoother. 5 is a good neutral.
 
 LUFS level below which the AGC stops chasing. Prevents the leveler from boosting silence and noise floors. The sage tint in the LUFS bar shows when the floor is active; drag the **FLOOR** marker to set it directly on the meter.
 
-*This is a safety net for silence, not a noise gate in the dynamics sense.* On most live program the input never gets quiet enough to trip it, so the floor sits idle by design. It only fires during dead silence between sets, comms drops, or pre-show — when you don't want the AGC pulling +12 dB on a noise floor.
+*This is a safety net for silence, not a noise gate in the dynamics sense.* On most live program the input never gets quiet enough to trip it, so the floor sits idle by design. It only fires during dead silence between sets, comms drops, or pre-show — when you don't want the AGC pulling +15 dB on a noise floor.
 
 ### Dialog Bias
 

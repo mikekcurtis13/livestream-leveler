@@ -1049,7 +1049,7 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
                                "line on the meter for a faster set.")));
     rangeKnob     .setTooltip (juce::String (juce::CharPointer_UTF8 (
                                "Range — how far the AGC is allowed to move. 10 is full "
-                               "broadcast authority (+12 / −24 dB); 0 freezes the AGC. "
+                               "broadcast authority (+15 / −24 dB); 0 freezes the AGC. "
                                "Inner ring shows live boost (sage) and cut (coral).")));
     pullKnob      .setTooltip (juce::String (juce::CharPointer_UTF8 (
                                "Pull — how forcefully the AGC chases the target. Range "
