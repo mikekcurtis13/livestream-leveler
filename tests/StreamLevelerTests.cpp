@@ -20,6 +20,7 @@
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <string>
 
 namespace
 {
@@ -312,6 +313,23 @@ namespace
             buffer.setSample (0, n, gain * (bass + chordL + kick + air));
             buffer.setSample (1, n, gain * (0.92f * bass + chordR + 0.9f * kick - air));
             sampleClock += 1.0;
+        }
+    }
+
+    void addNatMicWash (juce::AudioBuffer<float>& buffer,
+                        std::uint32_t& noiseState,
+                        float gain)
+    {
+        float roomL = 0.0f;
+        float roomR = 0.0f;
+
+        for (int n = 0; n < buffer.getNumSamples(); ++n)
+        {
+            roomL = 0.985f * roomL + 0.015f * nextNoiseSample (noiseState);
+            roomR = 0.985f * roomR + 0.015f * nextNoiseSample (noiseState);
+            const float diffuse = 0.5f * (roomL + roomR);
+            buffer.addSample (0, n, gain * (0.55f * diffuse + 0.45f * roomL));
+            buffer.addSample (1, n, gain * (0.55f * diffuse + 0.45f * roomR));
         }
     }
 
@@ -1043,6 +1061,61 @@ namespace
         CHECK_LT (bed.boostDb, 2.0f);
         CHECK_GT (dense.boostDb, bed.boostDb + 1.5f);
         CHECK_GT (sparse.boostDb, bed.boostDb + 0.2f);
+    }
+
+    void testAgcDialogToWalkOnWithNatsReleasesSection()
+    {
+        mkc::dsp::AgcLoop agc;
+        agc.prepare (kSampleRate, 2);
+        agc.setParams (defaultAgcParams());
+
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        double speechPhase = 0.0;
+        std::uint32_t noiseState = 0x7a17c9edu;
+        constexpr int speechBlocks = (int) (kSampleRate * 7.0 / kBlockSize);
+
+        for (int block = 0; block < speechBlocks; ++block)
+        {
+            fillSpeechLike (buffer, speechPhase, dbToGain (-12.0f));
+            addNatMicWash (buffer, noiseState, dbToGain (-28.0f));
+            agc.setSpectralFlatness (0.06f);
+            processAgcBlock (agc, buffer);
+        }
+
+        CHECK (agc.getDiagnostics().dialogSectionActive);
+        CHECK_GT (agc.getLastBiasDb(), 3.0f);
+
+        double musicClock = 0.0;
+        double releaseSec = -1.0;
+        double biasBelowTwoSec = -1.0;
+        float finalBiasDb = agc.getLastBiasDb();
+        float finalGrDb = 0.0f;
+        constexpr int musicBlocks = (int) (kSampleRate * 8.0 / kBlockSize);
+
+        for (int block = 0; block < musicBlocks; ++block)
+        {
+            fillDenseChorusLike (buffer, musicClock, noiseState, dbToGain (-12.0f));
+            addNatMicWash (buffer, noiseState, dbToGain (-24.0f));
+            agc.setSpectralFlatness (0.14f);
+            finalGrDb = processAgcBlock (agc, buffer);
+
+            const double elapsedSec = (double) ((block + 1) * kBlockSize) / kSampleRate;
+            const auto diagnostics = agc.getDiagnostics();
+            finalBiasDb = agc.getLastBiasDb();
+
+            if (releaseSec < 0.0 && ! diagnostics.dialogSectionActive)
+                releaseSec = elapsedSec;
+            if (biasBelowTwoSec < 0.0 && finalBiasDb < 2.0f)
+                biasBelowTwoSec = elapsedSec;
+        }
+
+        CHECK_GT (releaseSec, 0.0);
+        CHECK_LT (releaseSec, 2.0);
+        CHECK_GT (biasBelowTwoSec, 0.0);
+        CHECK_LT (biasBelowTwoSec, 6.0);
+        CHECK (! agc.getDiagnostics().dialogSectionActive);
+        CHECK_LT (finalBiasDb, 1.0f);
+        CHECK (std::isfinite (finalGrDb));
     }
 
     void testAgcSectionGapFreezesGainRide()
@@ -2044,9 +2117,9 @@ namespace
                   << '\n';
     }
 
-    void testOptionalMosaicGoldenWindows()
+    void checkOptionalMosaicGoldenWindows (const char* envName, const char* labelPrefix)
     {
-        const char* wavPath = std::getenv ("STREAM_LEVELER_MOSAIC_PRE_WAV");
+        const char* wavPath = std::getenv (envName);
         if (wavPath == nullptr || wavPath[0] == '\0')
             return;
 
@@ -2062,8 +2135,14 @@ namespace
         CHECK (reader->numChannels >= 1);
         CHECK_GT (reader->sampleRate, 0.0);
 
+        auto printMosaicMetric = [labelPrefix] (const char* name, const AudioWindowMetrics& metrics)
+        {
+            const std::string label = std::string (labelPrefix) + " " + name;
+            printAudioWindowMetrics (label.c_str(), metrics);
+        };
+
         const auto prayer = processAudioWindow (*reader, 4.0 * 60.0, 5.0 * 60.0 + 4.0, 7.0 * 60.0 + 15.0);
-        printAudioWindowMetrics ("Mosaic prayer", prayer);
+        printMosaicMetric ("prayer", prayer);
         CHECK (prayer.measuredBlocks > 0);
         CHECK_GT (prayer.avgBiasDb, 2.0);
         CHECK_LT (prayer.avgGrDb, -1.0);
@@ -2073,7 +2152,7 @@ namespace
         CHECK_LT (prayer.spectralCollapseFraction, 0.05);
 
         const auto verse = processAudioWindow (*reader, 8.0 * 60.0 + 45.0, 9.0 * 60.0 + 1.0, 9.0 * 60.0 + 34.0);
-        printAudioWindowMetrics ("Mosaic verse", verse);
+        printMosaicMetric ("verse", verse);
         CHECK (verse.measuredBlocks > 0);
         CHECK_LT (verse.avgVoiceScore, 0.35);
         CHECK_LT (verse.dialogSectionFraction, 0.25);
@@ -2081,7 +2160,7 @@ namespace
         CHECK_LT (verse.spectralCollapseFraction, 0.05);
 
         const auto chorus = processAudioWindow (*reader, 9.0 * 60.0 + 1.0, 9.0 * 60.0 + 34.0, 10.0 * 60.0 + 5.0);
-        printAudioWindowMetrics ("Mosaic chorus 9:34", chorus);
+        printMosaicMetric ("chorus 9:34", chorus);
         CHECK (chorus.measuredBlocks > 0);
         CHECK_LT (chorus.avgBiasDb, 2.0);
         CHECK_LT (chorus.avgVoiceScore, 0.35);
@@ -2093,7 +2172,7 @@ namespace
                                                       9.0 * 60.0 + 1.0,
                                                       9.0 * 60.0 + 34.0,
                                                       -6.0f);
-        printAudioWindowMetrics ("Mosaic verse -6 dB trim", loweredVerse);
+        printMosaicMetric ("verse -6 dB trim", loweredVerse);
         CHECK (loweredVerse.measuredBlocks > 0);
         CHECK_LT (loweredVerse.avgVoiceScore, 0.35);
         CHECK_LT (loweredVerse.dialogSectionFraction, 0.25);
@@ -2104,7 +2183,7 @@ namespace
                                                        9.0 * 60.0 + 34.0,
                                                        10.0 * 60.0 + 5.0,
                                                        -6.0f);
-        printAudioWindowMetrics ("Mosaic chorus 9:34 -6 dB trim", loweredChorus);
+        printMosaicMetric ("chorus 9:34 -6 dB trim", loweredChorus);
         CHECK (loweredChorus.measuredBlocks > 0);
         CHECK_LT (loweredChorus.avgGrDb, -2.5);
         CHECK_LT (loweredChorus.avgGrDb, loweredVerse.avgGrDb - 0.40);
@@ -2116,7 +2195,7 @@ namespace
         const auto bridgeChorus = processAudioWindow (*reader, 16.0 * 60.0 + 30.0,
                                                       17.0 * 60.0 + 8.0,
                                                       18.0 * 60.0 + 58.0);
-        printAudioWindowMetrics ("Mosaic bridge-to-chorus 17:08", bridgeChorus);
+        printMosaicMetric ("bridge-to-chorus 17:08", bridgeChorus);
         CHECK (bridgeChorus.measuredBlocks > 0);
         CHECK_LT (bridgeChorus.avgBiasDb, 2.0);
         CHECK_LT (bridgeChorus.avgVoiceScore, 0.35);
@@ -2125,7 +2204,7 @@ namespace
         CHECK_LT (bridgeChorus.spectralCollapseFraction, 0.05);
 
         const auto sermon = processAudioWindow (*reader, 26.0 * 60.0 + 35.0, 28.0 * 60.0, 30.0 * 60.0 + 50.0);
-        printAudioWindowMetrics ("Mosaic sermon", sermon);
+        printMosaicMetric ("sermon", sermon);
         CHECK (sermon.measuredBlocks > 0);
         CHECK_GT (sermon.avgBiasDb, 2.0);
         CHECK_GT (sermon.avgVoiceScore, 0.35);
@@ -2137,6 +2216,12 @@ namespace
         CHECK_GT (sermon.avgSpeechFrac, chorus.avgSpeechFrac + 0.20);
         CHECK_GT (prayer.avgSparseness, sermon.avgSparseness);
         CHECK_LT (prayer.avgGrDb, sermon.avgGrDb);
+    }
+
+    void testOptionalMosaicGoldenWindows()
+    {
+        checkOptionalMosaicGoldenWindows ("STREAM_LEVELER_MOSAIC_PRE_WAV", "Mosaic PRE");
+        checkOptionalMosaicGoldenWindows ("STREAM_LEVELER_MOSAIC_BOARD_WAV", "Mosaic board");
     }
 
     void testOptionalDrumStemDoesNotReadAsDialogOrApplause()
@@ -2231,6 +2316,7 @@ int main()
     testAgcLavClapTrainDoesNotDragGainRide();
     testAgcKickSnareGrooveDoesNotActLikeApplause();
     testAgcDenseMusicBelowTargetGetsUsefulLift();
+    testAgcDialogToWalkOnWithNatsReleasesSection();
     testAgcSectionGapFreezesGainRide();
     testAgcDialogBiasZeroLeavesNoTail();
     testAgcGateAndCollapseFreezeGainRide();
