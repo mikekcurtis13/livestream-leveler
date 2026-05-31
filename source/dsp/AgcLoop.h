@@ -650,6 +650,16 @@ private:
                                               * sparseMusicEarlyT
                                               * sparseMusicEarlyMaxReduce
                                               * sparseMusicCue;
+        // Sparse transient trains (solo kick/snare/click tracks) can sit far
+        // below target by LUFS while already being peak-dominant. Do not let
+        // the slow loop add boost to that kind of non-voice material; it only
+        // spends limiter headroom and makes drum hits feel more forward. The
+        // very-low speechFrac gate keeps dense music and sparse verses eligible
+        // for their normal lift.
+        constexpr float transientBoostMaxReduce = 0.90f;
+        const float transientCrestCue = normalise01 (bedCrestDb, 12.0f, 20.0f);
+        const float transientBandCue = 1.0f - normalise01 (diagnostics.speechFrac, 0.05f, 0.12f);
+        const float sparseTransientCue = musicQuietGate * transientCrestCue * transientBandCue;
 
         const float effDepthFinal = effDepth
                                   * (1.0f - comfortReduction)
@@ -657,6 +667,8 @@ private:
                                   * (1.0f - sparseMusicEarlyReduction);
 
         float gainTarget = (effTarget - lufs) * effDepthFinal;
+        if (gainTarget > 0.0f)
+            gainTarget *= (1.0f - transientBoostMaxReduce * sparseTransientCue);
 
         // Dialog floor: when in a confirmed dialog section AND voice
         // is sounding right now, ensure the gain target is at least

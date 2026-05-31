@@ -1044,6 +1044,73 @@ namespace
         CHECK_GT (std::abs (postGrooveGrDb - preGrooveGrDb), 0.25f);
     }
 
+    void testAgcSparseDrumImpulsesDoNotGetLifted()
+    {
+        mkc::dsp::AgcLoop agc;
+        mkc::dsp::SpectralFlatness flatness;
+        agc.prepare (kSampleRate, 2);
+        flatness.prepare (kSampleRate);
+
+        auto params = defaultAgcParams();
+        params.targetLufs = -14.0f;
+        params.attackMs = 80.0f;
+        params.releaseMs = 250.0f;
+        params.maxBoostDb = 15.0f;
+        params.maxCutDb = 24.0f;
+        params.depth = 0.7f;
+        params.gateLufs = -55.0f;
+        agc.setParams (params);
+
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        constexpr int hitPeriodSamples = (int) (kSampleRate * 0.5);
+        constexpr int hitLengthSamples = 800;
+        constexpr int totalBlocks = (int) (kSampleRate * 12.0 / kBlockSize);
+
+        float minGrDb = 0.0f;
+        float maxGrDb = 0.0f;
+        bool sawDialog = false;
+        bool sawApplauseHold = false;
+
+        for (int block = 0; block < totalBlocks; ++block)
+        {
+            const int blockStartSample = block * kBlockSize;
+            for (int n = 0; n < buffer.getNumSamples(); ++n)
+            {
+                const int hitPos = (blockStartSample + n) % hitPeriodSamples;
+                const float x = (hitPos < hitLengthSamples) ? 0.8f : 0.0f;
+                buffer.setSample (0, n, x);
+                buffer.setSample (1, n, x);
+            }
+
+            float* io[2] = { buffer.getWritePointer (0), buffer.getWritePointer (1) };
+            agc.setSpectralFlatness (flatness.process (io, buffer.getNumSamples()));
+            const float grDb = agc.process (io, buffer.getNumSamples());
+            minGrDb = std::min (minGrDb, grDb);
+            maxGrDb = std::max (maxGrDb, grDb);
+            sawDialog = sawDialog || agc.getDiagnostics().dialogSectionActive;
+            sawApplauseHold = sawApplauseHold || agc.getDiagnostics().applauseHoldActive;
+        }
+
+        if (std::getenv ("STREAM_LEVELER_PRINT_AUDIO_METRICS") != nullptr)
+        {
+            const auto diagnostics = agc.getDiagnostics();
+            std::cout << "Sparse drum impulse AGC"
+                      << " minGrDb=" << minGrDb
+                      << " maxGrDb=" << maxGrDb
+                      << " voiceScore=" << diagnostics.voiceScore
+                      << " speechFrac=" << diagnostics.speechFrac
+                      << " applauseEvidence=" << diagnostics.applauseEvidence
+                      << " dialog=" << diagnostics.dialogSectionActive
+                      << '\n';
+        }
+
+        CHECK_GT (minGrDb, -0.5f);
+        CHECK_LT (maxGrDb, 1.5f);
+        CHECK (! sawDialog);
+        CHECK (! sawApplauseHold);
+        CHECK_LT (agc.getDiagnostics().voiceScore, 0.30f);
+    }
+
     void testAgcDenseMusicBelowTargetGetsUsefulLift()
     {
         struct MusicResult
@@ -3171,6 +3238,7 @@ int main()
     testAgcApplauseHoldsDialogScore();
     testAgcLavClapTrainDoesNotDragGainRide();
     testAgcKickSnareGrooveDoesNotActLikeApplause();
+    testAgcSparseDrumImpulsesDoNotGetLifted();
     testAgcDenseMusicBelowTargetGetsUsefulLift();
     testAgcDialogToWalkOnWithNatsReleasesSection();
     testAgcApplauseToWalkOnWithNatsReleasesSection();
