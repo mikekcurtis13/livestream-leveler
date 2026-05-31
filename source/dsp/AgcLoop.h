@@ -763,14 +763,16 @@ private:
         // The long, music-context-scaled hold stops a song's vocal
         // drop from masquerading as dialog — but it only matters while
         // a music bed is actually present. At a real song→speech
-        // handoff the band stops (speechFrac jumps to 0.88+), so there
-        // is no music to mistake the voice for: collapse the hold to
-        // the fast base and engage promptly. Without this, post-song
-        // announcements sat ~12 s too quiet before being recognized as
-        // dialog. A solo-vocal song intro keeps a bed (speechFrac
-        // ~0.80, acoustic/pad out-of-band) so it stays on the slow hold.
-        constexpr float noBedSpeechFrac = 0.88f;
-        constexpr float beddedSpeechFrac = 0.78f;
+        // handoff the band stops (speechFrac jumps into the mid/high
+        // 0.80s), so there is little music to mistake the voice for:
+        // collapse the hold toward the fast base and engage promptly.
+        // Without this, post-song announcements sat ~12 s too quiet
+        // before being recognized as dialog. A vocal-forward song intro
+        // or presenter-over-walk-on bed keeps more out-of-band energy
+        // (speechFrac ~0.74-0.80), so it still gets extra dwell without
+        // waiting like full-band music.
+        constexpr float noBedSpeechFrac = 0.86f;
+        constexpr float beddedSpeechFrac = 0.74f;
         const float bedPresent     = std::clamp ((noBedSpeechFrac - speechFrac)
                                                   / (noBedSpeechFrac - beddedSpeechFrac), 0.0f, 1.0f);
         const float engageHoldSec  = 0.5f + 12.0f * musicCtx * bedPresent;
@@ -896,7 +898,7 @@ private:
     bool updateDialogSectionState (float speechFrac, float lufs) noexcept
     {
         // Dialog-section detection. Once voice has been confidently
-        // detected for ~2 s, enter "dialog section" — and stay in it
+        // detected for ~1.5 s, enter "dialog section" — and stay in it
         // through inter-phrase gaps up to ~20 s. Two complementary
         // behaviors hang off this state:
         //
@@ -917,7 +919,7 @@ private:
         // sustained silence, not on inter-syllable gaps.
         constexpr float sectionEngageScore  = 0.55f;
         constexpr float sectionReleaseScore = 0.25f;
-        const int sectionEngageHoldSamps  = (int)(sr * 2.0);   // 2 s of confident voice → enter
+        const int sectionEngageHoldSamps  = (int)(sr * 1.5);   // 1.5 s of confident voice → enter
         const int sectionReleaseHoldSamps = (int)(sr * 20.0);  // 20 s without voice → exit
         if (dialogSectionActive)
         {

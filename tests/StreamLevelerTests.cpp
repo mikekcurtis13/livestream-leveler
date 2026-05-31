@@ -136,6 +136,26 @@ namespace
         }
     }
 
+    void addSpeechLike (juce::AudioBuffer<float>& buffer, double& phase, float gain)
+    {
+        for (int n = 0; n < buffer.getNumSamples(); ++n)
+        {
+            const double t = phase / kSampleRate;
+            const float syllable = (float) (0.15 + 0.85 * std::pow (
+                0.5 + 0.5 * std::sin (2.0 * kPi * 4.2 * t), 2.0));
+            const float carrier = (float) (
+                0.45 * std::sin (2.0 * kPi *  700.0 * t)
+              + 0.30 * std::sin (2.0 * kPi * 1350.0 * t)
+              + 0.18 * std::sin (2.0 * kPi * 2700.0 * t)
+              + 0.07 * std::sin (2.0 * kPi * 5200.0 * t));
+            const float x = gain * syllable * carrier;
+            phase += 1.0;
+
+            buffer.addSample (0, n, x);
+            buffer.addSample (1, n, x);
+        }
+    }
+
     float nextNoiseSample (std::uint32_t& state)
     {
         state = state * 1664525u + 1013904223u;
@@ -1236,6 +1256,76 @@ namespace
         CHECK (! agc.getDiagnostics().dialogSectionActive);
         CHECK (! agc.getDiagnostics().applauseHoldActive);
         CHECK_LT (finalBiasDb, 1.0f);
+        CHECK (std::isfinite (finalGrDb));
+    }
+
+    void testAgcWalkOnToBoardDialogWithNatsEngagesSection()
+    {
+        mkc::dsp::AgcLoop agc;
+        agc.prepare (kSampleRate, 2);
+        agc.setParams (defaultAgcParams());
+
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        double musicClock = 0.0;
+        double speechPhase = 0.0;
+        std::uint32_t noiseState = 0x31415926u;
+        constexpr int walkOnBlocks = (int) (kSampleRate * 6.0 / kBlockSize);
+
+        for (int block = 0; block < walkOnBlocks; ++block)
+        {
+            fillDenseChorusLike (buffer, musicClock, noiseState, dbToGain (-12.0f));
+            addNatMicWash (buffer, noiseState, dbToGain (-24.0f));
+            agc.setSpectralFlatness (0.14f);
+            processAgcBlock (agc, buffer);
+        }
+
+        CHECK (! agc.getDiagnostics().dialogSectionActive);
+        CHECK_LT (agc.getLastBiasDb(), 1.0f);
+
+        double engageSec = -1.0;
+        double biasAboveTwoSec = -1.0;
+        float finalBiasDb = 0.0f;
+        float finalGrDb = 0.0f;
+        constexpr int presenterBlocks = (int) (kSampleRate * 8.0 / kBlockSize);
+
+        for (int block = 0; block < presenterBlocks; ++block)
+        {
+            fillDenseChorusLike (buffer, musicClock, noiseState, dbToGain (-22.0f));
+            addSpeechLike (buffer, speechPhase, dbToGain (-16.0f));
+            addNatMicWash (buffer, noiseState, dbToGain (-27.0f));
+            agc.setSpectralFlatness (0.08f);
+            finalGrDb = processAgcBlock (agc, buffer);
+
+            const double elapsedSec = (double) ((block + 1) * kBlockSize) / kSampleRate;
+            const auto diagnostics = agc.getDiagnostics();
+            finalBiasDb = agc.getLastBiasDb();
+
+            if (engageSec < 0.0 && diagnostics.dialogSectionActive)
+                engageSec = elapsedSec;
+            if (biasAboveTwoSec < 0.0 && finalBiasDb > 2.0f)
+                biasAboveTwoSec = elapsedSec;
+        }
+
+        if (std::getenv ("STREAM_LEVELER_PRINT_AUDIO_METRICS") != nullptr)
+        {
+            const auto diagnostics = agc.getDiagnostics();
+            std::cout << "Walk-on to board dialog transition"
+                      << " engageSec=" << engageSec
+                      << " biasAboveTwoSec=" << biasAboveTwoSec
+                      << " finalBiasDb=" << finalBiasDb
+                      << " finalGrDb=" << finalGrDb
+                      << " voiceScore=" << diagnostics.voiceScore
+                      << " speechFrac=" << diagnostics.speechFrac
+                      << " dialog=" << diagnostics.dialogSectionActive
+                      << '\n';
+        }
+
+        CHECK_GT (engageSec, 0.0);
+        CHECK_LT (engageSec, 4.0);
+        CHECK_GT (biasAboveTwoSec, 0.0);
+        CHECK_LT (biasAboveTwoSec, 6.0);
+        CHECK (agc.getDiagnostics().dialogSectionActive);
+        CHECK_GT (finalBiasDb, 3.0f);
         CHECK (std::isfinite (finalGrDb));
     }
 
@@ -2439,6 +2529,7 @@ int main()
     testAgcDenseMusicBelowTargetGetsUsefulLift();
     testAgcDialogToWalkOnWithNatsReleasesSection();
     testAgcApplauseToWalkOnWithNatsReleasesSection();
+    testAgcWalkOnToBoardDialogWithNatsEngagesSection();
     testAgcSectionGapFreezesGainRide();
     testAgcDialogBiasZeroLeavesNoTail();
     testAgcGateAndCollapseFreezeGainRide();
