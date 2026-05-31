@@ -88,6 +88,39 @@ namespace
         return std::pow (10.0f, db / 20.0f);
     }
 
+    bool setProcessorParameter (LivestreamLevelerProcessor& processor,
+                                const char* id,
+                                float value)
+    {
+        if (auto* param = processor.apvts.getParameter (id))
+        {
+            const auto norm = param->getNormalisableRange().convertTo0to1 (value);
+            param->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, norm));
+            return true;
+        }
+
+        return false;
+    }
+
+    float readProcessorParameter (LivestreamLevelerProcessor& processor,
+                                  const char* id,
+                                  float fallback)
+    {
+        if (auto* raw = processor.apvts.getRawParameterValue (id))
+            return raw->load();
+
+        return fallback;
+    }
+
+    juce::XmlElement* findParameterXml (juce::XmlElement& root, const char* id)
+    {
+        for (auto* child : root.getChildIterator())
+            if (child->hasTagName ("PARAM") && child->getStringAttribute ("id") == id)
+                return child;
+
+        return nullptr;
+    }
+
     mkc::dsp::AgcLoop::Params defaultAgcParams()
     {
         mkc::dsp::AgcLoop::Params p;
@@ -2207,6 +2240,69 @@ namespace
         }
     }
 
+    void testProcessorRejectsMalformedState()
+    {
+        LivestreamLevelerProcessor processor;
+        CHECK (setProcessorParameter (processor, "target", -20.0f));
+        CHECK (setProcessorParameter (processor, "agcRange", 4.0f));
+
+        const float targetBefore = readProcessorParameter (processor, "target", 999.0f);
+        const float rangeBefore = readProcessorParameter (processor, "agcRange", 999.0f);
+
+        processor.setStateInformation (nullptr, 64);
+        CHECK (std::abs (readProcessorParameter (processor, "target", 999.0f) - targetBefore) < 0.001f);
+        CHECK (std::abs (readProcessorParameter (processor, "agcRange", 999.0f) - rangeBefore) < 0.001f);
+
+        const char garbage[] = "not a juce plugin state blob";
+        processor.setStateInformation (garbage, (int) sizeof (garbage));
+        CHECK (std::abs (readProcessorParameter (processor, "target", 999.0f) - targetBefore) < 0.001f);
+        CHECK (std::abs (readProcessorParameter (processor, "agcRange", 999.0f) - rangeBefore) < 0.001f);
+
+        juce::MemoryBlock wrongTagBlock;
+        juce::XmlElement wrongTag ("NotStreamLevelerState");
+        LivestreamLevelerProcessor::copyXmlToBinary (wrongTag, wrongTagBlock);
+        processor.setStateInformation (wrongTagBlock.getData(), (int) wrongTagBlock.getSize());
+        CHECK (std::abs (readProcessorParameter (processor, "target", 999.0f) - targetBefore) < 0.001f);
+        CHECK (std::abs (readProcessorParameter (processor, "agcRange", 999.0f) - rangeBefore) < 0.001f);
+
+        juce::MemoryBlock emptyStateBlock;
+        juce::XmlElement emptyState (processor.apvts.state.getType().toString());
+        LivestreamLevelerProcessor::copyXmlToBinary (emptyState, emptyStateBlock);
+        processor.setStateInformation (emptyStateBlock.getData(), (int) emptyStateBlock.getSize());
+        CHECK (std::abs (readProcessorParameter (processor, "target", 999.0f) - targetBefore) < 0.001f);
+        CHECK (std::abs (readProcessorParameter (processor, "agcRange", 999.0f) - rangeBefore) < 0.001f);
+    }
+
+    void testProcessorClampsRestoredParameterState()
+    {
+        LivestreamLevelerProcessor processor;
+
+        juce::MemoryBlock stateBlock;
+        processor.getStateInformation (stateBlock);
+        auto xml = std::unique_ptr<juce::XmlElement> (
+            LivestreamLevelerProcessor::getXmlFromBinary (stateBlock.getData(), (int) stateBlock.getSize()));
+        CHECK (xml != nullptr);
+        if (xml == nullptr)
+            return;
+
+        auto* targetXml = findParameterXml (*xml, "target");
+        auto* rangeXml = findParameterXml (*xml, "agcRange");
+        CHECK (targetXml != nullptr);
+        CHECK (rangeXml != nullptr);
+        if (targetXml == nullptr || rangeXml == nullptr)
+            return;
+
+        targetXml->setAttribute ("value", 1000.0);
+        rangeXml->setAttribute ("value", -1000.0);
+
+        juce::MemoryBlock hostileStateBlock;
+        LivestreamLevelerProcessor::copyXmlToBinary (*xml, hostileStateBlock);
+        processor.setStateInformation (hostileStateBlock.getData(), (int) hostileStateBlock.getSize());
+
+        CHECK (std::abs (readProcessorParameter (processor, "target", 999.0f) - -8.0f) < 0.001f);
+        CHECK (std::abs (readProcessorParameter (processor, "agcRange", 999.0f) - 0.0f) < 0.001f);
+    }
+
     void testProcessorParameterIdsAreCurrent()
     {
         LivestreamLevelerProcessor processor;
@@ -2643,6 +2739,8 @@ int main()
     testDspPrepareHandlesHostileHostInputs();
     testDspHandlesVariableBlockSizes();
     testProcessorHandlesHostileBlocks();
+    testProcessorRejectsMalformedState();
+    testProcessorClampsRestoredParameterState();
     testProcessorParameterIdsAreCurrent();
     testOptionalMosaicGoldenWindows();
     testOptionalDrumStemDoesNotReadAsDialogOrApplause();

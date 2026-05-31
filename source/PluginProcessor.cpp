@@ -78,6 +78,46 @@ namespace
         return juce::jlimit (0, maxChoice, (int) std::lround (value));
     }
 
+    bool sanitizeRestoredState (juce::ValueTree& state,
+                                juce::AudioProcessorValueTreeState& apvts)
+    {
+        if (! state.isValid() || state.getType() != apvts.state.getType())
+            return false;
+
+        bool hasKnownParameter = false;
+
+        for (int i = 0; i < state.getNumChildren(); ++i)
+        {
+            auto child = state.getChild (i);
+            if (! child.hasType ("PARAM"))
+                continue;
+
+            auto* param = apvts.getParameter (child.getProperty ("id").toString());
+            if (param == nullptr)
+                continue;
+
+            hasKnownParameter = true;
+
+            const auto range = param->getNormalisableRange();
+            const float fallback = range.convertFrom0to1 (param->getDefaultValue());
+            float value = child.hasProperty ("value")
+                ? (float) (double) child.getProperty ("value")
+                : fallback;
+
+            if (! std::isfinite (value))
+                value = fallback;
+
+            value = range.snapToLegalValue (juce::jlimit (range.start, range.end, value));
+
+            if (! std::isfinite (value))
+                value = fallback;
+
+            child.setProperty ("value", value, nullptr);
+        }
+
+        return hasKnownParameter;
+    }
+
     void sanitizeUnsafeSamples (juce::AudioBuffer<float>& buffer, int numSamples) noexcept
     {
         const int channels = buffer.getNumChannels();
@@ -413,10 +453,10 @@ LivestreamLevelerProcessor::createLayout()
 
     // AGC Range — single knob for correction authority. Magnitude
     // (0..10) scales the AGC's boost ceiling and cut floor in lockstep,
-    // preserving the asymmetric ratio (boost is half the depth of cut, on
+    // preserving the asymmetric ratio (boost is shallower than cut, on
     // purpose: amplifying noise during quiet passages is worse than
-    // ducking a loud one). At 10 the limits are 12 dB boost / 24 dB cut —
-    // identical to the prior default. At 0 the AGC is frozen.
+    // ducking a loud one). At 10 the limits are 15 dB boost / 24 dB cut.
+    // At 0 the AGC is frozen.
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pAgcRange, 1 }, "Range",
         juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 10.0f,
@@ -937,9 +977,15 @@ void LivestreamLevelerProcessor::getStateInformation (juce::MemoryBlock& destDat
 
 void LivestreamLevelerProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
+    if (data == nullptr || sizeInBytes <= 0)
+        return;
+
     if (auto xml = std::unique_ptr<juce::XmlElement> (getXmlFromBinary (data, sizeInBytes)))
-        if (xml->hasTagName (apvts.state.getType()))
-            apvts.replaceState (juce::ValueTree::fromXml (*xml));
+    {
+        auto restored = juce::ValueTree::fromXml (*xml);
+        if (sanitizeRestoredState (restored, apvts))
+            apvts.replaceState (restored);
+    }
 }
 
 juce::AudioProcessorEditor* LivestreamLevelerProcessor::createEditor()
