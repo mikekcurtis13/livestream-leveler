@@ -1587,6 +1587,72 @@ namespace
         CHECK_GT (sat.getSatLevel(), 0.0f);
     }
 
+    void testVariCompOffClearsStaleState()
+    {
+        auto makeParams = [] (float amount)
+        {
+            mkc::dsp::VariComp::Params params;
+            params.amount = amount;
+            params.dbiasNorm = 0.0f;
+            params.targetLufs = -14.0f;
+            return params;
+        };
+
+        mkc::dsp::VariComp warmed;
+        mkc::dsp::VariComp fresh;
+        warmed.prepare (kSampleRate, 2);
+        fresh.prepare (kSampleRate, 2);
+
+        warmed.setParams (makeParams (1.0f));
+
+        juce::AudioBuffer<float> work (2, kBlockSize);
+        double hotPhase = 0.0;
+        float hotGrDb = 0.0f;
+        for (int block = 0; block < 64; ++block)
+        {
+            fillSine (work, hotPhase, 997.0, 1.25f);
+            float* io[2] = { work.getWritePointer (0), work.getWritePointer (1) };
+            hotGrDb = std::max (hotGrDb, warmed.process (io, work.getNumSamples()));
+        }
+        CHECK_GT (hotGrDb, 0.5f);
+
+        auto offParams = makeParams (0.0f);
+        warmed.setParams (offParams);
+        fillSine (work, hotPhase, 997.0, 0.25f);
+        juce::AudioBuffer<float> bypassReference;
+        bypassReference.makeCopyOf (work);
+        {
+            float* io[2] = { work.getWritePointer (0), work.getWritePointer (1) };
+            const float offGrDb = warmed.process (io, work.getNumSamples());
+            CHECK_LT (std::abs (offGrDb), 1.0e-6f);
+        }
+        CHECK (buffersMatch (work, bypassReference, 1.0e-7f));
+
+        const auto activeParams = makeParams (0.5f);
+        warmed.setParams (activeParams);
+        fresh.setParams (activeParams);
+
+        juce::AudioBuffer<float> warmedProbe (2, kBlockSize);
+        juce::AudioBuffer<float> freshProbe (2, kBlockSize);
+        double probePhase = 0.0;
+        fillSine (warmedProbe, probePhase, 997.0, 0.5f);
+        freshProbe.makeCopyOf (warmedProbe);
+
+        float warmedGrDb = 0.0f;
+        float freshGrDb = 0.0f;
+        {
+            float* io[2] = { warmedProbe.getWritePointer (0), warmedProbe.getWritePointer (1) };
+            warmedGrDb = warmed.process (io, warmedProbe.getNumSamples());
+        }
+        {
+            float* io[2] = { freshProbe.getWritePointer (0), freshProbe.getWritePointer (1) };
+            freshGrDb = fresh.process (io, freshProbe.getNumSamples());
+        }
+
+        CHECK_LT (std::abs (warmedGrDb - freshGrDb), 1.0e-4f);
+        CHECK (buffersMatch (warmedProbe, freshProbe, 1.0e-5f));
+    }
+
     void testVariCompAndSatRejectUnsafeSamples()
     {
         juce::AudioBuffer<float> buffer (2, kBlockSize);
@@ -2141,6 +2207,28 @@ namespace
         }
     }
 
+    void testProcessorParameterIdsAreCurrent()
+    {
+        LivestreamLevelerProcessor processor;
+
+        const char* currentIds[] {
+            "inTrim", "target", "speed", "floor", "agcRange",
+            "pull", "dialogBias", "truePeak", "outTrim", "variComp",
+            "variSat", "bypass", "oneKnobMode", "vocalRider", "variMode"
+        };
+
+        for (const auto* id : currentIds)
+            CHECK (processor.apvts.getParameter (id) != nullptr);
+
+        const char* staleIds[] {
+            "gate", "depth", "voiceBias", "ceiling", "glue",
+            "pop", "tandemMode", "maxGain", "maxCut"
+        };
+
+        for (const auto* id : staleIds)
+            CHECK (processor.apvts.getParameter (id) == nullptr);
+    }
+
     struct AudioWindowMetrics
     {
         double avgBiasDb = 0.0;
@@ -2545,6 +2633,7 @@ int main()
     testAgcDialogBiasZeroLeavesNoTail();
     testAgcGateAndCollapseFreezeGainRide();
     testVariCompAndSatGeneratedSafety();
+    testVariCompOffClearsStaleState();
     testVariCompAndSatRejectUnsafeSamples();
     testStereoStateDspIgnoresExtraPreparedChannels();
     testMalformedDspParamsStayFinite();
@@ -2554,6 +2643,7 @@ int main()
     testDspPrepareHandlesHostileHostInputs();
     testDspHandlesVariableBlockSizes();
     testProcessorHandlesHostileBlocks();
+    testProcessorParameterIdsAreCurrent();
     testOptionalMosaicGoldenWindows();
     testOptionalDrumStemDoesNotReadAsDialogOrApplause();
     testOptionalCorporateReferencesDoNotStickAgcStates();

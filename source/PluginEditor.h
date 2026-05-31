@@ -32,11 +32,11 @@ private:
     std::unique_ptr<juce::LookAndFeel> brandLnF;
     juce::Image logoImage;
 
-    juce::Slider inTrimKnob, targetKnob, rangeKnob, glueKnob;
-    juce::Slider dialogBiasKnob, speedKnob, depthKnob, gateKnob, ceilingKnob;
+    juce::Slider inTrimKnob, targetKnob, rangeKnob, variCompKnob;
+    juce::Slider dialogBiasKnob, speedKnob, pullKnob, floorKnob, truePeakKnob;
     juce::Slider variSatKnob;
-    juce::Label  inTrimLbl,  targetLbl,  rangeLbl, glueLbl;
-    juce::Label  dialogBiasLbl, speedLbl, depthLbl, gateLbl, ceilingLbl;
+    juce::Label  inTrimLbl,  targetLbl,  rangeLbl, variCompLbl;
+    juce::Label  dialogBiasLbl, speedLbl, pullLbl, floorLbl, truePeakLbl;
     juce::Label  variSatLbl;
 
     juce::ToggleButton bypassButton { "Bypass" };
@@ -106,8 +106,8 @@ private:
 
     using SAttach = juce::AudioProcessorValueTreeState::SliderAttachment;
     using BAttach = juce::AudioProcessorValueTreeState::ButtonAttachment;
-    std::unique_ptr<SAttach> inTrimAtt, targetAtt, rangeAtt, glueAtt;
-    std::unique_ptr<SAttach> dialogBiasAtt, speedAtt, depthAtt, gateAtt, ceilingAtt;
+    std::unique_ptr<SAttach> inTrimAtt, targetAtt, rangeAtt, variCompAtt;
+    std::unique_ptr<SAttach> dialogBiasAtt, speedAtt, pullAtt, floorAtt, truePeakAtt;
     std::unique_ptr<SAttach> variSatAtt;
     std::unique_ptr<BAttach> bypassAtt;
     std::unique_ptr<BAttach> vocalRiderAtt;
@@ -120,23 +120,23 @@ private:
     float currentBiasDb     {0.0f};
     float currentLimGr      {0.0f};
     float currentTargetLufs {-16.0f};
-    float currentGateLufs   {-55.0f};
-    float currentMaxGain    {12.0f};
-    float currentMaxCut     {-24.0f};
+    float currentFloorLufs  {-55.0f};
+    float currentAgcBoostLimitDb {12.0f};
+    float currentAgcCutLimitDb   {-24.0f};
     float currentDialogBiasLu{7.0f};  // raw DBIAS knob value (LU offset target)
-    bool  currentGateActive {false};
+    bool  currentFloorActive {false};
 
     // Vari Comp inner-disc GR meter state. The outer arc is static
     // brandTan; the inner disc fills bottom-up to show live gain
     // reduction, with colour lerping coral (music) → sage (dialog) on
-    // currentBusCompMix. A Kotelnikov-style peak-hold trail rides above
+    // currentVariCompMix. A Kotelnikov-style peak-hold trail rides above
     // the live fill — instant attack, 1 s hold, 6 dB/s decay — so the
     // user can see how hard the comp just hit even after the GR has
     // started releasing. All values cached to threshold-guard property
     // writes; sentinel initials force first-tick writes so the ring
     // renders even at idle.
-    float currentBusCompMix      {-1.0f};
-    float currentBusCompGrNorm   {-1.0f};
+    float currentVariCompMix      {-1.0f};
+    float currentVariCompGrNorm   {-1.0f};
     float grPeakHoldNorm         {0.0f};
     float grPeakHoldTimer        {0.0f};
     float currentGrPeakHoldNorm  {-1.0f};
@@ -166,9 +166,9 @@ private:
     // currentLimiterGr / 12 dB.
     float currentLimGrNorm {-1.0f};
 
-    // Gate knob inner-disc state. Boolean — sage filled circle on the
-    // knob lights when the AGC is gated.
-    bool currentGateDotActive {false};
+    // Floor knob inner-disc state. Boolean — sage filled circle on the
+    // knob lights when the AGC is frozen below the floor.
+    bool currentFloorDotActive {false};
 
     // Vari Sat knob inner-disc state. Radial gradient that scales with
     // the knob value (0..1 normalised). Disc dark at 0, glows coral
@@ -241,7 +241,7 @@ private:
 
     // AGC gain-history sparkline buffer. 30 Hz timer × 240 samples = 8 s
     // of recent leveler GR (signed: positive = cut, negative = boost).
-    // Lives above Speed/Gate in the L-shape's empty area; gives a quick
+    // Lives above Speed/Floor in the L-shape's empty area; gives a quick
     // read on what the AGC has been doing without staring at the LUFS
     // meter. Ring buffer indexed by grHistoryIdx (oldest sample sits
     // there).
@@ -249,7 +249,7 @@ private:
     std::array<float, kGrHistorySize> grHistory {};
     int grHistoryIdx {0};
 
-    enum class Drag { None, Target, Gate };
+    enum class Drag { None, Target, Floor };
     Drag  activeDrag {Drag::None};
     float dragOffsetY {0.0f};
 

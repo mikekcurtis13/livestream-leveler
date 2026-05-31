@@ -323,7 +323,7 @@ public:
     bool isGated() const noexcept { return gated; }
 
     // True while the leveler's confidence-weighted detector says we're in a
-    // dialog section. Used by the Bus Comp stage to crossfade to a speech-
+    // dialog section. Used by the Vari Comp stage to crossfade to a speech-
     // tuned compressor when the user has Dialog Bias engaged.
     bool isDialogSection() const noexcept { return dialogSectionActive; }
 

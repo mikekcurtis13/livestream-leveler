@@ -23,20 +23,15 @@ namespace
     constexpr auto pInTrim     = "inTrim";
     constexpr auto pTarget     = "target";
     constexpr auto pSpeed      = "speed";
-    constexpr auto pGate       = "gate";
-    constexpr auto pMaxGain    = "maxGain";   // legacy: kept in APVTS for state compat; superseded by agcRange
-    constexpr auto pMaxCut     = "maxCut";    // legacy: kept in APVTS for state compat; superseded by agcRange
-    constexpr auto pAgcRange   = "agcRange";  // single bipolar-magnitude replacement for the two above
-    constexpr auto pDepth      = "depth";     // displayed as "Pull" (was "Pressure" / "Adherence") — id kept for state compat
-    constexpr auto pDialogBias = "voiceBias";  // displayed as "Dialog Bias" in v0.3+; id kept for state compat
-    constexpr auto pCeiling    = "ceiling";
-    constexpr auto pOutTrim    = "outTrim";   // legacy: kept in APVTS for state compat; no UI
-    constexpr auto pGlue       = "glue";
-    // Param ID stays "tandemMode" so saved presets/automation from v0.7.x
-    // continue to work after the Tandem → Vari rename. Variable name and
-    // displayed label use the new "Vari Mode" branding.
-    constexpr auto pVariMode   = "tandemMode";   // 0 = Auto, 1 = Dialog, 2 = Music
-    constexpr auto pPop        = "pop";
+    constexpr auto pFloor      = "floor";
+    constexpr auto pAgcRange   = "agcRange";
+    constexpr auto pPull       = "pull";
+    constexpr auto pDialogBias = "dialogBias";
+    constexpr auto pTruePeak   = "truePeak";
+    constexpr auto pOutTrim    = "outTrim";   // no UI; reserved output trim stage
+    constexpr auto pVariComp   = "variComp";
+    constexpr auto pVariMode   = "variMode";  // 0 = Auto, 1 = Dialog, 2 = Music
+    constexpr auto pVariSat    = "variSat";
     constexpr auto pBypass     = "bypass";
     // One-knob mode — UI-only flag. When true, the editor hides every
     // knob except Input Trim and expands the AGC GR sparkline into the
@@ -47,7 +42,7 @@ namespace
     constexpr auto pOneKnobMode = "oneKnobMode";
     // Vocal Rider override — when on, the Speed knob's attack/release
     // mapping is replaced with a fixed fast pair and Vari Comp is
-    // forced into Dialog mode regardless of the tandemMode param. The
+    // forced into Dialog mode regardless of the Vari Mode param. The
     // user's Speed and Vari Mode settings are untouched while engaged.
     constexpr auto pVocalRider = "vocalRider";
 
@@ -381,18 +376,10 @@ LivestreamLevelerProcessor::createLayout()
         juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 5.0f));
 
     layout.add (std::make_unique<FParam>(
-        juce::ParameterID { pGate, 1 }, "Floor",
+        juce::ParameterID { pFloor, 1 }, "Floor",
         juce::NormalisableRange<float>(-60.0f, -20.0f, 0.5f), -55.0f));
 
-    layout.add (std::make_unique<FParam>(
-        juce::ParameterID { pMaxGain, 1 }, "Max Boost",
-        juce::NormalisableRange<float>(0.0f, 24.0f, 0.1f), 12.0f));
-
-    layout.add (std::make_unique<FParam>(
-        juce::ParameterID { pMaxCut, 1 }, "Max Cut",
-        juce::NormalisableRange<float>(-48.0f, 0.0f, 0.1f), -24.0f));
-
-    // AGC Range — single knob that replaces Max Boost + Max Cut. Magnitude
+    // AGC Range — single knob for correction authority. Magnitude
     // (0..10) scales the AGC's boost ceiling and cut floor in lockstep,
     // preserving the asymmetric ratio (boost is half the depth of cut, on
     // purpose: amplifying noise during quiet passages is worse than
@@ -407,7 +394,7 @@ LivestreamLevelerProcessor::createLayout()
             })));
 
     layout.add (std::make_unique<FParam>(
-        juce::ParameterID { pDepth, 1 }, "Pull",
+        juce::ParameterID { pPull, 1 }, "Pull",
         juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 7.0f));
 
     layout.add (std::make_unique<FParam>(
@@ -415,7 +402,7 @@ LivestreamLevelerProcessor::createLayout()
         juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 7.0f));
 
     layout.add (std::make_unique<FParam>(
-        juce::ParameterID { pCeiling, 1 }, "True Peak",
+        juce::ParameterID { pTruePeak, 1 }, "True Peak",
         juce::NormalisableRange<float>(-6.0f, -0.5f, 0.05f), -1.0f));
 
     layout.add (std::make_unique<FParam>(
@@ -424,10 +411,10 @@ LivestreamLevelerProcessor::createLayout()
 
     // Vari Comp - one-knob broadcast comp between AGC and limiter. Knob reads
     // 0..10 (matches Speed / Pull / Dialog Bias visual scale); default
-    // 5.0 is moderate program-dependent leveling. Param ID stays "glue" for
-    // state compatibility; DSP normalizes to 0..1 internally.
+    // 5.0 is moderate program-dependent leveling. DSP normalizes to 0..1
+    // internally.
     layout.add (std::make_unique<FParam>(
-        juce::ParameterID { pGlue, 1 }, "Vari Comp",
+        juce::ParameterID { pVariComp, 1 }, "Vari Comp",
         juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 5.0f,
         juce::AudioParameterFloatAttributes()
             .withStringFromValueFunction ([] (float v, int) {
@@ -438,10 +425,9 @@ LivestreamLevelerProcessor::createLayout()
     // 2nd harmonic so program with sub content translates on phones /
     // laptops / car dashboards that can't reproduce the fundamental.
     // 0..10 scale matches the rest of the "intensity" knobs; default 3.0
-    // = ~30% strength, transparent on voice. Param ID is "pop" for state
-    // compatibility; display name is Vari Sat.
+    // = ~30% strength, transparent on voice.
     layout.add (std::make_unique<FParam>(
-        juce::ParameterID { pPop, 1 }, "Vari Sat",
+        juce::ParameterID { pVariSat, 1 }, "Vari Sat",
         juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 3.0f,
         juce::AudioParameterFloatAttributes()
             .withStringFromValueFunction ([] (float v, int) {
@@ -484,9 +470,9 @@ void LivestreamLevelerProcessor::prepareToPlay (double sampleRate, int blockSize
 
     // Reset detector so a fresh playback session doesn't open with a
     // stale "quiet" baseline triggering a surge on first block.
-    busCompLfState1     = 0.0f;
-    busCompLfState2     = 0.0f;
-    busCompLfBaselineDb = -50.0f;
+    variCompLfState1     = 0.0f;
+    variCompLfState2     = 0.0f;
+    variCompLfBaselineDb = -50.0f;
     momentaryMeter     .prepare (sampleRate, 2, 0.4);
     shortTermMeter     .prepare (sampleRate, 2, 3.0);
     inputShortTermMeter.prepare (sampleRate, 2, 3.0);
@@ -619,14 +605,14 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     const float inTrim    = apvts.getRawParameterValue (pInTrim   )->load();
     const float target    = apvts.getRawParameterValue (pTarget   )->load();
     const float speed     = apvts.getRawParameterValue (pSpeed    )->load();
-    const float gateLufs  = apvts.getRawParameterValue (pGate     )->load();
+    const float floorLufs = apvts.getRawParameterValue (pFloor    )->load();
     const float agcRange  = apvts.getRawParameterValue (pAgcRange )->load();
-    const float depth     = apvts.getRawParameterValue (pDepth    )->load();
+    const float pull      = apvts.getRawParameterValue (pPull     )->load();
     const float dialogBias = apvts.getRawParameterValue (pDialogBias)->load();
-    const float ceiling   = apvts.getRawParameterValue (pCeiling  )->load();
+    const float truePeak  = apvts.getRawParameterValue (pTruePeak )->load();
     const float outTrim   = apvts.getRawParameterValue (pOutTrim  )->load();
-    const float glueAmt   = apvts.getRawParameterValue (pGlue     )->load();
-    const float variSatAmt = apvts.getRawParameterValue (pPop      )->load();
+    const float variCompAmt = apvts.getRawParameterValue (pVariComp)->load();
+    const float variSatAmt = apvts.getRawParameterValue (pVariSat  )->load();
     const bool  vocalRider = apvts.getRawParameterValue (pVocalRider)->load() > 0.5f;
 
     constexpr float ln10over20 = 0.11512925465f;
@@ -682,20 +668,19 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     // — noise-floor-safety bias still applies; we just unblocked the boost.
     lp.maxBoostDb = agcRange * 1.5f;
     lp.maxCutDb   = agcRange * 2.4f;
-    lp.gateLufs   = gateLufs;
-    // Pull 0..10 → depth 0.0..1.0 (linear). Knob displays "8.0 (80%)" at
-    // default, which matches a literal depth of 0.80. Internal param ID
-    // remains "depth" for state compatibility with older presets.
-    lp.depth      = juce::jlimit (0.0f, 1.0f, depth * 0.1f);
+    lp.gateLufs   = floorLufs;
+    // Pull 0..10 → depth 0.0..1.0 (linear). Knob displays "7.0" at
+    // default, which maps to a literal depth of 0.70.
+    lp.depth      = juce::jlimit (0.0f, 1.0f, pull * 0.1f);
     lp.dialogBias = dialogBias;           // 0..10 LU offset directly (= max bias amount)
     leveler.setParams (lp);
 
     // Knob is 0..10 to match the rest of the UI's "intensity" knobs; the
     // comp itself takes 0..1. Single Vari Comp instance — DBIAS modulates
     // detector parameters between music and dialog endpoints rather than
-    // crossfading two separate comps (v0.6 tandem architecture). vari.setParams
+    // crossfading two separate comps. vari.setParams
     // is called below once dbiasNorm is computed.
-    const float busCompAmt01 = juce::jlimit (0.0f, 1.0f, glueAmt * 0.1f);
+    const float variCompAmt01 = juce::jlimit (0.0f, 1.0f, variCompAmt * 0.1f);
 
     // Vari Sat params built here, but setParams is called below once
     // variDialogMixState is computed — the saturator now lerps drive
@@ -708,7 +693,7 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
                               // LUFS targets (no extra distortion at hot targets)
 
     mkc::dsp::TruePeakLimiter::Params tpl;
-    tpl.ceilingDb   = ceiling;
+    tpl.ceilingDb   = truePeak;
     tpl.releaseMs   = 60.0f;
     tpl.lookaheadMs = 1.0f;
     limiter.setParams (tpl);
@@ -728,7 +713,7 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
 
     // Vari Comp (v0.7.2) — single-path dual-detector compressor with
     // vari-mu-style RMS release evolution and DBIAS-modulated detector
-    // parameters. The two-instance crossfade architecture (v0.6 "tandem")
+    // parameters. The old two-instance crossfade architecture
     // is gone. dbiasNorm (0..1) lerps a set of detector params between a
     // music endpoint and a dialog endpoint inside the comp; same value
     // drives the editor's knob colour.
@@ -773,9 +758,9 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
         if (midAbs > widebandPeakLin) widebandPeakLin = midAbs;
 
         // 2-pole LPF cascade
-        busCompLfState1 += lfCoef * (mid - busCompLfState1);
-        busCompLfState2 += lfCoef * (busCompLfState1 - busCompLfState2);
-        const float ax = std::abs (busCompLfState2);
+        variCompLfState1 += lfCoef * (mid - variCompLfState1);
+        variCompLfState2 += lfCoef * (variCompLfState1 - variCompLfState2);
+        const float ax = std::abs (variCompLfState2);
         if (ax > lfPeakLin) lfPeakLin = ax;
     }
     const float lfPeakDb = 20.0f * std::log10 (std::max (lfPeakLin, 1.0e-12f));
@@ -786,13 +771,13 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
         ? (float) (numSamples / srForRamp)
         : 0.001f;
     const float baselineAlpha = 1.0f - std::exp (-blockSec / 1.5f);
-    busCompLfBaselineDb += baselineAlpha * (lfPeakDb - busCompLfBaselineDb);
+    variCompLfBaselineDb += baselineAlpha * (lfPeakDb - variCompLfBaselineDb);
 
     const float lfEnergy   = lfPeakLin       * lfPeakLin;
     const float totalEnergy = widebandPeakLin * widebandPeakLin;
     const float lfRatio = lfEnergy / std::max (totalEnergy, 1.0e-12f);
 
-    const bool transientSurge = (lfPeakDb - busCompLfBaselineDb) > 12.0f
+    const bool transientSurge = (lfPeakDb - variCompLfBaselineDb) > 12.0f
                              && lfPeakDb > -15.0f
                              && lfRatio > 0.35f;
 
@@ -801,7 +786,7 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     // (surge), 300 ms (engaging dialog), or 150 ms (releasing to music).
     constexpr float dbiasFullScale = 5.0f;   // leveler bias of 5 dB → full dialog endpoint
     // Vocal Rider couples comp mode to Dialog regardless of the user's
-    // tandemMode parameter. The param itself is left alone so toggling
+    // Vari Mode setting. The param itself is left alone so toggling
     // Rider off snaps the comp back to whatever the user picked.
     const int variModeChoice = vocalRider
         ? 1
@@ -825,7 +810,7 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
 
     // Configure and run the Vari Comp.
     mkc::dsp::VariComp::Params tp;
-    tp.amount     = busCompAmt01;
+    tp.amount     = variCompAmt01;
     tp.dbiasNorm  = variDialogMixState;
     tp.targetLufs = target;
     vari.setParams (tp);

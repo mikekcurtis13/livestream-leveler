@@ -7,7 +7,7 @@
 
 namespace mkc::dsp
 {
-// One-knob broadcast-glue compressor — v0.7 architecture, renamed Vari Comp
+// One-knob broadcast compressor — v0.7 architecture, renamed Vari Comp
 // at v0.7.2. Double-meaning name: vari-mu-style release modulation in the
 // RMS detector, AND parameter set varies with content (DBIAS-modulated HPF
 // corner / peak attack / peak release / RMS release / blend curve).
@@ -45,8 +45,8 @@ namespace mkc::dsp
 // approximately constant across the knob's range regardless of program
 // density.
 //   0.00 : threshold above program, GR ≈ 0 — bypass-equivalent
-//   0.30 : Glue=3 default — ~2.5 dB GR on dense program
-//   0.50 : Glue=5 — ~4 dB GR on dense program
+//   0.30 : Vari Comp=3 default — ~2.5 dB GR on dense program
+//   0.50 : Vari Comp=5 — ~4 dB GR on dense program
 //   1.00 : aggressive broadcast squish, ~7+ dB GR on dense program
 class VariComp
 {
@@ -137,7 +137,7 @@ public:
         // and prevents stale envelope state from nudging the next attack.
         if (params.amount <= 1.0e-4f)
         {
-            grDb = 0.0f;
+            reset();
             return 0.0f;
         }
 

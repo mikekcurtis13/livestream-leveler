@@ -16,7 +16,7 @@ namespace
     const auto kCol_brandTan    = juce::Colour::fromRGB (0xa1, 0x8d, 0x6c);  // #a18d6c
     const auto kCol_brandCream  = juce::Colour::fromRGB (0xec, 0xe3, 0xd2);  // #ece3d2
     const auto kCol_peakMid     = juce::Colour::fromRGB (0x0f, 0x68, 0x78);  // #0f6878
-    const auto kCol_gateBright  = juce::Colour::fromRGB (0xb0, 0xd8, 0xd0);  // brightened sage
+    const auto kCol_floorActive = juce::Colour::fromRGB (0xb0, 0xd8, 0xd0);  // brightened sage
     const auto kCol_nearBlack   = juce::Colour::fromRGB (0x08, 0x0e, 0x10);  // window bg
     const auto kCol_well        = juce::Colour::fromRGB (0x05, 0x0b, 0x0d);  // panel bg
     const auto kCol_deepBlack   = juce::Colour::fromRGB (0x04, 0x07, 0x09);  // knob center / readout bg
@@ -82,7 +82,7 @@ namespace
     constexpr int kLufsBarW     = 64;     // split bar: IN half | OUT half, ~31.5 each
 
     // Meter panel inner = 290 - 12 = 278.
-    //   GATE label / tick strip    20 .. 46    (26 wide)
+    //   FLOOR label / tick strip   20 .. 46    (26 wide)
     //   LUFS bar (IN | OUT split)  46 .. 110   (64 wide)
     //   TRGT label space          110 .. 142   (32 wide)
     //   AGC col                   142 .. 174   (32 wide)
@@ -118,7 +118,7 @@ namespace
     constexpr int kLabelLineH   = 15;
 
     // Marker hit area — centered on marker Y, 26 wide × 18 tall.
-    constexpr int kGateMarkerCx   = kLufsBarX - 8;
+    constexpr int kFloorMarkerCx  = kLufsBarX - 8;
     constexpr int kTargetMarkerCx = kLufsBarX + kLufsBarW + 8;
 
     // Peak meter scale: -24 .. 0 dBFS
@@ -724,27 +724,27 @@ namespace
                 }
             }
 
-            // Optional gate-active indicator — soft sage gradient in the
-            // centre disc that turns on when the AGC is gated. Mirrors
-            // the LUFS bar's gate-active tint with the same gradient
+            // Optional floor-active indicator — soft sage gradient in the
+            // centre disc that turns on when the AGC is frozen below
+            // floor. Mirrors the LUFS bar's tint with the same gradient
             // softness as the Vari Sat saturation glow. Read as int to
             // avoid juce::var's `operator bool()` quirk (which can
             // return whether the var is defined rather than the stored
             // bool value depending on JUCE version).
-            if (props.contains ("gateActive") && (int) props["gateActive"] != 0)
+            if (props.contains ("floorActive") && (int) props["floorActive"] != 0)
             {
                 // Match the other centre-disc glow disks (Vari Sat,
                 // Speed, Pull) so all four read as the same family of
-                // visual feedback. Gate is a binary state (on / off)
-                // rather than a continuous intensity, so the centre
+                // visual feedback. Floor-active is binary rather than a
+                // continuous intensity, so the centre
                 // alpha is parked at ~0.65 — toward the upper half of
-                // the other glows' 0.05..0.85 range so the gate-active
-                // signal reads as positive activity, not background.
+                // the other glows' 0.05..0.85 range so the cue reads
+                // as positive activity, not background.
                 const float glowR = innerR * 0.95f;
                 juce::ColourGradient grad (
-                    kCol_gateBright.withAlpha (0.65f),
+                    kCol_floorActive.withAlpha (0.65f),
                     cx, cy,
-                    kCol_gateBright.withAlpha (0.0f),
+                    kCol_floorActive.withAlpha (0.0f),
                     cx + glowR, cy,
                     true);
                 g.setGradientFill (grad);
@@ -969,7 +969,7 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     setResizable (false, false);
 
     // Load the logo BEFORE setSize() so the first resized() pass sees a
-    // valid image and can position header elements (the Vari-Mu pill, in
+    // valid image and can position header elements (the Vari Mode pill, in
     // particular) relative to the logo's actual width. Otherwise resized()
     // computes logoW=0 and places things on top of where the logo will
     // eventually paint.
@@ -989,17 +989,17 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     styleKnob (targetKnob,    kCol_brandTan);
     styleKnob (rangeKnob,     kCol_brandTan);
     styleKnob (speedKnob,     kCol_brandTan);
-    styleKnob (gateKnob,      kCol_brandSage);
+    styleKnob (floorKnob,     kCol_brandSage);
 
     // Row 2 — Tweaks (perception + post-AGC processing)
     styleKnob (dialogBiasKnob, kCol_brandSage);
-    styleKnob (depthKnob,     kCol_brandTan);
-    styleKnob (glueKnob,      kCol_brandTan);
-    styleKnob (variSatKnob,       kCol_brandTan);
-    styleKnob (ceilingKnob,   kCol_brandTan);
+    styleKnob (pullKnob,      kCol_brandTan);
+    styleKnob (variCompKnob,  kCol_brandTan);
+    styleKnob (variSatKnob,   kCol_brandTan);
+    styleKnob (truePeakKnob,  kCol_brandTan);
 
-    for (auto* s : { &inTrimKnob, &targetKnob, &rangeKnob, &speedKnob, &gateKnob,
-                     &dialogBiasKnob, &depthKnob, &glueKnob, &variSatKnob, &ceilingKnob })
+    for (auto* s : { &inTrimKnob, &targetKnob, &rangeKnob, &speedKnob, &floorKnob,
+                     &dialogBiasKnob, &pullKnob, &variCompKnob, &variSatKnob, &truePeakKnob })
         addAndMakeVisible (*s);
 
     // Hover tooltips. Plain-English one-liners pulled from the user
@@ -1017,7 +1017,7 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
                                "Range — how far the AGC is allowed to move. 10 is full "
                                "broadcast authority (+12 / −24 dB); 0 freezes the AGC. "
                                "Inner ring shows live boost (sage) and cut (coral).")));
-    depthKnob     .setTooltip (juce::String (juce::CharPointer_UTF8 (
+    pullKnob      .setTooltip (juce::String (juce::CharPointer_UTF8 (
                                "Pull — how forcefully the AGC chases the target. Range "
                                "is how far it can move; Pull is how hard. 0 floats "
                                "freely; 10 locks tight. Default 7 fits most material.")));
@@ -1025,7 +1025,7 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
                                "Speed — AGC attack and release. 0 is program-brick "
                                "(5 s / 8 s); 10 is responsive (200 ms / 700 ms). "
                                "Higher chases faster, lower is smoother.")));
-    gateKnob      .setTooltip (juce::String (juce::CharPointer_UTF8 (
+    floorKnob     .setTooltip (juce::String (juce::CharPointer_UTF8 (
                                "Floor — LUFS level below which the AGC stops "
                                "chasing. Prevents boosting noise floors. Safety net "
                                "for silence, not a noise gate.")));
@@ -1033,7 +1033,7 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
                                "Dialog Bias — when the detector hears spoken dialog, "
                                "lowers the effective LUFS target by up to N LU so a "
                                "presenter doesn't punch over the music or crowd bed.")));
-    glueKnob      .setTooltip (juce::String (juce::CharPointer_UTF8 (
+    variCompKnob  .setTooltip (juce::String (juce::CharPointer_UTF8 (
                                "Vari Comp — dual-detector compressor with a target-"
                                "relative threshold. Inner ring shows GR (full = −6 dB). "
                                "Auto makeup is always on. Character shifts with the "
@@ -1042,7 +1042,7 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
                                "Vari Sat — asymmetric saturator after Vari Comp. Adds "
                                "2nd harmonic so perceived bass survives translation to "
                                "phones, laptops, and car dashboards.")));
-    ceilingKnob   .setTooltip (juce::String (juce::CharPointer_UTF8 (
+    truePeakKnob  .setTooltip (juce::String (juce::CharPointer_UTF8 (
                                "True Peak — brickwall ceiling. Output never exceeds "
                                "this, measured in true-peak (ITU-R BS.1770-4). "
                                "−1.0 dBTP is safe for most streaming destinations.")));
@@ -1064,14 +1064,12 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     // both knobs as of v0.7.5. Text-only (icons retired); colour
     // coding does the heavy lifting — coral MUSIC, sage DIALOG, and
     // AUTO renders A/U coral and T/O sage so the bicolour spelling
-    // signals "either music or dialog automatically." Param ID stays
-    // "tandemMode" with indices 0=Auto / 1=Dialog / 2=Music for state
-    // compat with saved presets/automation from v0.7.x.
+    // signals "either music or dialog automatically."
     variModeButton = std::make_unique<VariModePill> (
         kCol_brandCoral, kCol_brandSage, kCol_brandCream, kCol_well);
     variModeButton->onClick = [this]
     {
-        if (auto* tp = proc.apvts.getParameter ("tandemMode"))
+        if (auto* tp = proc.apvts.getParameter ("variMode"))
         {
             const int curIdx = (int) (tp->getValue() * 2.0f + 0.5f);
             const int nxtIdx = (curIdx + 1) % 3;
@@ -1085,7 +1083,7 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
                                 "AUTO lets the voice detector decide; DIALOG and "
                                 "MUSIC force the endpoint. Drives both Vari Comp "
                                 "and Vari Sat in lockstep.")));
-    // Pill sits below the "Vari Comp" label, outside the glueKnob's
+    // Pill sits below the "Vari Comp" label, outside the variCompKnob's
     // bounds — so it lives as a direct child of the editor, not the
     // slider. Bounds (editor-local) are set in resized() below.
     addAndMakeVisible (*variModeButton);
@@ -1094,7 +1092,7 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     // the Vari Mode (AUTO) pill: cream outline, well-brightened fill,
     // sage "VOX" text. While engaged the processor uses fast
     // attack/release and forces Dialog comp mode regardless of the
-    // user's tandemMode.
+    // user's Vari Mode setting.
     vocalRiderButton = std::make_unique<VocalRiderPill> (
         kCol_brandSage, kCol_brandCream, kCol_well);
     vocalRiderButton->setTooltip (juce::String (juce::CharPointer_UTF8 (
@@ -1165,30 +1163,30 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     styleLabel (targetLbl,    "Target LUFS");
     styleLabel (rangeLbl,     "Range");
     styleLabel (speedLbl,     "Speed");
-    styleLabel (gateLbl,      "Floor");
+    styleLabel (floorLbl,     "Floor");
 
     styleLabel (dialogBiasLbl, "Dialog Bias");
-    styleLabel (depthLbl,     "Pull");
-    styleLabel (glueLbl,      "Vari Comp");
-    styleLabel (variSatLbl,       "Vari Sat");
-    styleLabel (ceilingLbl,   "True Peak");
+    styleLabel (pullLbl,      "Pull");
+    styleLabel (variCompLbl,  "Vari Comp");
+    styleLabel (variSatLbl,   "Vari Sat");
+    styleLabel (truePeakLbl,  "True Peak");
 
-    for (auto* l : { &inTrimLbl, &targetLbl, &rangeLbl, &speedLbl, &gateLbl,
-                     &dialogBiasLbl, &depthLbl, &glueLbl, &variSatLbl, &ceilingLbl })
+    for (auto* l : { &inTrimLbl, &targetLbl, &rangeLbl, &speedLbl, &floorLbl,
+                     &dialogBiasLbl, &pullLbl, &variCompLbl, &variSatLbl, &truePeakLbl })
         addAndMakeVisible (*l);
 
-    // APVTS attachments — preserve existing parameter IDs for state compat.
+    // APVTS attachments — current parameter IDs match the on-screen labels.
     inTrimAtt    = std::make_unique<SAttach>(p.apvts, "inTrim",    inTrimKnob);
     targetAtt    = std::make_unique<SAttach>(p.apvts, "target",    targetKnob);
     rangeAtt     = std::make_unique<SAttach>(p.apvts, "agcRange",  rangeKnob);
-    glueAtt      = std::make_unique<SAttach>(p.apvts, "glue",      glueKnob);
+    variCompAtt = std::make_unique<SAttach>(p.apvts, "variComp", variCompKnob);
 
-    dialogBiasAtt = std::make_unique<SAttach>(p.apvts, "voiceBias", dialogBiasKnob);  // legacy id, kept for state compat
+    dialogBiasAtt = std::make_unique<SAttach>(p.apvts, "dialogBias", dialogBiasKnob);
     speedAtt     = std::make_unique<SAttach>(p.apvts, "speed",     speedKnob);
-    depthAtt     = std::make_unique<SAttach>(p.apvts, "depth",     depthKnob);
-    gateAtt      = std::make_unique<SAttach>(p.apvts, "gate",      gateKnob);
-    ceilingAtt   = std::make_unique<SAttach>(p.apvts, "ceiling",   ceilingKnob);
-    variSatAtt   = std::make_unique<SAttach>(p.apvts, "pop",       variSatKnob);
+    pullAtt      = std::make_unique<SAttach>(p.apvts, "pull",      pullKnob);
+    floorAtt     = std::make_unique<SAttach>(p.apvts, "floor",     floorKnob);
+    truePeakAtt  = std::make_unique<SAttach>(p.apvts, "truePeak",  truePeakKnob);
+    variSatAtt   = std::make_unique<SAttach>(p.apvts, "variSat",   variSatKnob);
 
     bypassAtt    = std::make_unique<BAttach>(p.apvts, "bypass",    bypassButton);
     vocalRiderAtt = std::make_unique<BAttach>(p.apvts, "vocalRider", *vocalRiderButton);
@@ -1471,11 +1469,11 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
         g.setColour (kCol_well);
         g.fillRoundedRectangle (lufsBar, 3.0f);
 
-        // Gate-active sage tint spans both halves — the gate is an AGC
-        // condition that informs the whole picture, not one side.
-        if (currentGateActive)
+        // Floor-active sage tint spans both halves — the floor hold is
+        // an AGC condition that informs the whole picture, not one side.
+        if (currentFloorActive)
         {
-            const float gy = lufsToY (currentGateLufs);
+            const float gy = lufsToY (currentFloorLufs);
             juce::Graphics::ScopedSaveState s (g);
             juce::Path clip;
             clip.addRoundedRectangle (lufsBar, 3.0f);
@@ -1548,18 +1546,18 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
 
         // FLOOR marker (sage) — line + "FLOOR" label to the LEFT
         {
-            const float gy = lufsToY (currentGateLufs);
-            const auto col = currentGateActive ? kCol_gateBright : kCol_brandSage;
-            const float th = currentGateActive ? 2.0f : 1.5f;
+            const float gy = lufsToY (currentFloorLufs);
+            const auto col = currentFloorActive ? kCol_floorActive : kCol_brandSage;
+            const float th = currentFloorActive ? 2.0f : 1.5f;
             g.setColour (col);
             g.fillRect (juce::Rectangle<float> (lufsBar.getX() - 2.0f, gy - th * 0.5f,
                                                 kLufsBarW + 4.0f, th));
 
             // Label sits in the tick-strip column. Tick numbers are on integer
             // 10-dB rows; floor is typically at -55, so the two don't collide.
-            // "FLOOR" (5 chars) is wider than the old "GATE" — use the full
-            // panel-left-to-bar width and drawFittedText to shrink it just
-            // enough that it never clips, same approach as the DBIAS label.
+            // Use the full panel-left-to-bar width and drawFittedText to
+            // shrink it just enough that it never clips, same approach
+            // as the DBIAS label.
             auto lf = sansFont (12.0f, true);
             g.setFont (lf);
             const int labelX = kMeterPanelX + 2;
@@ -1647,9 +1645,9 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
         constexpr float kAgcBottomBound = (float) kBarBottomY;
 
         const float boostTop  = juce::jmax (kAgcTopBound,
-                                            centerY - currentMaxGain * pixPerDb);
+                                            centerY - currentAgcBoostLimitDb * pixPerDb);
         const float cutBottom = juce::jmin (kAgcBottomBound,
-                                            centerY - currentMaxCut * pixPerDb);   // currentMaxCut < 0
+                                            centerY - currentAgcCutLimitDb * pixPerDb);   // currentAgcCutLimitDb < 0
 
         const juce::Rectangle<float> boostZone (rect.getX(), boostTop,
                                                 rect.getWidth(), centerY - boostTop);
@@ -1659,17 +1657,17 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
         // 1 — empty headroom rectangles (slightly lifted off the well)
         const auto agcZoneBg = juce::Colour::fromRGB (0x05, 0x10, 0x14);
         g.setColour (agcZoneBg);
-        if (currentMaxGain  >  0.05f) g.fillRect (boostZone);
-        if (currentMaxCut   < -0.05f) g.fillRect (cutZone);
+        if (currentAgcBoostLimitDb  >  0.05f) g.fillRect (boostZone);
+        if (currentAgcCutLimitDb   < -0.05f) g.fillRect (cutZone);
 
         // 2 — live gain motion within those zones
-        if (agcDb > 0.05f && currentMaxGain > 0.05f)
+        if (agcDb > 0.05f && currentAgcBoostLimitDb > 0.05f)
         {
             const float h = std::min (agcDb * pixPerDb, boostZone.getHeight());
             g.setColour (kCol_brandSage);
             g.fillRect (juce::Rectangle<float> (rect.getX(), centerY - h, rect.getWidth(), h));
         }
-        else if (agcDb < -0.05f && currentMaxCut < -0.05f)
+        else if (agcDb < -0.05f && currentAgcCutLimitDb < -0.05f)
         {
             const float h = std::min (-agcDb * pixPerDb, cutZone.getHeight());
             g.setColour (kCol_brandCoral);
@@ -1678,8 +1676,8 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
 
         // 3 — cream outline around each zone so they read against the panel
         g.setColour (kCol_brandCream.withAlpha (0.4f));
-        if (currentMaxGain  >  0.05f) g.drawRect (boostZone, 1.0f);
-        if (currentMaxCut   < -0.05f) g.drawRect (cutZone,   1.0f);
+        if (currentAgcBoostLimitDb  >  0.05f) g.drawRect (boostZone, 1.0f);
+        if (currentAgcCutLimitDb   < -0.05f) g.drawRect (cutZone,   1.0f);
 
         // 4 — target line crossing the zone boundary
         g.setColour (kCol_brandCream);
@@ -1882,7 +1880,7 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
     //     Input Trim · Target LUFS · Range · Pull · Dialog Bias
     //   Row 2 (left 2 cells continue AGC, right 3 cells are Vari &
     //          Limiter with its own banner):
-    //     Speed · Gate || Vari Comp · Vari Sat · True Peak
+    //     Speed · Floor || Vari Comp · Vari Sat · True Peak
     //
     // The L-shape is drawn as one continuous panel (full row 1 + the
     // left two cells of row 2 plus the row gap between them, so the
@@ -2107,7 +2105,7 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
         g.setColour (kCol_well);
         g.fillPath (lBody);
         // Outline at 1.5 px and a touch more alpha than kCol_border so the
-        // L-extension under Speed / Gate reads clearly as part of the AGC
+        // L-extension under Speed / Floor reads clearly as part of the AGC
         // panel rather than free-floating against the editor backdrop.
         // The horizontal segment between (right, row1BotR) and
         // (splitX, row1BotR) is intentionally omitted — the Vari &
@@ -2137,7 +2135,7 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
         (void) row2BodyTop;
 
         // ── AGC gain-history sparkline ───────────────────────────────
-        // Lives in the L-shape's empty area above Speed and Gate. Each
+        // Lives in the L-shape's empty area above Speed and Floor. Each
         // ring-buffer sample becomes one vertical 1 px column; positive
         // GR (cut) draws downward from the centre line in coral, negative
         // GR (boost) draws upward in sage. The chart is the visualisation
@@ -2350,13 +2348,13 @@ void LivestreamLevelerEditor::resized()
 
     // L-shape AGC layout:
     //   Row 1: Input Trim · Target LUFS · Range · Pull · Speed
-    //   Row 2: Dialog Bias · Gate || Vari Comp · Vari Sat · True Peak
-    // Dialog Bias and Gate continue the AGC group on row 2's left side;
+    //   Row 2: Dialog Bias · Floor || Vari Comp · Vari Sat · True Peak
+    // Dialog Bias and Floor continue the AGC group on row 2's left side;
     // the remaining three knobs sit under the "Vari & Limiter" banner.
-    juce::Slider* row1Knobs[5]  = { &inTrimKnob,    &targetKnob,    &rangeKnob, &depthKnob, &speedKnob      };
-    juce::Label*  row1Labels[5] = { &inTrimLbl,     &targetLbl,     &rangeLbl,  &depthLbl,  &speedLbl       };
-    juce::Slider* row2Knobs[5]  = { &dialogBiasKnob,&gateKnob,      &glueKnob,  &variSatKnob,   &ceilingKnob    };
-    juce::Label*  row2Labels[5] = { &dialogBiasLbl, &gateLbl,       &glueLbl,   &variSatLbl,    &ceilingLbl     };
+    juce::Slider* row1Knobs[5]  = { &inTrimKnob,    &targetKnob,    &rangeKnob, &pullKnob, &speedKnob      };
+    juce::Label*  row1Labels[5] = { &inTrimLbl,     &targetLbl,     &rangeLbl,  &pullLbl,  &speedLbl       };
+    juce::Slider* row2Knobs[5]  = { &dialogBiasKnob, &floorKnob, &variCompKnob, &variSatKnob, &truePeakKnob };
+    juce::Label*  row2Labels[5] = { &dialogBiasLbl,  &floorLbl,  &variCompLbl,  &variSatLbl,  &truePeakLbl  };
 
     layoutRow (row1Knobs, row1Labels, kKnobAreaY);
     layoutRow (row2Knobs, row2Labels, kKnobAreaY + rowH + kRowGap);
@@ -2472,8 +2470,8 @@ void LivestreamLevelerEditor::applyShowModeLock()
         c.setAlpha (dimAlpha);
     };
 
-    for (auto* s : { &inTrimKnob, &targetKnob, &rangeKnob, &speedKnob, &gateKnob,
-                     &dialogBiasKnob, &depthKnob, &glueKnob, &variSatKnob, &ceilingKnob })
+    for (auto* s : { &inTrimKnob, &targetKnob, &rangeKnob, &speedKnob, &floorKnob,
+                     &dialogBiasKnob, &pullKnob, &variCompKnob, &variSatKnob, &truePeakKnob })
         guard (*s);
 
     guard (bypassButton);
@@ -2485,7 +2483,7 @@ void LivestreamLevelerEditor::applyShowModeLock()
         guard (*variModeButton);
 
     // showModeButton itself stays full-brightness and clickable so the
-    // lock can be released. Marker drags (Target/Gate on the LUFS bar)
+    // lock can be released. Marker drags (Target/Floor on the LUFS bar)
     // are gated separately in mouseDown().
 }
 
@@ -2527,22 +2525,22 @@ void LivestreamLevelerEditor::setTopPanelVisible (bool showAll)
     targetKnob   .setVisible (showAll);
     rangeKnob    .setVisible (showAll);
     speedKnob    .setVisible (showAll);
-    gateKnob     .setVisible (showAll);
+    floorKnob     .setVisible (showAll);
     dialogBiasKnob.setVisible (showAll);
-    depthKnob    .setVisible (showAll);
-    glueKnob     .setVisible (showAll);
+    pullKnob      .setVisible (showAll);
+    variCompKnob .setVisible (showAll);
     variSatKnob  .setVisible (showAll);
-    ceilingKnob  .setVisible (showAll);
+    truePeakKnob .setVisible (showAll);
 
     targetLbl    .setVisible (showAll);
     rangeLbl     .setVisible (showAll);
     speedLbl     .setVisible (showAll);
-    gateLbl      .setVisible (showAll);
+    floorLbl     .setVisible (showAll);
     dialogBiasLbl.setVisible (showAll);
-    depthLbl     .setVisible (showAll);
-    glueLbl      .setVisible (showAll);
+    pullLbl      .setVisible (showAll);
+    variCompLbl .setVisible (showAll);
     variSatLbl   .setVisible (showAll);
-    ceilingLbl   .setVisible (showAll);
+    truePeakLbl  .setVisible (showAll);
 
     if (variModeButton)   variModeButton  ->setVisible (showAll);
     if (vocalRiderButton) vocalRiderButton->setVisible (showAll);
@@ -2806,7 +2804,7 @@ void LivestreamLevelerEditor::mouseMove (const juce::MouseEvent& e)
     const auto p = e.position;
 
     const auto tArea = markerHitArea ((float) kTargetMarkerCx, lufsToY (currentTargetLufs));
-    const auto gArea = markerHitArea ((float) kGateMarkerCx,   lufsToY (currentGateLufs));
+    const auto gArea = markerHitArea ((float) kFloorMarkerCx,   lufsToY (currentFloorLufs));
 
     if (tArea.contains (p) || gArea.contains (p))
         setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
@@ -2819,17 +2817,17 @@ void LivestreamLevelerEditor::mouseDown (const juce::MouseEvent& e)
     if (showModeLocked) return;
 
     // One-knob mode locks every adjustable param except Input Trim
-    // (knob) and the demo / activation flow. The Target and Gate
-    // markers on the LUFS bar are also "params" — gate them too so
+    // (knob) and the demo / activation flow. The Target and Floor
+    // markers on the LUFS bar are also params — lock them too so
     // the only thing a one-knob user can change is the Input Trim
     // knob itself.
     if (currentOneKnobMode) return;
 
     const auto p = e.position;
     const float ty = lufsToY (currentTargetLufs);
-    const float gy = lufsToY (currentGateLufs);
+    const float gy = lufsToY (currentFloorLufs);
     const auto tArea = markerHitArea ((float) kTargetMarkerCx, ty);
-    const auto gArea = markerHitArea ((float) kGateMarkerCx,   gy);
+    const auto gArea = markerHitArea ((float) kFloorMarkerCx,   gy);
 
     const bool inT = tArea.contains (p);
     const bool inG = gArea.contains (p);
@@ -2837,9 +2835,9 @@ void LivestreamLevelerEditor::mouseDown (const juce::MouseEvent& e)
     auto pickWhich = [&]() -> Drag
     {
         if (inT && inG)
-            return std::abs (p.y - ty) < std::abs (p.y - gy) ? Drag::Target : Drag::Gate;
+            return std::abs (p.y - ty) < std::abs (p.y - gy) ? Drag::Target : Drag::Floor;
         if (inT) return Drag::Target;
-        if (inG) return Drag::Gate;
+        if (inG) return Drag::Floor;
         return Drag::None;
     };
 
@@ -2849,10 +2847,10 @@ void LivestreamLevelerEditor::mouseDown (const juce::MouseEvent& e)
         dragOffsetY = p.y - ty;
         proc.apvts.getParameter ("target")->beginChangeGesture();
     }
-    else if (activeDrag == Drag::Gate)
+    else if (activeDrag == Drag::Floor)
     {
         dragOffsetY = p.y - gy;
-        proc.apvts.getParameter ("gate")->beginChangeGesture();
+        proc.apvts.getParameter ("floor")->beginChangeGesture();
     }
 }
 
@@ -2863,7 +2861,7 @@ void LivestreamLevelerEditor::mouseDrag (const juce::MouseEvent& e)
     const float adjustedY = e.position.y - dragOffsetY;
     const float lufs = yToLufs (adjustedY);
 
-    const char* paramId = (activeDrag == Drag::Target) ? "target" : "gate";
+    const char* paramId = (activeDrag == Drag::Target) ? "target" : "floor";
     auto* param = proc.apvts.getParameter (paramId);
     const auto& range = static_cast<juce::AudioParameterFloat*> (param)->getNormalisableRange();
     const float clamped = juce::jlimit (range.start, range.end, lufs);
@@ -2874,8 +2872,8 @@ void LivestreamLevelerEditor::mouseUp (const juce::MouseEvent&)
 {
     if (activeDrag == Drag::Target)
         proc.apvts.getParameter ("target")->endChangeGesture();
-    else if (activeDrag == Drag::Gate)
-        proc.apvts.getParameter ("gate")->endChangeGesture();
+    else if (activeDrag == Drag::Floor)
+        proc.apvts.getParameter ("floor")->endChangeGesture();
 
     activeDrag = Drag::None;
 }
@@ -2936,7 +2934,7 @@ void LivestreamLevelerEditor::timerCallback()
     const float vb  = proc.getDialogBiasDb();
     const float lim = proc.getLimiterGrDb();
     const float tg  = proc.apvts.getRawParameterValue ("target")   ->load();
-    const float gt  = proc.apvts.getRawParameterValue ("gate")     ->load();
+    const float gt  = proc.apvts.getRawParameterValue ("floor")     ->load();
     // Boost / cut zones on the LUFS meter mirror the AGC's actual reach.
     // The processor derives these from agcRange (×1.5 boost, ×2.4 cut as
     // of v0.4.2); re-derive them here with the same scaling so the visible
@@ -2946,7 +2944,7 @@ void LivestreamLevelerEditor::timerCallback()
     const float ar  = proc.apvts.getRawParameterValue ("agcRange") ->load();
     const float mb  =  ar * 1.5f;
     const float mc  = -ar * 2.4f;
-    const float dbk = proc.apvts.getRawParameterValue ("voiceBias")->load();  // legacy id
+    const float dbk = proc.apvts.getRawParameterValue ("dialogBias")->load();
     const bool  ga  = proc.isGateActive();
 
     // Peak-hold ballistics: instant attack, 1.5s hold, 12 dB/s decay.
@@ -3124,7 +3122,7 @@ void LivestreamLevelerEditor::timerCallback()
     // while the AGC is applying a meaningful correction (steady boost
     // or cut) and fades when the gain settles near 0. Slightly slower
     // than Speed's motion EMA (~500 ms vs 300 ms) because Pull is the
-    // "depth" axis — we want the glow to track sustained work, not
+    // depth axis — we want the glow to track sustained work, not
     // every transient. Scale tuned so 6 dB of GR reads as full glow.
     {
         constexpr float kPullEmaAlpha = 1.0f / 15.0f;   // ~500 ms @ 30 Hz
@@ -3148,9 +3146,9 @@ void LivestreamLevelerEditor::timerCallback()
         {
             currentPullActivityNorm    = pullNorm;
             currentPullActivityCutSide = cutSide;
-            depthKnob.getProperties().set ("pullActivity", pullNorm);
-            depthKnob.getProperties().set ("pullActivityColour", pullCol.toString());
-            depthKnob.repaint();
+            pullKnob.getProperties().set ("pullActivity", pullNorm);
+            pullKnob.getProperties().set ("pullActivityColour", pullCol.toString());
+            pullKnob.repaint();
         }
     }
 
@@ -3158,7 +3156,7 @@ void LivestreamLevelerEditor::timerCallback()
     // and host automation update the pill's render state.
     if (variModeButton)
     {
-        const int tm = (int) proc.apvts.getRawParameterValue ("tandemMode")->load();
+        const int tm = (int) proc.apvts.getRawParameterValue ("variMode")->load();
         if (tm != currentVariMode)
         {
             currentVariMode = tm;
@@ -3176,7 +3174,7 @@ void LivestreamLevelerEditor::timerCallback()
         const float bcMix = proc.getVariDialogMix();
         const float gr    = proc.getVariGrDb();
         // Normalize to 6 dB visual ceiling — beyond that the meter pegs.
-        // Matches the tone of the LIM bar (12 dB scale): the Glue rarely
+        // Matches the tone of the LIM bar (12 dB scale): Vari Comp rarely
         // applies more than ~3 dB GR even on dense program, so 6 dB gives
         // visible dynamics without making 1 dB look like nothing.
         constexpr float kGrCeilingDb = 6.0f;
@@ -3200,18 +3198,18 @@ void LivestreamLevelerEditor::timerCallback()
         // Threshold-guard the property writes so we only repaint the knob
         // when something visibly changed.
         const bool peakChanged = std::abs (grPeakHoldNorm - currentGrPeakHoldNorm) > 0.01f;
-        if (std::abs (bcMix  - currentBusCompMix) > 0.01f
-         || std::abs (grNorm - currentBusCompGrNorm) > 0.01f
+        if (std::abs (bcMix  - currentVariCompMix) > 0.01f
+         || std::abs (grNorm - currentVariCompGrNorm) > 0.01f
          || peakChanged)
         {
-            currentBusCompMix     = bcMix;
-            currentBusCompGrNorm  = grNorm;
+            currentVariCompMix     = bcMix;
+            currentVariCompGrNorm  = grNorm;
             currentGrPeakHoldNorm = grPeakHoldNorm;
             const auto col = kCol_brandCoral.interpolatedWith (kCol_brandSage, bcMix);
-            glueKnob.getProperties().set ("grAmount",   grNorm);
-            glueKnob.getProperties().set ("grColour",   col.toString());
-            glueKnob.getProperties().set ("grPeakHold", grPeakHoldNorm);
-            glueKnob.repaint();
+            variCompKnob.getProperties().set ("grAmount",   grNorm);
+            variCompKnob.getProperties().set ("grColour",   col.toString());
+            variCompKnob.getProperties().set ("grPeakHold", grPeakHoldNorm);
+            variCompKnob.repaint();
         }
     }
 
@@ -3229,7 +3227,7 @@ void LivestreamLevelerEditor::timerCallback()
     // alone instead of duplicating across two knobs.
     {
         const float lvlGr       = proc.getLevelerGrDb();   // +cut, -boost
-        const float pullSetting = proc.apvts.getRawParameterValue ("depth")->load();
+        const float pullSetting = proc.apvts.getRawParameterValue ("pull")->load();
         constexpr float kMaxBoostDb = 15.0f;   // ar*1.5 at ar=10
         constexpr float kMaxCutDb   = 24.0f;   // ar*2.4 at ar=10
 
@@ -3301,21 +3299,21 @@ void LivestreamLevelerEditor::timerCallback()
         if (std::abs (limNorm - currentLimGrNorm) > 0.01f)
         {
             currentLimGrNorm = limNorm;
-            ceilingKnob.getProperties().set ("grAmount", limNorm);
-            ceilingKnob.getProperties().set ("grColour", kCol_brandCoral.toString());
-            ceilingKnob.repaint();
+            truePeakKnob.getProperties().set ("grAmount", limNorm);
+            truePeakKnob.getProperties().set ("grColour", kCol_brandCoral.toString());
+            truePeakKnob.repaint();
         }
     }
 
-    // Gate inner-disc — small filled sage circle that lights when the
-    // AGC is gated, mirroring the LUFS bar's gate-active sage tint.
+    // Floor inner-disc — small filled sage circle that lights when the
+    // AGC is frozen below the floor, mirroring the LUFS bar's sage tint.
     // Stored as int so the LookAndFeel's read-as-int comparison works
     // regardless of juce::var's operator bool() behaviour.
-    if (ga != currentGateDotActive)
+    if (ga != currentFloorDotActive)
     {
-        currentGateDotActive = ga;
-        gateKnob.getProperties().set ("gateActive", ga ? 1 : 0);
-        gateKnob.repaint();
+        currentFloorDotActive = ga;
+        floorKnob.getProperties().set ("floorActive", ga ? 1 : 0);
+        floorKnob.repaint();
     }
 
     // Target LUFS inner ring — small version of the main LUFS bar
@@ -3383,11 +3381,11 @@ void LivestreamLevelerEditor::timerCallback()
      || std::abs (vb  - currentBiasDb)     > 0.05f
      || std::abs (lim - currentLimGr)      > 0.05f
      || std::abs (tg  - currentTargetLufs) > 0.01f
-     || std::abs (gt  - currentGateLufs)   > 0.01f
-     || std::abs (mb  - currentMaxGain)     > 0.01f
-     || std::abs (mc  - currentMaxCut)      > 0.01f
+     || std::abs (gt  - currentFloorLufs)   > 0.01f
+     || std::abs (mb  - currentAgcBoostLimitDb)     > 0.01f
+     || std::abs (mc  - currentAgcCutLimitDb)      > 0.01f
      || std::abs (dbk - currentDialogBiasLu) > 0.01f
-     || ga != currentGateActive
+     || ga != currentFloorActive
      // Always repaint while peak hold is decaying so the line moves smoothly.
      || peakHoldTimer > 0.0f)
     {
@@ -3399,11 +3397,11 @@ void LivestreamLevelerEditor::timerCallback()
         currentBiasDb     = vb;
         currentLimGr      = lim;
         currentTargetLufs = tg;
-        currentGateLufs   = gt;
-        currentMaxGain    = mb;
-        currentMaxCut     = mc;
+        currentFloorLufs   = gt;
+        currentAgcBoostLimitDb    = mb;
+        currentAgcCutLimitDb     = mc;
         currentDialogBiasLu = dbk;
-        currentGateActive = ga;
+        currentFloorActive = ga;
         repaint();
     }
 }

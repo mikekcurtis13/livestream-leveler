@@ -306,18 +306,18 @@ namespace mkc
         // plugin. The shipped "introduction" preset for new users.
         add ("Start Here",
         {
-            { "inTrim",     0.0f   },
-            { "target",    -14.0f  },
-            { "speed",      5.0f   },
-            { "gate",     -55.0f   },
-            { "agcRange",  10.0f   },
-            { "depth",      7.0f   },
-            { "voiceBias",  7.0f   },
-            { "ceiling",   -1.0f   },
-            { "glue",       5.0f   },
-            { "pop",        3.0f   },
-            { "tandemMode", 0.0f   },  // 0=Auto
-            { "vocalRider", 0.0f   },
+            { "inTrim",      0.0f  },
+            { "target",     -14.0f },
+            { "speed",       5.0f  },
+            { "floor",     -55.0f  },
+            { "agcRange",   10.0f  },
+            { "pull",        7.0f  },
+            { "dialogBias",  7.0f  },
+            { "truePeak",   -1.0f  },
+            { "variComp",    5.0f  },
+            { "variSat",     3.0f  },
+            { "variMode",    0.0f  },  // 0=Auto
+            { "vocalRider",  0.0f  },
         });
 
         // "Broadcast -24 Dialnorm" — content lands at -17 LUFS, paired
@@ -327,18 +327,18 @@ namespace mkc
         // Here because broadcast feeds expect tighter loudness control.
         add ("Broadcast -24 Dialnorm",
         {
-            { "inTrim",     0.0f   },
-            { "target",   -17.0f   },
-            { "speed",      7.0f   },
-            { "gate",     -55.0f   },
-            { "agcRange",  10.0f   },
-            { "depth",      8.0f   },
-            { "voiceBias",  7.0f   },
-            { "ceiling",   -1.0f   },
-            { "glue",       5.0f   },
-            { "pop",        3.0f   },
-            { "tandemMode", 0.0f   },  // 0=Auto
-            { "vocalRider", 0.0f   },
+            { "inTrim",      0.0f  },
+            { "target",    -17.0f  },
+            { "speed",       7.0f  },
+            { "floor",     -55.0f  },
+            { "agcRange",   10.0f  },
+            { "pull",        8.0f  },
+            { "dialogBias",  7.0f  },
+            { "truePeak",   -1.0f  },
+            { "variComp",    5.0f  },
+            { "variSat",     3.0f  },
+            { "variMode",    0.0f  },  // 0=Auto
+            { "vocalRider",  0.0f  },
         });
 
         // "Safe Corporate Records" — conservative archival capture for
@@ -348,18 +348,18 @@ namespace mkc
         // a -2 dBTP ceiling for extra headroom on the file.
         add ("Safe Corporate Records",
         {
-            { "inTrim",     0.0f   },
-            { "target",   -17.0f   },
-            { "speed",      7.0f   },
-            { "gate",     -55.0f   },
-            { "agcRange",  5.0f    },
-            { "depth",      5.0f   },
-            { "voiceBias",  7.0f   },
-            { "ceiling",   -2.0f   },
-            { "glue",       3.0f   },
-            { "pop",        0.0f   },
-            { "tandemMode", 0.0f   },  // 0=Auto
-            { "vocalRider", 0.0f   },
+            { "inTrim",      0.0f  },
+            { "target",    -17.0f  },
+            { "speed",       7.0f  },
+            { "floor",     -55.0f  },
+            { "agcRange",    5.0f  },
+            { "pull",        5.0f  },
+            { "dialogBias",  7.0f  },
+            { "truePeak",   -2.0f  },
+            { "variComp",    3.0f  },
+            { "variSat",     0.0f  },
+            { "variMode",    0.0f  },  // 0=Auto
+            { "vocalRider",  0.0f  },
         });
 
         // "LOUD AND PROUD" — hot target for streaming-only feeds where
@@ -368,21 +368,21 @@ namespace mkc
         // at -1 so the limiter still has 1 dB of safety.
         add ("LOUD AND PROUD",
         {
-            { "inTrim",     0.0f   },
-            { "target",   -11.0f   },
-            { "speed",      5.0f   },
-            { "gate",     -55.0f   },
-            { "agcRange",  10.0f   },
-            { "depth",      9.0f   },
-            { "voiceBias",  7.0f   },
-            { "ceiling",   -1.0f   },
-            { "glue",       7.0f   },
-            { "pop",        3.0f   },
-            { "tandemMode", 0.0f   },  // 0=Auto
-            { "vocalRider", 0.0f   },
+            { "inTrim",      0.0f  },
+            { "target",    -11.0f  },
+            { "speed",       5.0f  },
+            { "floor",     -55.0f  },
+            { "agcRange",   10.0f  },
+            { "pull",        9.0f  },
+            { "dialogBias",  7.0f  },
+            { "truePeak",   -1.0f  },
+            { "variComp",    7.0f  },
+            { "variSat",     3.0f  },
+            { "variMode",    0.0f  },  // 0=Auto
+            { "vocalRider",  0.0f  },
         });
 
-        // "Andy's Dialog Bus" — dedicated dialog-bus preset. Voice Bias
+        // "Andy's Dialog Bus" — dedicated dialog-bus preset. Dialog Bias
         // is 0 because the bus is assumed dialog-only; the AGC should
         // park the voice at the literal target instead of biasing it
         // down by the usual offset. Rider is on (fixed fast attack /
@@ -391,18 +391,18 @@ namespace mkc
         // when applause or music slips into the bus.
         add ("Andy's Dialog Bus",
         {
-            { "inTrim",     0.0f   },
-            { "target",   -16.0f   },
-            { "speed",      5.0f   },
-            { "gate",     -55.0f   },
-            { "agcRange",  10.0f   },
-            { "depth",      8.5f   },
-            { "voiceBias",  0.0f   },
-            { "ceiling",   -2.0f   },
-            { "glue",       6.0f   },
-            { "pop",        3.0f   },
-            { "tandemMode", 1.0f   },  // 1=Dialog
-            { "vocalRider", 1.0f   },
+            { "inTrim",      0.0f  },
+            { "target",    -16.0f  },
+            { "speed",       5.0f  },
+            { "floor",     -55.0f  },
+            { "agcRange",   10.0f  },
+            { "pull",        8.5f  },
+            { "dialogBias",  0.0f  },
+            { "truePeak",   -2.0f  },
+            { "variComp",    6.0f  },
+            { "variSat",     3.0f  },
+            { "variMode",    1.0f  },  // 1=Dialog
+            { "vocalRider",  1.0f  },
         });
     }
 }

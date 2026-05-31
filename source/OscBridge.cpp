@@ -44,14 +44,14 @@ const OscBridge::KnobMapping OscBridge::kKnobs[OscBridge::kNumKnobs] = {
     { "/ll/1/knob/inTrim",     "inTrim"    },
     { "/ll/1/knob/target",     "target"    },
     { "/ll/1/knob/range",      "agcRange"  },
-    { "/ll/1/knob/pull",       "depth"     },  // UI says "Pull"; APVTS id kept as "depth" for state compat
+    { "/ll/1/knob/pull",       "pull"      },
     { "/ll/1/knob/speed",      "speed"     },
     // Row 2
-    { "/ll/1/knob/dialogBias", "voiceBias" },  // UI says "Dialog Bias"; APVTS id "voiceBias" (legacy)
-    { "/ll/1/knob/floor",      "gate"      },  // UI says "Floor"; APVTS id kept as "gate" for state compat
-    { "/ll/1/knob/variComp",   "glue"      },  // UI says "Vari Comp"; APVTS id "glue" (legacy)
-    { "/ll/1/knob/variSat",    "pop"       },  // UI says "Vari Sat";  APVTS id "pop"  (legacy)
-    { "/ll/1/knob/truePeak",   "ceiling"   },  // UI says "True Peak"; APVTS id "ceiling"
+    { "/ll/1/knob/dialogBias", "dialogBias" },
+    { "/ll/1/knob/floor",      "floor"      },
+    { "/ll/1/knob/variComp",   "variComp"   },
+    { "/ll/1/knob/variSat",    "variSat"    },
+    { "/ll/1/knob/truePeak",   "truePeak"   },
 };
 
 OscBridge::OscBridge (juce::AudioProcessorValueTreeState& apvtsRef,

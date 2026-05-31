@@ -167,9 +167,9 @@ private:
     // detector. 2-pole at 60 Hz gives 12 dB/oct rolloff, attenuating voice
     // fundamentals (85-180 Hz) by 5-18 dB while passing kick/sub (50-80 Hz)
     // cleanly.
-    float              busCompLfState1       {0.0f};
-    float              busCompLfState2       {0.0f};
-    float              busCompLfBaselineDb   {-50.0f}; // slow EMA of LP block peak
+    float              variCompLfState1       {0.0f};
+    float              variCompLfState2       {0.0f};
+    float              variCompLfBaselineDb   {-50.0f}; // slow EMA of LP block peak
     std::atomic<bool>  betaExpired  {false};
     std::atomic<bool>  licensed     {false};
 

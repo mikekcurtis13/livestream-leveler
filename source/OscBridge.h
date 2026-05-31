@@ -95,9 +95,9 @@ private:
     bool lastAlarmSent  { false };     // sentinel: first tick always emits
 
     // Knob feedback table — each entry maps an OSC address (the
-    // Companion-facing name, taken from the on-screen label) to an
-    // APVTS parameter id (the internal name, kept stable for state
-    // compat). Layout matches the plugin's two rows of five knobs.
+    // Companion-facing name, taken from the on-screen label) to the
+    // matching APVTS parameter id. Layout matches the plugin's two rows
+    // of five knobs.
     struct KnobMapping { const char* address; const char* paramId; };
     static constexpr int kNumKnobs = 10;
     static const KnobMapping kKnobs[kNumKnobs];
