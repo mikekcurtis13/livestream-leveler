@@ -46,6 +46,38 @@ namespace
     // user's Speed and Vari Mode settings are untouched while engaged.
     constexpr auto pVocalRider = "vocalRider";
 
+    float readParamValue (juce::AudioProcessorValueTreeState& apvts,
+                          const char* id,
+                          float fallback,
+                          float minValue,
+                          float maxValue) noexcept
+    {
+        if (auto* raw = apvts.getRawParameterValue (id))
+        {
+            const float value = raw->load (std::memory_order_relaxed);
+            if (std::isfinite (value))
+                return juce::jlimit (minValue, maxValue, value);
+        }
+
+        return fallback;
+    }
+
+    bool readBoolParam (juce::AudioProcessorValueTreeState& apvts,
+                        const char* id,
+                        bool fallback) noexcept
+    {
+        return readParamValue (apvts, id, fallback ? 1.0f : 0.0f, 0.0f, 1.0f) > 0.5f;
+    }
+
+    int readChoiceParam (juce::AudioProcessorValueTreeState& apvts,
+                         const char* id,
+                         int fallback,
+                         int maxChoice) noexcept
+    {
+        const float value = readParamValue (apvts, id, (float) fallback, 0.0f, (float) maxChoice);
+        return juce::jlimit (0, maxChoice, (int) std::lround (value));
+    }
+
     void sanitizeUnsafeSamples (juce::AudioBuffer<float>& buffer, int numSamples) noexcept
     {
         const int channels = buffer.getNumChannels();
@@ -506,7 +538,7 @@ void LivestreamLevelerProcessor::processBlockBypassed (juce::AudioBuffer<float>&
 
 void LivestreamLevelerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
-    const bool isBypassed = apvts.getRawParameterValue (pBypass)->load() > 0.5f;
+    const bool isBypassed = readBoolParam (apvts, pBypass, false);
     processInternal (buffer, isBypassed);
 }
 
@@ -602,18 +634,18 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     // 0 and forces the loop to re-attack from unity over hundreds of ms,
     // which is audible as the level falling a beat after the click.
 
-    const float inTrim    = apvts.getRawParameterValue (pInTrim   )->load();
-    const float target    = apvts.getRawParameterValue (pTarget   )->load();
-    const float speed     = apvts.getRawParameterValue (pSpeed    )->load();
-    const float floorLufs = apvts.getRawParameterValue (pFloor    )->load();
-    const float agcRange  = apvts.getRawParameterValue (pAgcRange )->load();
-    const float pull      = apvts.getRawParameterValue (pPull     )->load();
-    const float dialogBias = apvts.getRawParameterValue (pDialogBias)->load();
-    const float truePeak  = apvts.getRawParameterValue (pTruePeak )->load();
-    const float outTrim   = apvts.getRawParameterValue (pOutTrim  )->load();
-    const float variCompAmt = apvts.getRawParameterValue (pVariComp)->load();
-    const float variSatAmt = apvts.getRawParameterValue (pVariSat  )->load();
-    const bool  vocalRider = apvts.getRawParameterValue (pVocalRider)->load() > 0.5f;
+    const float inTrim      = readParamValue (apvts, pInTrim,      0.0f, -24.0f,  24.0f);
+    const float target      = readParamValue (apvts, pTarget,    -14.0f, -32.0f,  -8.0f);
+    const float speed       = readParamValue (apvts, pSpeed,       5.0f,   0.0f,  10.0f);
+    const float floorLufs   = readParamValue (apvts, pFloor,     -55.0f, -60.0f, -20.0f);
+    const float agcRange    = readParamValue (apvts, pAgcRange,   10.0f,   0.0f,  10.0f);
+    const float pull        = readParamValue (apvts, pPull,        7.0f,   0.0f,  10.0f);
+    const float dialogBias  = readParamValue (apvts, pDialogBias,  7.0f,   0.0f,  10.0f);
+    const float truePeak    = readParamValue (apvts, pTruePeak,   -1.0f,  -6.0f,  -0.5f);
+    const float outTrim     = readParamValue (apvts, pOutTrim,     0.0f, -12.0f,  12.0f);
+    const float variCompAmt = readParamValue (apvts, pVariComp,    5.0f,   0.0f,  10.0f);
+    const float variSatAmt  = readParamValue (apvts, pVariSat,     3.0f,   0.0f,  10.0f);
+    const bool  vocalRider  = readBoolParam  (apvts, pVocalRider, false);
 
     constexpr float ln10over20 = 0.11512925465f;
 
@@ -788,9 +820,7 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     // Vocal Rider couples comp mode to Dialog regardless of the user's
     // Vari Mode setting. The param itself is left alone so toggling
     // Rider off snaps the comp back to whatever the user picked.
-    const int variModeChoice = vocalRider
-        ? 1
-        : (int) apvts.getRawParameterValue (pVariMode)->load();
+    const int variModeChoice = vocalRider ? 1 : readChoiceParam (apvts, pVariMode, 0, 2);
 
     float dbiasNormTarget;
     if      (variModeChoice == 1) dbiasNormTarget = 1.0f;                              // forced Dialog
