@@ -34,9 +34,14 @@ jobs:
           }
 
       - name: Configure
+        # No -G pin: CMake's default on a Windows runner is the newest
+        # installed Visual Studio, so the build survives GitHub rotating
+        # windows-latest (the pinned "Visual Studio 17 2022" broke when
+        # the June 2026 image moved to VS 2026). -A x64 stays valid for
+        # every VS generator.
         run: >
           cmake -B build
-          -G "Visual Studio 17 2022" -A x64
+          -A x64
           -DCMAKE_BUILD_TYPE=Release
           -DSTREAM_LEVELER_COPY_AFTER_BUILD=OFF
           -DSTREAM_LEVELER_ENABLE_BETA_EXPIRY=OFF
