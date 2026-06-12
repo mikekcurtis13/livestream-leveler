@@ -149,21 +149,53 @@ namespace
         }
     }
 
+    // Speech model shared by fill/addSpeechLike. Each ~238 ms syllable cycle
+    // opens with a ~52 ms unvoiced consonant burst (broadband noise) and
+    // sustains a voiced harmonic carrier for the rest — the voiced/unvoiced
+    // alternation is what the v0.9.1 detector keys on (flatness contrast),
+    // so a fixture without it correctly classifies as a tonal instrument,
+    // not speech. Noise is hashed from the running phase so the signature
+    // stays deterministic without threading an LCG state through callers.
+    float speechLikeSample (double phase)
+    {
+        const double t = phase / kSampleRate;
+        const double sylPhase = std::fmod (4.2 * t, 1.0);
+
+        // Murmur3 finalizer: a single multiply+shift leaves a Weyl sequence
+        // (quasi-tonal line spectrum) and the detector then rightly reads
+        // the "consonants" as an instrument; the full finalizer is white.
+        std::uint32_t h = (std::uint32_t) (std::uint64_t) phase;
+        h ^= h >> 16;
+        h *= 0x85ebca6bu;
+        h ^= h >> 13;
+        h *= 0xc2b2ae35u;
+        h ^= h >> 16;
+        const float noise = ((float) (h & 0x00ffffffu) / 8388607.5f) - 1.0f;
+
+        if (sylPhase < 0.22)
+        {
+            // consonant: broadband burst with a fast decay into the vowel
+            const float env = std::exp ((float) (-sylPhase / 0.10));
+            return 0.55f * env * noise;
+        }
+
+        // vowel: harmonic carrier under the syllable envelope
+        const float vowelPos = (float) ((sylPhase - 0.22) / 0.78);
+        const float syllable = 0.15f + 0.85f * std::sin (kPi * vowelPos);
+        const float carrier = (float) (
+            0.45 * std::sin (2.0 * kPi *  700.0 * t)
+          + 0.30 * std::sin (2.0 * kPi * 1350.0 * t)
+          + 0.18 * std::sin (2.0 * kPi * 2700.0 * t)
+          + 0.07 * std::sin (2.0 * kPi * 5200.0 * t));
+        return syllable * (carrier + 0.06f * noise);
+    }
+
     void fillSpeechLike (juce::AudioBuffer<float>& buffer, double& phase, float gain)
     {
         for (int n = 0; n < buffer.getNumSamples(); ++n)
         {
-            const double t = phase / kSampleRate;
-            const float syllable = (float) (0.15 + 0.85 * std::pow (
-                0.5 + 0.5 * std::sin (2.0 * kPi * 4.2 * t), 2.0));
-            const float carrier = (float) (
-                0.45 * std::sin (2.0 * kPi *  700.0 * t)
-              + 0.30 * std::sin (2.0 * kPi * 1350.0 * t)
-              + 0.18 * std::sin (2.0 * kPi * 2700.0 * t)
-              + 0.07 * std::sin (2.0 * kPi * 5200.0 * t));
-            const float x = gain * syllable * carrier;
+            const float x = gain * speechLikeSample (phase);
             phase += 1.0;
-
             buffer.setSample (0, n, x);
             buffer.setSample (1, n, x);
         }
@@ -173,17 +205,8 @@ namespace
     {
         for (int n = 0; n < buffer.getNumSamples(); ++n)
         {
-            const double t = phase / kSampleRate;
-            const float syllable = (float) (0.15 + 0.85 * std::pow (
-                0.5 + 0.5 * std::sin (2.0 * kPi * 4.2 * t), 2.0));
-            const float carrier = (float) (
-                0.45 * std::sin (2.0 * kPi *  700.0 * t)
-              + 0.30 * std::sin (2.0 * kPi * 1350.0 * t)
-              + 0.18 * std::sin (2.0 * kPi * 2700.0 * t)
-              + 0.07 * std::sin (2.0 * kPi * 5200.0 * t));
-            const float x = gain * syllable * carrier;
+            const float x = gain * speechLikeSample (phase);
             phase += 1.0;
-
             buffer.addSample (0, n, x);
             buffer.addSample (1, n, x);
         }

@@ -132,11 +132,15 @@ public:
         // last sample.
         peakRelCoef = timeCoef (sampleRate, 0.500);  // ~500 ms
         // Dialog Bias smoothing — fast attack so DBIAS reaches its working
-        // value within the first phrase, moderate release so a syllable gap
-        // or short breath doesn't drop the bias and force a re-ramp on the
-        // next phrase. Release stays short of 1.5 s so when the band comes
-        // back in, the pastor's bias clears in well under a bar.
-        biasAttCoef = timeCoef (sampleRate, 1.3);    // ~1.3 s rising — starts sooner than v0.5.5's 1.5 s, but slow enough a vocal-forward chorus is mostly over before bias bites
+        // value within the first phrase, slow release so a syllable gap,
+        // short breath, or pastor pause doesn't drop the bias and force a
+        // re-ramp on the next phrase. The 2.5 s release is the cost side of
+        // that trade: when a band slams in right after a sermon, its first
+        // few seconds play against a target still biased low until the bias
+        // drains. (The section ends fast via bandOnset; the bias tail does
+        // not — see updateDialogSectionState. A bandOnset-driven fast bias
+        // release is the obvious future fix.)
+        biasAttCoef = timeCoef (sampleRate, 1.3);    // ~1.3 s rising — slow enough a vocal-forward chorus is mostly over before bias bites
         biasRelCoef = timeCoef (sampleRate, 2.5);    // ~2.5 s falling — sustains through brief pastor pauses
 
         // Voice-detection band: 200 Hz – 4 kHz speech band, one-pole HP and LP
@@ -167,12 +171,32 @@ public:
         modVarCoef  = timeCoef (sampleRate, 0.250);   // ~250 ms variance
         modAvgCoef  = timeCoef (sampleRate, 0.300);   // ~300 ms output smoothing
 
-        // Broadband music gate filters: LP at 80 Hz, HP at 5 kHz, with
-        // mean-square smoothing matched to the speech-band ms (~250 ms) so the
-        // ratio is stable.
+        // Broadband music gate filters: LP at 80 Hz, HP at 5 kHz. Two
+        // smoothing speeds, two jobs (v0.9.1):
+        //   • subMs/hiMs at bandMsCoef (~250 ms) → the TRANSITION ratio
+        //     (speechFrac): mismatched against the ~600 ms bpMs numerator on
+        //     purpose, so speechFrac drops fast when a band comes in and
+        //     recovers fast when it stops (bedPresent, bandOnset, applause).
+        //   • subMsCls/hiMsCls at msCoef (~600 ms) → the CLASSIFICATION
+        //     ratio (speechFracCls) used by the musicGate and depth cues.
+        //     Matched smoothing reads the duty-weighted energy mix, so
+        //     content that alternates sub-heavy and speech-band-heavy at
+        //     hit rate (a cajon groove: bass thump / mid slap) can't spike
+        //     the gate open per hit and pump scoreEnv through its instant
+        //     attack. Measured: cajon speechFrac p75 drops 0.68 → 0.43
+        //     (gate corner 0.55); every speech class moves ≤ 0.012.
         constexpr float fcSub = 80.0f;   // below male vocal fundamental band — voice's chest resonance counts as speech-band, not "music sub"
         constexpr float fcHi  = 5000.0f;
-        constexpr float fcHf  = 4000.0f; // HF-presence numerator (consonant articulation / sibilance / cymbals)
+        // HF-presence numerator (consonant articulation / sibilance /
+        // cymbals). NOTE: this is a one-pole HP, and its skirt leaks
+        // in-band speech into hfMs (|H|^2 ~ 0.36 at 3 kHz, ~0.2 at 2 kHz),
+        // so intelligible voice floors presence around 0.015-0.03 even with
+        // zero true >4 kHz content — a telephone-band remote caller reads
+        // ~0.02 (the intimate band), NOT below the 0.005 hfGuard. The
+        // 0.005 / 0.03 / 0.10 presence thresholds are calibrated WITH that
+        // leak included; replacing this with a steeper filter would shift
+        // all of them.
+        constexpr float fcHf  = 4000.0f;
         subLpCoef  = freqCoef (sampleRate, fcSub);
         hiHpCoef   = freqCoef (sampleRate, fcHi);
         hfHpCoef   = freqCoef (sampleRate, fcHf);
@@ -206,9 +230,12 @@ public:
         applauseAttCoef = timeCoef (sampleRate, 0.100);
         applauseRelCoef = timeCoef (sampleRate, 0.350);
 
-        // Music-context EMA: ~30 s time constant. Reaches ~0.6 after 30s of
-        // pure music, decays back to 0 after ~30s of voice/silence. Used to
-        // scale the engage-hold time so song drops don't trip DBIAS.
+        // Music-context EMA: ~30 s time constant. Reaches ~0.6 after 30 s of
+        // pure music, decays back toward 0 over ~30 s of voice. It does NOT
+        // decay through silence: the whole score path (this EMA included) is
+        // frozen while the gate is active, so a quiet gap holds the last
+        // music-context value rather than relaxing it. Used to scale the
+        // engage-hold dwell so song drops don't trip DBIAS.
         musicCtxCoef = timeCoef (sampleRate, 30.0);
 
         // Harmonicity gate (v0.8.5). hfEnvFast reuses the 20 ms speech-band
@@ -255,6 +282,8 @@ public:
         for (auto& v : hfHpX)   v = 0.0f;
         subMs        = 1.0e-12f;
         hiMs         = 1.0e-12f;
+        subMsCls     = 1.0e-12f;
+        hiMsCls      = 1.0e-12f;
         hfMs         = 1.0e-12f;
         rawMs        = 1.0e-12f;
         presenceEma  = 0.0f;
@@ -275,14 +304,28 @@ public:
         applauseHoldActive = false;
         musicCtx     = 0.0f;
         modAboveSamples = 0;
+        // Cold start counts as "after long silence" for the mod cascade —
+        // the DC reference starts at zero, so the first second of modIndex
+        // is a denominator artifact, not measurement.
+        modWarmupSamples = (int) (sr * 1.0);
+        gatedRunSamples  = 0;
         dialogSectionActive = false;
         sectionEngageSamps  = 0;
         sectionDecaySamps   = 0;
         hfEnvFast    = 0.0f;
         hfPeakEnv    = 1.0e-6f;
         hfMeanEnv    = 1.0e-12f;
-        harmGate     = 1.0f;
+        // harmGate starts CLOSED (v0.9.1). The mod cascade always spikes for
+        // ~1 s at cold start (modSlowEnv rises from 0, so modIndex blows up),
+        // and with the gate starting open a tonal instrument could ride that
+        // spike into a 20 s spurious section before the flatness EMA caught
+        // up (measured: fingerpicked guitar hit 5.5 dB of transient bias).
+        // Real speech re-opens the gate in well under a second — the flat
+        // path re-primes on the first content frame and the 0.4 s gate
+        // smoothing is small against the 1.5 s section latch.
+        harmGate     = 0.0f;
         extFlatness  = 1.0f;
+        extContrast  = 1.0f;
         diagnostics  = Diagnostics {};
         updateDiagnostics (0.0f);
     }
@@ -305,16 +348,24 @@ public:
 
     const Params& getParams() const noexcept { return params; }
 
-    // Spectral flatness (geomean/mean of the 500–4 kHz power spectrum, EMA-
-    // smoothed) of the detector input, supplied each block by the processor's
-    // SpectralFlatness FFT. Half of the harmonicity gate that suppresses solo
-    // tonal instruments mis-read as dialog; the other half (consonant-burst
-    // crest) is measured internally. 1.0 = fully broadband → gate open; a
-    // flute reads ~0.01. Defaults to 1.0, so a host that never calls this
-    // leaves the detector at its pre-v0.8.5 behaviour.
-    void setSpectralFlatness (float f) noexcept
+    // Spectral features of the detector input, supplied each block by the
+    // processor's SpectralFlatness FFT. Both feed the harmonicity gate that
+    // suppresses solo tonal instruments mis-read as dialog; the third gate
+    // input (consonant-burst crest) is measured internally.
+    //   flatness — geomean/mean of the 500–4 kHz power spectrum, EMA-
+    //     smoothed. 1.0 = fully broadband → flat path open; a flute reads
+    //     ~0.00 with the v0.9.1 silence-hold.
+    //   contrast — syllabic-rate modulation of the frame flatness (v0.9.1).
+    //     Speech alternates voiced/unvoiced frames (≥ 0.026 across every
+    //     measured speech class); onset-rich tonal instruments are static
+    //     (guitar/piano ≤ 0.008). Gates the crest path so pick clicks and
+    //     hammer attacks can't impersonate consonants.
+    // Defaults (1.0, 1.0) keep both paths fully open, so a host that never
+    // calls this leaves the detector at its pre-v0.8.5 behaviour.
+    void setSpectralFlatness (float flatness, float contrast = 1.0f) noexcept
     {
-        extFlatness = std::clamp (finiteOr (f, 1.0f), 0.0f, 1.0f);
+        extFlatness = std::clamp (finiteOr (flatness, 1.0f), 0.0f, 1.0f);
+        extContrast = std::clamp (finiteOr (contrast, 1.0f), 0.0f, 1.0f);
     }
 
     // Magnitude of the active Dialog Bias target offset, in dB (positive).
@@ -401,8 +452,41 @@ private:
         // creep up before the next phrase lands.
         if (gated)
         {
+            // Count actual quiet, not time in the gated STATE: a long user
+            // gateHold can keep the gate latched while loud content has
+            // already resumed, and that must not count toward "modSlowEnv
+            // has decayed" below.
+            if (gateLufs < params.gateLufs + gateHystDb
+                && gatedRunSamples < (int) (sr * 25.0))
+                ++gatedRunSamples;
             if (gatedSamples < holdSamples) ++gatedSamples;
-            else if (gateLufs > params.gateLufs + gateHystDb) gated = false;
+            else if (gateLufs > params.gateLufs + gateHystDb)
+            {
+                gated = false;
+                // A dialog section is frozen while gated (its release clock
+                // doesn't run), so after a silence at least as long as the
+                // section's own 20 s release window the "known-dialog"
+                // context is stale — expire it. Otherwise the frozen-high
+                // scoreEnv biases the first post-silence content AND the
+                // section exempts it from the mod warmup below. Prayer-gap
+                // cadence (gaps well under 20 s) is untouched.
+                if (gatedRunSamples >= (int) (sr * 20.0))
+                {
+                    dialogSectionActive = false;
+                    sectionDecaySamps   = 0;
+                }
+                // Mod-cascade warmup (v0.9.1): after ≥1 s of gated quiet,
+                // modSlowEnv has decayed toward 0, so modIndex blows up for
+                // the first ~1 s of new content (tiny denominator, not real
+                // syllabic modulation). Block NEW modActive latching while
+                // the DC reference re-converges — an already-latched
+                // modActive is untouched, so prayer-cadence resumes (pads
+                // keep the gate open anyway) and mid-sentence gate blips
+                // are unaffected.
+                if (gatedRunSamples >= (int) (sr * 1.0))
+                    modWarmupSamples = (int) (sr * 1.0);
+                gatedRunSamples = 0;
+            }
         }
         else
         {
@@ -738,42 +822,47 @@ private:
     {
         // Dialog Bias: lower the effective target when the program is
         // voice-dominant so a soloed pastor doesn't punch perceptually
-        // above the band at the same LUFS reading. Two features:
-        //   1. Speech-band crest factor (peak vs RMS, 200–4000 Hz):
-        //      voice runs ~7–14 dB; sparse music can also reach ~9 dB,
-        //      so crest alone is weak.
-        //   2. Modulation depth at syllabic rates (~2–8 Hz): voice
-        //      sits 0.30–0.50; music + sustained accompaniment caps
-        //      at ~0.18. Mod is the strong discriminator.
+        // above the band at the same LUFS reading.
         //
-        // Combiner: crest acts as a soft gate (clamp(cN * 3, 0, 1)),
-        // mod drives the strength once the gate is open. This matches
-        // the rationale "lean on mod as the gate" — once the gate is
-        // open (crest qualifies as voice-like), score = modNorm
-        // directly, which lets a typical voice file saturate the
-        // score. Music with high crest but low mod still scores 0.
+        // The voice score is a product of four soft gates, each in [0,1];
+        // any one can veto, only modNorm sets strength:
+        //
+        //   rawScore = modNorm * musicGate * centerWeight * harmGate
+        //
+        //   1. modNorm     — modulation depth at syllabic rates (~2–8 Hz),
+        //                    hysteresis-gated. Voice 0.30–0.50; sustained
+        //                    accompaniment caps ~0.18. The discriminator.
+        //   2. musicGate   — speech-band fraction of in+out-of-band energy.
+        //                    Voice ~0.85+; a music bed pulls it down.
+        //   3. centerWeight— M/S center-dominance (stereo only; mono → 1).
+        //                    Voice is mono-centered; pads/keys carry side.
+        //   4. harmGate    — harmonicity gate (v0.8.5): suppresses sustained
+        //                    solo tonal instruments that otherwise pass.
+        //
+        // Speech-band crest is NOT in the score. It used to be the score's
+        // soft gate, but crest reads voice-class on sparse music too, so it
+        // can't discriminate; it now drives only the bedness depth scaling
+        // in updateGainRide.
         //
         // The Dialog Bias knob is a literal LU offset (0..10): knob 5
         // means "dialog should sit 5 LU under target". Score = 1.0 on
         // sustained dialog so the bias actually reaches the knob
         // value rather than hanging halfway.
         //
-        // Saturation thresholds calibrated to median voice features
-        // measured against a real reference: voice crest p25 ≈ 8 dB,
-        // mod p10 ≈ 0.37. The mod floor 0.18 sits exactly at the
-        // music ceiling — sustained accompaniment scores 0.
-        // Vocal-in-music is the false-positive we care about. Real
-        // measurement on a vocal-forward worship mix: speech-band crest
-        // median 10 dB (voice-class — crest cannot discriminate), mod
-        // median 0.27, p75 0.34. So mod is the only lever, and the
+        // Mod thresholds calibrated against a real reference: mod p10 ≈ 0.37,
+        // floor 0.18 sits at the music ceiling so sustained accompaniment
+        // scores 0. Vocal-in-music is the false-positive we care about — on
+        // a vocal-forward worship mix mod median 0.27, p75 0.34, so the
         // floor must sit above music p75. Dry voice mod p25 ≈ 0.40,
         // median ≈ 0.50, so we still saturate on real dialog.
         // Speech-band fraction of the in-band + out-of-band energy.
         // Voice ~0.85+; a music bed pulls it down (vocal-forward music
-        // ~0.6-0.75). Computed here, ahead of its use as the score's
-        // music gate below, because the section transition timing now
-        // keys off whether a music bed is actually present right now.
+        // ~0.6-0.75). Two variants (see the filter setup in prepare()):
+        // the fast ratio drives section/bed transition timing, the
+        // matched-smoothing classification ratio drives the musicGate
+        // and the depth cues.
         const float speechFrac = bpMs / std::max (bpMs + subMs + hiMs, 1.0e-12f);
+        const float speechFracCls = bpMs / std::max (bpMs + subMsCls + hiMsCls, 1.0e-12f);
 
         // Update "recent program is music" memory: audio present
         // (above silence gate) AND mod sits at music levels (< 0.20).
@@ -807,18 +896,34 @@ private:
                                                   / (noBedSpeechFrac - beddedSpeechFrac), 0.0f, 1.0f);
         const float engageHoldSec  = 0.5f + 12.0f * musicCtx * bedPresent;
         const int   engageHoldSamps = (int) (sr * engageHoldSec);
+        // Cold-start / post-silence warmup: modIndex is invalid while its
+        // DC reference re-converges (see updateGateState) — hold the latch
+        // counter at zero so the spike can't engage modActive. Inside a
+        // confirmed dialog section the block is skipped: the context is
+        // known-dialog, the guarded risk (tonal instrument cold-opening on
+        // unknown content) doesn't apply, and blocking there delayed the
+        // dialog floor ~1 s on prayer phrases resuming after deep gaps
+        // (measured −1.2 LU dips on the Mosaic prayer window).
+        const bool modWarmupBlocking = modWarmupSamples > 0 && ! dialogSectionActive;
+        if (modWarmupSamples > 0)
+        {
+            --modWarmupSamples;
+            if (modWarmupBlocking)
+                modAboveSamples = 0;
+        }
+
         if (modActive)
         {
             if (modAvg < modRelease) { modActive = false; modAboveSamples = 0; }
         }
         else
         {
-            if (modAvg > modEngage)
+            if (modAvg > modEngage && ! modWarmupBlocking)
             {
                 if (modAboveSamples < engageHoldSamps) ++modAboveSamples;
                 else                                   modActive = true;
             }
-            else
+            else if (modAvg <= modEngage)
             {
                 modAboveSamples = 0;
             }
@@ -833,45 +938,64 @@ private:
 
         // Broadband music gate: speech-band fraction of the in-band+
         // out-of-band sum. Voice ~0.85+; vocal-forward music ~0.70.
+        // Uses the classification ratio (matched 600 ms smoothing) so
+        // hit-rate band alternation can't strobe the gate (v0.9.1).
         constexpr float speechFracLow  = 0.55f;
         constexpr float speechFracHigh = 0.75f;
-        const float musicGate  = normalise01 (speechFrac, speechFracLow, speechFracHigh);
+        const float musicGate  = normalise01 (speechFracCls, speechFracLow, speechFracHigh);
 
         // M/S center-dominance soft penalty (stereo only; mono → 1.0).
+        // centerWeight floors at 0.5, so fully-decorrelated stereo voice
+        // (centerGate → 0) caps rawScore at 0.5 — below sectionEngageScore
+        // (0.55). Wide-stereo voice therefore cannot enter a dialog section
+        // by construction; intended for FOH feeds. If sectionEngageScore is
+        // ever lowered below 0.5, stereo content silently gains a path in.
         constexpr float centerDomLow  = 0.85f;
         constexpr float centerDomHigh = 0.95f;
         const float centerDom = MbpMs / std::max (MbpMs + SbpMs, 1.0e-12f);
         const float centerGate = normalise01 (centerDom, centerDomLow, centerDomHigh);
         const float centerWeight = 0.5f + 0.5f * centerGate;
-        diagnostics.speechFrac = speechFrac;
+        // Diagnostics carry the classification ratio — its consumers
+        // (sparseMusicBandCue, transientBandCue) are classification cues.
+        diagnostics.speechFrac = speechFracCls;
         diagnostics.centerDominance = centerDom;
 
-        // Harmonicity gate (v0.8.5). A solo melodic instrument — the
-        // motivating case is a Traditional Chinese flute — modulates
-        // the 500–4k band at syllabic rates (note onsets, not vibrato)
-        // and passes mod/speechFrac/center, falsely reading as dialog
-        // and ducking the AGC target by up to ~3.7 LU. Two cheap
-        // features separate a tonal instrument from voice:
+        // Harmonicity gate (v0.8.5, crest path tightened v0.9.1). A solo
+        // melodic instrument — the motivating case is a Traditional
+        // Chinese flute — modulates the 500–4k band at syllabic rates
+        // (note onsets, not vibrato) and passes mod/speechFrac/center,
+        // falsely reading as dialog and ducking the AGC target. Three
+        // cheap features separate instruments from voice:
         //   • spectral flatness (extFlatness, from the processor FFT):
-        //     a flute is near-tonal (deep nulls between harmonics)
-        //     ~0.01; speech has formants + consonant noise ~0.15.
+        //     a flute reads ~0.00, speech ≥ ~0.08 in every measured
+        //     class (intimate p25 0.083; whisper 0.167; sermon 0.185).
         //   • HF consonant-burst crest (hfCrest): speech bursts in the
-        //     >4 kHz consonant band; a sustained tone does not.
-        // They're complementary — flatness alone clips projected
-        // speech, crest alone clips intimate prayer. So keep when
-        // EITHER reads voice-like (max), suppress only when BOTH are
-        // low: the corner only a solo tonal instrument occupies.
-        // Endpoints and the max rule validated offline against the
-        // flute (suppressed) and every Mosaic dialog window (untouched)
-        // in analysis/v04 — gate_sim / detector_trace.
-        constexpr float flatGateLow   = 0.025f;
-        constexpr float flatGateHigh  = 0.050f;
-        constexpr float crestGateLow  = 1.8f;
-        constexpr float crestGateHigh = 2.8f;
+        //     >4 kHz consonant band; a sustained tone does not. BUT pick
+        //     clicks and piano hammers burst there too — crest alone let
+        //     a fingerpicked guitar ride at 6.4 dB of dialog bias.
+        //   • flatness contrast (extContrast, v0.9.1): syllabic-rate
+        //     swing of the frame flatness. Speech alternates voiced and
+        //     unvoiced frames (all speech classes p25 ≥ 0.026); an
+        //     onset-rich tonal instrument is statically tonal (guitar/
+        //     piano p75 ≤ 0.008). Multiplies the crest path only, so
+        //     bursty-HF content must ALSO articulate like speech.
+        // Combiner: open when broadband-flat (flat path) OR when HF-
+        // bursty AND flatness-alternating (crest·contrast path). The
+        // flat path is what keeps whisper (0.167) and telephone-band
+        // voice (0.092) alive — neither can be gated by contrast alone.
+        // Endpoints validated against the adversarial corpus AND every
+        // Mosaic dialog window (analysis/adversarial/measure_features.py).
+        constexpr float flatGateLow     = 0.025f;
+        constexpr float flatGateHigh    = 0.050f;
+        constexpr float crestGateLow    = 1.8f;
+        constexpr float crestGateHigh   = 2.8f;
+        constexpr float contrastGateLow  = 0.010f;
+        constexpr float contrastGateHigh = 0.022f;
         const float hfCrest   = hfPeakEnv / std::max (hfMeanEnv, 1.0e-12f);
         const float flatGate  = normalise01 (extFlatness, flatGateLow, flatGateHigh);
         const float crestGate = normalise01 (hfCrest, crestGateLow, crestGateHigh);
-        const float harmTarget = std::max (flatGate, crestGate);
+        const float contrastGate = normalise01 (extContrast, contrastGateLow, contrastGateHigh);
+        const float harmTarget = std::max (flatGate, crestGate * contrastGate);
         harmGate = smoothToward (harmGate, harmGateCoef, harmTarget);
 
         const float rawScore = modNorm * musicGate * centerWeight * harmGate;
@@ -947,7 +1071,7 @@ private:
         // scoreEnv has 1.5 s release, so it stays high for ~1.5 s
         // after voice stops. Section-gap freeze kicks in only after
         // sustained silence, not on inter-syllable gaps.
-        constexpr float sectionEngageScore  = 0.55f;
+        constexpr float sectionEngageScore  = 0.55f;   // keep > 0.5 centerWeight floor (see updateDialogScoreState) or wide-stereo voice gains a section path
         constexpr float sectionReleaseScore = 0.25f;
         const int sectionEngageHoldSamps  = (int)(sr * 1.5);   // 1.5 s of confident voice → enter
         const int sectionReleaseHoldSamps = (int)(sr * 20.0);  // 20 s without voice → exit
@@ -1087,6 +1211,8 @@ private:
         detMs     = smoothToward (detMs,     msCoef,     detMsInst);
         subMs     = smoothToward (subMs,     bandMsCoef, subMsInst);
         hiMs      = smoothToward (hiMs,      bandMsCoef, hiMsInst);
+        subMsCls  = smoothToward (subMsCls,  msCoef,     subMsInst);
+        hiMsCls   = smoothToward (hiMsCls,   msCoef,     hiMsInst);
         hfMs      = smoothToward (hfMs,      bandMsCoef, hfMsInst);
         rawMs     = smoothToward (rawMs,     bandMsCoef, rawMsInst);
 
@@ -1235,6 +1361,12 @@ private:
     float bandMsCoef   {0};
     float subMs        {1.0e-12f};
     float hiMs         {1.0e-12f};
+    // Classification-grade out-of-band smoothers (v0.9.1): same filter
+    // outputs, msCoef (~600 ms) smoothing matched to bpMs. Feed the
+    // musicGate / depth cues; the fast subMs/hiMs keep serving the
+    // transition logic (bedPresent, bandOnset, applause, collapse).
+    float subMsCls     {1.0e-12f};
+    float hiMsCls      {1.0e-12f};
     float subFracSlowCoef {0};
     float subFracSlow  {0};
     bool  spectrallyCollapsed {false};
@@ -1255,22 +1387,27 @@ private:
     float presenceRelCoef{0};
     float presenceEma    {0.0f};
 
-    // Harmonicity gate (v0.8.5): suppresses solo tonal instruments (e.g. a
-    // flute) whose note-onset modulation otherwise reads as dialog. Two
-    // features, kept on a max() so each covers the other's blind spot:
+    // Harmonicity gate (v0.8.5, crest path tightened v0.9.1): suppresses
+    // solo tonal instruments whose note-onset modulation otherwise reads as
+    // dialog. Combiner: max(flatGate, crestGate · contrastGate).
     //   • extFlatness — 500–4k spectral flatness, fed in from the processor's
     //     SpectralFlatness FFT (tonal instrument low, speech high).
     //   • hfCrest — peak/mean of the >4 kHz envelope: consonant bursts spike
-    //     it (speech high), a sustained tone does not (instrument low).
+    //     it (speech high), a sustained tone does not — but pick clicks and
+    //     piano hammers DO, hence:
+    //   • extContrast — syllabic-rate flatness modulation (voiced/unvoiced
+    //     alternation), also from the processor FFT. Gates the crest path
+    //     so HF-bursty content must also articulate like speech.
     // The combined gate is EMA-smoothed (harmGate) and multiplies rawScore.
     float extFlatness    {1.0f};
+    float extContrast    {1.0f};
     float hfCrestRelCoef {0};
     float hfMeanCoef     {0};
     float harmGateCoef   {0};
     float hfEnvFast      {0.0f};
     float hfPeakEnv      {1.0e-6f};
     float hfMeanEnv      {1.0e-12f};
-    float harmGate       {1.0f};
+    float harmGate       {0.0f};   // starts closed — see reset()
 
     // v0.5 sparseness modulator: 45 s gated EMA on the slow LUFS reading
     // (baselineLufs), with the delta between baseline and current loudness
@@ -1312,6 +1449,12 @@ private:
     float musicCtxCoef {0};
     float musicCtx     {0.0f};
     int   modAboveSamples {0};
+    // Mod-cascade warmup (v0.9.1): blocks NEW modActive latching for ~1 s
+    // after reset or after the gate reopens from ≥1 s of silence, while
+    // the modulation detector's DC reference re-converges. See
+    // updateGateState / updateDialogScoreState.
+    int   modWarmupSamples {0};
+    int   gatedRunSamples  {0};
 
     // Dialog-section state. Engages after ~2 s of confident voice, holds
     // through gaps up to ~20 s of low score before releasing. Drives the

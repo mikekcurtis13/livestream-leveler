@@ -7,11 +7,16 @@ Faithful offline port of the AgcLoop voice/dialog detector path
   - what is scoreEnv (voice confidence) doing?
   - which gate (mod / speechFrac / centerDom) is holding the score down?
 
-It replicates the detector signal chain exactly: K-weighting, the bp
+It replicates the detector signal chain closely: K-weighting, the bp
 (200-4000) and det (500-4000) speech bands, the out-of-band sub/hi/hf
 measurements on the RAW input, the modulation index, speechFrac, M/S
 center-dominance, scoreEnv with applause hold, and the dialog-section
-state machine (2 s engage / 20 s release).
+state machine (1.5 s engage / 20 s release, with the band-onset and
+ambiguous-vocal-music early releases). Known simplification: the
+applause path is a hard threshold here (speechFrac/hiFrac) instead of
+the plugin's smoothed three-evidence product with hysteresis — treat
+applause-adjacent verdicts as approximate and confirm against a
+StreamLevelerRender pass.
 
 It does NOT compute gain — only the detector that decides whether the
 dialog floor is allowed to engage. Run on the PRE (pre-plugin) source,
@@ -148,7 +153,9 @@ def main():
     modIndex = modRms / np.maximum(modSlowEnv, 1e-9)
     modAvg = ema(modIndex, modAvgCoef)
 
-    # out-of-band on RAW input
+    # out-of-band on RAW input. Fast (250 ms) versions drive transition
+    # logic (bedPresent, bandOnset, applause, collapse); classification
+    # versions (600 ms, matched to bpMs) drive the musicGate (v0.9.1).
     subMsInst = np.zeros(len(x))
     hiMsInst  = np.zeros(len(x))
     for c in range(nch):
@@ -156,6 +163,8 @@ def main():
         hiMsInst  += onepole_hp(x[:, c], hiHpCoef) ** 2
     subMs = ema(subMsInst, bandMsCoef)
     hiMs  = ema(hiMsInst,  bandMsCoef)
+    subMsCls = ema(subMsInst, msCoef)
+    hiMsCls  = ema(hiMsInst,  msCoef)
 
     # --- harmonicity gate inputs (v0.8.5) ---
     # HF (>4 kHz) consonant-burst crest: fast env of |sum hf|, then a 1 s mean.
@@ -165,13 +174,51 @@ def main():
         hfAbs += np.abs(onepole_hp(x[:, c], hfHpCoef))
     hfEnvFast = ema(hfAbs, envFastCoef)
     hfMeanEnv = ema(hfEnvFast, hfMeanCoef)
-    # Spectral flatness (500-4k), per STFT frame, EMA ~1.5 s, mapped to samples.
-    # Matches source/dsp/SpectralFlatness.h (2048 Hann, 50% overlap).
-    fF, tF, ZF = signal.stft(x.mean(axis=1), fs=sr, nperseg=2048, noverlap=1024)
+    # Spectral flatness + contrast (500-4k), per STFT frame, mapped to
+    # samples. Matches source/dsp/SpectralFlatness.h (rate-scaled Hann, 50%
+    # overlap, v0.9.1 silence hold + re-prime + flatness contrast).
+    nper = 1 << int(round(np.log2(sr / (48000.0 / 2048.0))))
+    hopN = nper // 2
+    fF, tF, ZF = signal.stft(x.mean(axis=1), fs=sr, nperseg=nper,
+                             noverlap=nper - hopN)
     PbF = np.abs(ZF[(fF >= 500) & (fF <= 4000), :]) ** 2 + 1e-20
     flatFrame = np.exp(np.mean(np.log(PbF), axis=0)) / np.mean(PbF, axis=0)
-    flatEma   = ema(flatFrame, np.exp(-(1024.0 / sr) / 1.5))
-    flatness  = np.interp(np.arange(len(x)) / sr, tF, flatEma)
+    framePow  = np.mean(PbF, axis=0)
+    hop_s = hopN / sr
+    aE, aF, aS, aC = (np.exp(-hop_s / 1.5), np.exp(-hop_s / 0.25),
+                      np.exp(-hop_s / 2.0), np.exp(-hop_s / 1.0))
+    aP = np.exp(-hop_s / 30.0)
+    reprime = int(np.ceil(3.0 / hop_s))
+    warmup = int(np.ceil(4.0 / hop_s))   # contrast: slow ref must converge first
+    fconvN = int(np.ceil(1.5 / hop_s))   # fresh flatness converges fast (~0.3 s)
+    aFc = np.exp(-hop_s / 0.3)
+    nFr = len(flatFrame)
+    flatEma = np.empty(nFr)
+    contrEma = np.empty(nFr)
+    fe = fa = sl = ct = None
+    pk, heldN, actN = 1e-20, 0, 0
+    for i in range(nFr):
+        pk = max(framePow[i], pk * aP)
+        if framePow[i] > pk * 1e-6 and framePow[i] > 1e-15:
+            f = flatFrame[i]
+            if fe is None or heldN > reprime:
+                fe, fa, sl, ct = f, f, f, 0.0
+                actN = 0
+            else:
+                a = aFc if actN <= fconvN else aE
+                fe = a * fe + (1 - a) * f
+                fa = aF * fa + (1 - aF) * f
+                sl = aS * sl + (1 - aS) * f
+                actN += 1
+                if actN > warmup:
+                    ct = aC * ct + (1 - aC) * abs(fa - sl)
+            heldN = 0
+        else:
+            heldN += 1
+        flatEma[i] = 1.0 if fe is None else fe
+        contrEma[i] = 0.0 if ct is None else ct
+    flatness = np.interp(np.arange(len(x)) / sr, tF, flatEma)
+    contrast = np.interp(np.arange(len(x)) / sr, tF, contrEma)
 
     subFracInst = subMs / np.maximum(subMs + bpMs + hiMs, 1e-12)
     subFracSlow = ema(subFracInst, subFracSlowCoef)
@@ -188,9 +235,11 @@ def main():
     sFr  = subFracSlow[idx]
     mAvg = modAvg[idx]
     bpD, subD, hiD = bpMs[idx], subMs[idx], hiMs[idx]
+    subClsD, hiClsD = subMsCls[idx], hiMsCls[idx]
     MbpD, SbpD = MbpMs[idx], SbpMs[idx]
     luD = lufs[idx]
     flatD, hfEnvD, hfMeanD = flatness[idx], hfEnvFast[idx], hfMeanEnv[idx]
+    contrD = contrast[idx]
 
     musicCtxCoefS  = np.exp(-step_s / 30.0)
     scoreRelCoefS  = np.exp(-step_s / 1.5)
@@ -199,16 +248,18 @@ def main():
 
     GATE_LUFS, GATE_HYST = -45.0, 3.0
     holdSteps = int(0.250 / step_s)
-    secEngageSteps  = int(2.0  / step_s)
+    secEngageSteps  = int(1.5  / step_s)   # AgcLoop.h sectionEngageHoldSamps
     secReleaseSteps = int(20.0 / step_s)
 
     gated = False; gatedSteps = 0
+    gatedRunSteps = 0
+    modWarmupSteps = int(1.0 / step_s)   # cold start: mod DC ref converging
     collapsed = False
     musicCtx = 0.0
     modActive = False; modAboveSteps = 0
     scoreEnv = 0.0
     section = False; secEngage = 0; secDecay = 0
-    hfPeak = 1e-6; harmGate = 1.0
+    hfPeak = 1e-6; harmGate = 0.0   # starts closed (v0.9.1) — speech re-opens via flat path in <1 s
 
     n = len(idx)
     out_section = np.zeros(n, bool)
@@ -223,8 +274,21 @@ def main():
         hfPeak = hfEnvD[i] if hfEnvD[i] > hfPeak else hfPeakRelS * hfPeak
         gl = gL[i]
         if gated:
+            # count actual quiet, not gated-state time (long holds can latch
+            # the gate while loud content has already resumed)
+            if gl < GATE_LUFS + GATE_HYST:
+                gatedRunSteps = min(gatedRunSteps + 1, int(25.0 / step_s))
             if gatedSteps < holdSteps: gatedSteps += 1
-            elif gl > GATE_LUFS + GATE_HYST: gated = False
+            elif gl > GATE_LUFS + GATE_HYST:
+                gated = False
+                # a section frozen through >=20 s of silence is stale: its
+                # release clock would have expired it had it been running
+                if gatedRunSteps >= int(20.0 / step_s):
+                    section = False; secDecay = 0
+                # mod-cascade warmup after >=1 s of gated quiet (v0.9.1)
+                if gatedRunSteps >= int(1.0 / step_s):
+                    modWarmupSteps = int(1.0 / step_s)
+                gatedRunSteps = 0
         else:
             if gl < GATE_LUFS: gated = True; gatedSteps = 0
 
@@ -235,34 +299,42 @@ def main():
 
         if not gated and not collapsed:
             speechFrac = bpD[i] / max(bpD[i] + subD[i] + hiD[i], 1e-12)
+            speechFracCls = bpD[i] / max(bpD[i] + subClsD[i] + hiClsD[i], 1e-12)
             looksMusic = mAvg[i] < 0.20
             musicCtx = musicCtxCoefS * musicCtx + (1 - musicCtxCoefS) * (1.0 if looksMusic else 0.0)
 
-            bedPresent = np.clip((0.88 - speechFrac) / (0.88 - 0.78), 0.0, 1.0)
+            bedPresent = np.clip((0.86 - speechFrac) / (0.86 - 0.74), 0.0, 1.0)
             engageHoldSteps = int((0.5 + 12.0 * musicCtx * bedPresent) / step_s)
+            # warmup blocks latching only OUTSIDE a confirmed dialog section
+            warmupBlocking = modWarmupSteps > 0 and not section
+            if modWarmupSteps > 0:
+                modWarmupSteps -= 1
+                if warmupBlocking:
+                    modAboveSteps = 0
             if modActive:
                 if mAvg[i] < 0.28: modActive = False; modAboveSteps = 0
             else:
-                if mAvg[i] > 0.35:
+                if mAvg[i] > 0.35 and not warmupBlocking:
                     if modAboveSteps < engageHoldSteps: modAboveSteps += 1
                     else: modActive = True
-                else:
+                elif mAvg[i] <= 0.35:
                     modAboveSteps = 0
 
             modFloor = 0.28 if modActive else 0.35
             modNorm = np.clip((mAvg[i] - modFloor) / (0.45 - modFloor), 0.0, 1.0) if modActive else 0.0
 
-            musicGate = np.clip((speechFrac - 0.55) / (0.75 - 0.55), 0.0, 1.0)
+            musicGate = np.clip((speechFracCls - 0.55) / (0.75 - 0.55), 0.0, 1.0)
             centerDom = MbpD[i] / max(MbpD[i] + SbpD[i], 1e-12)
             centerGate = np.clip((centerDom - 0.85) / (0.95 - 0.85), 0.0, 1.0)
             centerWeight = 0.5 + 0.5 * centerGate
 
-            # Harmonicity gate (v0.8.5): flatness + HF-crest, max() so each
-            # covers the other's blind spot; suppresses solo tonal instruments.
+            # Harmonicity gate (v0.8.5, crest path contrast-gated v0.9.1):
+            # open when broadband-flat OR (HF-bursty AND flatness-alternating).
             hfCrest   = hfPeak / max(hfMeanD[i], 1e-12)
             flatGate  = np.clip((flatD[i] - 0.025) / (0.050 - 0.025), 0.0, 1.0)
             crestGate = np.clip((hfCrest - 1.8) / (2.8 - 1.8), 0.0, 1.0)
-            harmGate  = harmGateCoefS * harmGate + (1 - harmGateCoefS) * max(flatGate, crestGate)
+            contrGate = np.clip((contrD[i] - 0.010) / (0.022 - 0.010), 0.0, 1.0)
+            harmGate  = harmGateCoefS * harmGate + (1 - harmGateCoefS) * max(flatGate, crestGate * contrGate)
 
             rawScore = modNorm * musicGate * centerWeight * harmGate
             hiFrac = hiD[i] / max(bpD[i] + subD[i] + hiD[i], 1e-12)
@@ -273,9 +345,14 @@ def main():
             else: scoreEnv = scoreRelCoefS * scoreEnv + (1 - scoreRelCoefS) * rawScore
 
             if section:
-                bandOnset = (speechFrac < 0.78) and (luD[i] > -25.0)
-                relHold = int(0.75 / step_s) if bandOnset else secReleaseSteps
-                if scoreEnv >= 0.25 and not bandOnset: secDecay = 0
+                bandOnset = ((not applauseLike) and (speechFrac < 0.78)
+                             and (luD[i] > -25.0))
+                ambiguous = ((musicCtx >= 0.25) and (not applauseLike)
+                             and (0.25 <= scoreEnv < 0.55))
+                relHold = (int(0.75 / step_s) if bandOnset
+                           else int(1.0 / step_s) if ambiguous
+                           else secReleaseSteps)
+                if scoreEnv >= 0.55 and not bandOnset: secDecay = 0
                 else:
                     secDecay += 1
                     if secDecay >= relHold: section = False; secDecay = 0
