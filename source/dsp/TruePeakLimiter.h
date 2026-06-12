@@ -70,6 +70,10 @@ public:
         gainWritePos = 0;
         currentMinReqGain = 1.0f;
         currentMinReqGainPos = 0;
+        std::fill (smoothBuf1.begin(), smoothBuf1.end(), 1.0f);
+        std::fill (smoothBuf2.begin(), smoothBuf2.end(), 1.0f);
+        smoothSum1 = smoothSum2 = (double) smoothLen;
+        smoothPos1 = smoothPos2 = 0;
         envelope = 1.0f;
         startupSafetySamplesRemaining = computeStartupSafetySamples();
     }
@@ -147,8 +151,46 @@ public:
 
             const float minReq = currentMinReqGain;
 
-            if (minReq < envelope) envelope = minReq;
-            else                   envelope = relCoef * envelope + (1.0f - relCoef) * minReq;
+            // Attack smoothing (v0.9.1): two cascaded boxcars over the
+            // running-min control, each ~half the lookahead. A raw min
+            // control is a rectangular step — step gain is broadband
+            // amplitude modulation, the classic lookahead-limiter "tick"
+            // of sideband splatter around the program at the grab. The
+            // cascade turns it into a triangular ramp with a continuous
+            // derivative. The ceiling guarantee is preserved EXACTLY:
+            // every term feeding the cascade at output time i is a min
+            // over a window that still contains input sample i−L (total
+            // cascade span 2·(L/2)−2 ≤ L), so each term — and therefore
+            // the average — is ≤ the gain that sample requires, and full
+            // depth lands exactly when the delayed peak plays. Release
+            // behavior is unchanged: the 60 ms one-pole below acts on the
+            // smoothed control, which only makes the release onset softer.
+            smoothSum1 += (double) minReq - (double) smoothBuf1[(size_t) smoothPos1];
+            smoothBuf1[(size_t) smoothPos1] = minReq;
+            if (++smoothPos1 >= smoothLen)
+            {
+                smoothPos1 = 0;
+                // Exact re-sum once per wrap: kills accumulator drift over
+                // unbounded run time for amortized O(1) cost.
+                smoothSum1 = 0.0;
+                for (int k = 0; k < smoothLen; ++k)
+                    smoothSum1 += (double) smoothBuf1[(size_t) k];
+            }
+            const float stage1 = (float) (smoothSum1 / (double) smoothLen);
+
+            smoothSum2 += (double) stage1 - (double) smoothBuf2[(size_t) smoothPos2];
+            smoothBuf2[(size_t) smoothPos2] = stage1;
+            if (++smoothPos2 >= smoothLen)
+            {
+                smoothPos2 = 0;
+                smoothSum2 = 0.0;
+                for (int k = 0; k < smoothLen; ++k)
+                    smoothSum2 += (double) smoothBuf2[(size_t) k];
+            }
+            const float ctrl = std::min (1.0f, (float) (smoothSum2 / (double) smoothLen));
+
+            if (ctrl < envelope) envelope = ctrl;
+            else                 envelope = relCoef * envelope + (1.0f - relCoef) * ctrl;
 
             const int readPos = (delayWritePos + 1) % (lookaheadOsSamples + 1);
             for (int ch = 0; ch < nch; ++ch)
@@ -293,6 +335,14 @@ private:
         currentMinReqGain = 1.0f;
         currentMinReqGainPos = 0;
 
+        // Attack-smoothing cascade: each stage half the lookahead so the
+        // total span stays within it (see the guarantee note in process()).
+        smoothLen = std::max (1, osLookahead / 2);
+        smoothBuf1.assign ((size_t) smoothLen, 1.0f);
+        smoothBuf2.assign ((size_t) smoothLen, 1.0f);
+        smoothSum1 = smoothSum2 = (double) smoothLen;
+        smoothPos1 = smoothPos2 = 0;
+
         envelope = 1.0f;
         baseLatency = ((os != nullptr) ? (int) std::ceil (os->getLatencyInSamples()) : 0)
                     + (osLookahead / osFactor);
@@ -324,6 +374,12 @@ private:
     juce::AudioBuffer<float> osDelay;
     juce::AudioBuffer<float> postScratch;
     std::vector<float>       reqGainBuffer;
+
+    // Attack-smoothing cascade state (see process()).
+    std::vector<float> smoothBuf1, smoothBuf2;
+    double smoothSum1 {0.0}, smoothSum2 {0.0};
+    int    smoothPos1 {0},   smoothPos2 {0};
+    int    smoothLen  {1};
 
     float envelope {1.0f};
     float currentMinReqGain {1.0f};
