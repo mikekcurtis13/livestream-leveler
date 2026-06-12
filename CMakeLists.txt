@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(StreamLeveler VERSION 0.8.7 LANGUAGES C CXX)
+project(StreamLeveler VERSION 0.9.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -67,7 +67,6 @@ target_sources(StreamLeveler PRIVATE
     source/PluginProcessor.cpp
     source/PluginEditor.cpp
     source/BetaOverlay.cpp
-    source/PresetManager.cpp
     source/OscBridge.cpp
 )
 

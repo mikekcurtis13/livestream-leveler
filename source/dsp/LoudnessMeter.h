@@ -4,8 +4,10 @@
 #include "KWeighting.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <vector>
 
 namespace mkc::dsp
@@ -72,5 +74,157 @@ private:
     int    writeIdx {0};
     double sumSq    {0.0};
     std::atomic<float> currentLufs {-100.0f};
+};
+
+// Gated integrated-loudness meter per BS.1770-4. K-weighted 400 ms
+// blocks at 75 % overlap (100 ms hop) land in a fixed 0.1 LU histogram
+// spanning −70..0 LUFS; the two-stage gate (absolute −70 LUFS, relative
+// −10 LU) is recomputed from the histogram on every hop. Histogram
+// instead of a block list so memory stays fixed for unbounded stream
+// durations — a 6-hour service costs the same 11 KB as a 30-second
+// soundcheck. Reset is requested from the UI thread via an atomic flag
+// and serviced on the audio thread, so the histogram is never cleared
+// mid-write.
+class IntegratedLoudnessMeter
+{
+public:
+    void prepare (double sampleRate, int numChannels)
+    {
+        sampleRateHz = sanitizeSampleRate (sampleRate);
+        nch = std::clamp (numChannels, 0, 64);
+        kw.prepare (sampleRateHz, nch);
+
+        const int windowSamples = std::max (1, (int) std::round (sampleRateHz * 0.4));
+        window.assign ((size_t) windowSamples, 0.0f);
+        writeIdx    = 0;
+        sumSq       = 0.0;
+        samplesSeen = 0;
+        hopSamples  = std::max (1, (int) std::round (sampleRateHz * 0.1));
+        hopCounter  = 0;
+        samplesSinceReset = 0;
+        clearHistogram();
+        integratedLufs.store (-100.0f, std::memory_order_relaxed);
+        elapsedSeconds.store (0, std::memory_order_relaxed);
+    }
+
+    void process (const float* const* in, int numSamples) noexcept
+    {
+        if (numSamples <= 0 || ! hasValidAudioPointers (in, nch) || window.empty())
+            return;
+
+        if (resetRequested.exchange (false, std::memory_order_relaxed))
+        {
+            clearHistogram();
+            integratedLufs.store (-100.0f, std::memory_order_relaxed);
+            elapsedSeconds.store (0, std::memory_order_relaxed);
+            samplesSinceReset = 0;
+            hopCounter        = 0;
+            // The 400 ms analysis window deliberately survives a reset —
+            // the first post-reset block then measures real program
+            // instead of a half-empty window biased quiet.
+        }
+
+        const int windowSamples = (int) window.size();
+        for (int n = 0; n < numSamples; ++n)
+        {
+            float msSample = 0.0f;
+            for (int ch = 0; ch < nch; ++ch)
+            {
+                const float k = kw.processSample (ch, in[ch][n]);
+                msSample += k * k;
+            }
+
+            sumSq -= window[(size_t) writeIdx];
+            window[(size_t) writeIdx] = msSample;
+            sumSq += msSample;
+            writeIdx = (writeIdx + 1) % windowSamples;
+
+            if (samplesSeen < windowSamples) ++samplesSeen;
+
+            if (++hopCounter >= hopSamples)
+            {
+                hopCounter = 0;
+                if (samplesSeen >= windowSamples)   // first block needs a full window
+                    pushBlock (sumSq / (double) windowSamples);
+            }
+        }
+
+        samplesSinceReset += (std::int64_t) numSamples;
+        elapsedSeconds.store ((int) (samplesSinceReset / (std::int64_t) sampleRateHz),
+                              std::memory_order_relaxed);
+    }
+
+    float getIntegratedLufs() const noexcept
+    {
+        return integratedLufs.load (std::memory_order_relaxed);
+    }
+
+    int getElapsedSeconds() const noexcept
+    {
+        return elapsedSeconds.load (std::memory_order_relaxed);
+    }
+
+    // Safe from any thread; the audio thread services it at the top of
+    // the next process() call.
+    void requestReset() noexcept
+    {
+        resetRequested.store (true, std::memory_order_relaxed);
+    }
+
+private:
+    static constexpr int kNumBins = 701;   // −70.0 .. 0.0 LUFS in 0.1 LU steps
+
+    void clearHistogram() noexcept
+    {
+        binCount.fill (0.0);
+        binPower.fill (0.0);
+    }
+
+    void pushBlock (double meanSq) noexcept
+    {
+        const double lufs = -0.691 + 10.0 * std::log10 (std::max (meanSq, 1.0e-12));
+        if (lufs <= -70.0) return;   // absolute gate
+        const int bin = std::clamp ((int) ((lufs + 70.0) * 10.0), 0, kNumBins - 1);
+        binCount[(size_t) bin] += 1.0;
+        binPower[(size_t) bin] += meanSq;
+        recomputeIntegrated();
+    }
+
+    void recomputeIntegrated() noexcept
+    {
+        // Pass 1 — mean power of every absolute-gated block sets the
+        // relative threshold 10 LU below the ungated loudness.
+        double cnt = 0.0, pwr = 0.0;
+        for (int i = 0; i < kNumBins; ++i) { cnt += binCount[(size_t) i]; pwr += binPower[(size_t) i]; }
+        if (cnt < 1.0) return;
+        const double absMeanLufs = -0.691 + 10.0 * std::log10 (std::max (pwr / cnt, 1.0e-12));
+        const double relThresh   = absMeanLufs - 10.0;
+
+        // Pass 2 — mean power of the blocks at/above that threshold.
+        // Binning quantizes the gate to 0.1 LU, well inside the ±0.5 LU
+        // tolerance EBU R128 compliance tests allow.
+        const int firstBin = std::clamp ((int) std::ceil ((relThresh + 70.0) * 10.0), 0, kNumBins - 1);
+        double gcnt = 0.0, gpwr = 0.0;
+        for (int i = firstBin; i < kNumBins; ++i) { gcnt += binCount[(size_t) i]; gpwr += binPower[(size_t) i]; }
+        if (gcnt < 1.0) return;
+        integratedLufs.store ((float) (-0.691 + 10.0 * std::log10 (std::max (gpwr / gcnt, 1.0e-12))),
+                              std::memory_order_relaxed);
+    }
+
+    int    nch {2};
+    double sampleRateHz {48000.0};
+    KWeighting kw;
+    std::vector<float> window;
+    int    writeIdx    {0};
+    double sumSq       {0.0};
+    int    samplesSeen {0};
+    int    hopSamples  {4800};
+    int    hopCounter  {0};
+    std::int64_t samplesSinceReset {0};
+    std::array<double, kNumBins> binCount {};
+    std::array<double, kNumBins> binPower {};
+    std::atomic<float> integratedLufs {-100.0f};
+    std::atomic<int>   elapsedSeconds {0};
+    std::atomic<bool>  resetRequested {false};
 };
 } // namespace mkc::dsp

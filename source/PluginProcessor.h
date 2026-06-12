@@ -52,8 +52,19 @@ public:
     // the source at target before the AGC does its work. Same 3 s window
     // as the OUT-side short-term so the two halves are directly comparable.
     float getInputShortTermLufs() const noexcept { return inputShortTermMeter.getMomentaryLufs(); }
+    // Gated integrated loudness (BS.1770-4) since instantiation or the
+    // last reset — the number streaming platforms actually normalize on.
+    // Drives the INTEGRATED hero readout; reset by clicking it.
+    float getIntegratedLufs()    const noexcept { return integratedMeter.getIntegratedLufs(); }
+    int   getIntegratedSeconds() const noexcept { return integratedMeter.getElapsedSeconds(); }
+    void  resetIntegratedLoudness() noexcept    { integratedMeter.requestReset(); }
     float getLevelerGrDb()   const noexcept { return levelerGrDb.load (std::memory_order_relaxed); }
     float getDialogBiasDb()  const noexcept { return dialogBiasDb.load (std::memory_order_relaxed); }
+    // Ungated/unsmoothed bias the AGC is converging toward on the current
+    // content. Learn averages against this — the live bias lags it by the
+    // dialog-section latch plus the bias attack, which made a spoken learn
+    // window calibrate to TRGT instead of the SPEECH line.
+    float getDialogBiasAsymptoteDb() const noexcept { return dialogBiasAsymptoteDb.load (std::memory_order_relaxed); }
     float getVariGrDb()      const noexcept { return variGrDb.load (std::memory_order_relaxed); }
     float getLimiterGrDb()   const noexcept { return limiterGrDb.load (std::memory_order_relaxed); }
     float getVariSatLevel()  const noexcept { return variSatLevel.load (std::memory_order_relaxed); }
@@ -140,9 +151,11 @@ private:
     mkc::dsp::LoudnessMeter   momentaryMeter;        // 400 ms — for the bouncing M readout
     mkc::dsp::LoudnessMeter   shortTermMeter;        // 3 s   — for the smoother S readout (drives OUT half of LUFS bar)
     mkc::dsp::LoudnessMeter   inputShortTermMeter;   // 3 s, tapped post-trim/pre-AGC — drives IN half of LUFS bar
+    mkc::dsp::IntegratedLoudnessMeter integratedMeter;   // gated integrated since reset — drives the INTEGRATED hero readout
 
     std::atomic<float> levelerGrDb  {0.0f};
     std::atomic<float> dialogBiasDb {0.0f};
+    std::atomic<float> dialogBiasAsymptoteDb {0.0f};
     std::atomic<float> variGrDb     {0.0f};
     std::atomic<float> limiterGrDb  {0.0f};
     std::atomic<float> variSatLevel {0.0f};   // Vari Sat residue envelope (linear), drives editor glow

@@ -1,5 +1,4 @@
 #include "PluginProcessor.h"
-#include "PresetManager.h"
 #include "ActivationConfig.h"
 #include "OscBridge.h"
 #include "dsp/DspSafety.h"
@@ -212,25 +211,6 @@ LivestreamLevelerProcessor::LivestreamLevelerProcessor()
     }
    #endif
 
-   #if ! STREAM_LEVELER_PROCESSOR_TEST
-    // Fresh instance — explicitly load the "Start Here" factory preset so
-    // currentPreset holds a real name instead of being left empty (which
-    // the editor only *displays* as "Start Here" via a fallback). The
-    // values already match createLayout's defaults, so this changes
-    // nothing audible — it just makes the selection unambiguous. A host
-    // restoring a saved session overwrites this in setStateInformation,
-    // so it only sticks for genuinely new instances.
-    {
-        mkc::PresetManager pm (apvts);
-        const auto& fac = pm.getFactory();
-        for (int i = 0; i < fac.size(); ++i)
-            if (fac[i].name == "Start Here")
-            {
-                pm.loadFactory (i);
-                break;
-            }
-    }
-   #endif
 }
 
 LivestreamLevelerProcessor::~LivestreamLevelerProcessor() = default;
@@ -551,6 +531,7 @@ void LivestreamLevelerProcessor::prepareToPlay (double sampleRate, int blockSize
     momentaryMeter     .prepare (sampleRate, 2, 0.4);
     shortTermMeter     .prepare (sampleRate, 2, 3.0);
     inputShortTermMeter.prepare (sampleRate, 2, 3.0);
+    integratedMeter    .prepare (sampleRate, 2);
     heldPeakDb = -100.0f;
 
     dryDelayLength = std::max (1, limiter.getLatencySamples());
@@ -573,6 +554,7 @@ void LivestreamLevelerProcessor::releaseResources()
     // "healthy" activity while the audio device layer is idle.
     levelerGrDb.store (0.0f, std::memory_order_relaxed);
     dialogBiasDb.store (0.0f, std::memory_order_relaxed);
+    dialogBiasAsymptoteDb.store (0.0f, std::memory_order_relaxed);
     variGrDb.store (0.0f, std::memory_order_relaxed);
     limiterGrDb.store (0.0f, std::memory_order_relaxed);
     variSatLevel.store (0.0f, std::memory_order_relaxed);
@@ -678,6 +660,7 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
 
         levelerGrDb.store (0.0f, std::memory_order_relaxed);
         dialogBiasDb.store (0.0f, std::memory_order_relaxed);
+        dialogBiasAsymptoteDb.store (0.0f, std::memory_order_relaxed);
         variGrDb   .store (0.0f, std::memory_order_relaxed);
         variSatLevel.store (0.0f, std::memory_order_relaxed);
         limiterGrDb.store (0.0f, std::memory_order_relaxed);
@@ -800,6 +783,7 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     const float lvlGr = leveler.process (io, numSamples);
     levelerGrDb.store (lvlGr, std::memory_order_relaxed);
     dialogBiasDb.store (leveler.getLastBiasDb(), std::memory_order_relaxed);
+    dialogBiasAsymptoteDb.store (leveler.getBiasAsymptoteDb(), std::memory_order_relaxed);
     gateActive .store (leveler.isGated(),       std::memory_order_relaxed);
 
     // Vari Comp (v0.7.2) — single-path dual-detector compressor with
@@ -985,11 +969,16 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     const float* metIn[2] = { buffer.getReadPointer (0), buffer.getReadPointer (1) };
     momentaryMeter.process (metIn, numSamples);
     shortTermMeter.process (metIn, numSamples);
+    integratedMeter.process (metIn, numSamples);
 }
 
 void LivestreamLevelerProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
+    // Stamp the save format so a future version can migrate old sessions
+    // deliberately instead of guessing from which params are present.
+    // Pre-0.9 saves carry no stamp and read back as version 0.
+    state.setProperty ("stateVersion", 1, nullptr);
     if (auto xml = std::unique_ptr<juce::XmlElement> (state.createXml()))
         copyXmlToBinary (*xml, destData);
 }

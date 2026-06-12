@@ -17,7 +17,6 @@ namespace
     const auto kCol_brandSage   = juce::Colour::fromRGB (0x83, 0xad, 0xa3);  // #83ada3
     const auto kCol_brandTan    = juce::Colour::fromRGB (0xa1, 0x8d, 0x6c);  // #a18d6c
     const auto kCol_brandCream  = juce::Colour::fromRGB (0xec, 0xe3, 0xd2);  // #ece3d2
-    const auto kCol_peakMid     = juce::Colour::fromRGB (0x0f, 0x68, 0x78);  // #0f6878
     const auto kCol_floorActive = juce::Colour::fromRGB (0xb0, 0xd8, 0xd0);  // brightened sage
     const auto kCol_nearBlack   = juce::Colour::fromRGB (0x08, 0x0e, 0x10);  // window bg
     const auto kCol_well        = juce::Colour::fromRGB (0x05, 0x0b, 0x0d);  // panel bg
@@ -37,30 +36,23 @@ namespace
     // after construction. Some hosts (notably Waves SuperRack Performer) are
     // unstable when a hosted plugin resizes its editor at runtime, so the
     // editor stays one size in every mode.
-    constexpr int kWinW = 1060;
+    constexpr int kWinW = 860;    // v0.9.0 shipped at 1060; narrowed ~20% once the
+                                  // right side dropped to three knobs + two lanes —
+                                  // the meter panel keeps its width, the knob and
+                                  // Gain Activity panels absorb the whole cut.
     constexpr int kWinH = 580;
 
     constexpr int kHeaderH      = 64;
     constexpr int kPadX         = 22;
 
-    // Header right-stack pills (Bypass, Audio I/O, Lock). Bypass and
-    // Audio I/O share kHeaderBtnW (tightened from 128 → 90 in v0.7.5
-    // to free real estate for the preset combobox). Lock gets its own
-    // width — "LOCKED" is short enough to use a narrower pill, which
-    // keeps the show-mode affordance visually distinct from the wider
-    // Bypass / Audio-I/O pair.
+    // Header right-stack pills (Bypass, Lock). Bypass keeps the wider
+    // kHeaderBtnW; Lock gets its own width — "LOCKED" is short enough
+    // to use a narrower pill, which keeps the show-mode affordance
+    // visually distinct from Bypass.
     constexpr int kHeaderBtnW    = 90;
     constexpr int kHeaderBtnH    = 34;
     constexpr int kHeaderBtnGap  = 10;
     constexpr int kShowModeBtnW  = 70;
-
-    // Preset bar — sits in the header, anchored to the right side just
-    // left of the logo + right-stack. Width tuned to fit the longest
-    // factory name ("Broadcast -24 Dialnorm") plus the dropdown arrow.
-    // Smaller than v0.7.5's 270 px to leave room for the One Knob pill
-    // in the right stack without clashing with the mkc logo.
-    constexpr int kPresetW = 200;
-    constexpr int kPresetH = 28;
 
     constexpr int kMeterPanelX  = 14;
     constexpr int kMeterPanelY  = 74;
@@ -71,8 +63,17 @@ namespace
     constexpr int kKnobAreaY    = 74;
     constexpr int kKnobAreaR    = 14;     // right margin
     constexpr int kKnobAreaB    = 14;     // bottom margin
-    constexpr int kRowGap       = 12;
     constexpr int kHeaderBarH   = 28;
+
+    // v0.9 right side: one knob panel (Input Trim · Target LUFS ·
+    // Dialog Bias) over one Gain Activity panel that decomposes the
+    // chain's gain over time — leveling-unit lane on top, limiter lane
+    // below. Knob block = 132 px slider + 4 gap + 22 label = 158, plus
+    // a 22 px pill row under the trim knob for LEARN.
+    constexpr int kKnobPanelBodyH  = 196;
+    constexpr int kPanelGap        = 12;
+    constexpr int kActivityBannerY = kKnobAreaY + kHeaderBarH + kKnobPanelBodyH + kPanelGap;   // 310
+    constexpr int kActivityBodyY   = kActivityBannerY + kHeaderBarH;                           // 338
 
     constexpr int kBarH         = 300;
     constexpr int kBarTopOffset = 76;     // panel top → banner (28) + col label (15) + readout (16) + gaps
@@ -120,7 +121,6 @@ namespace
     constexpr int kLabelLineH   = 15;
 
     // Marker hit area — centered on marker Y, 26 wide × 18 tall.
-    constexpr int kFloorMarkerCx  = kLufsBarX - 8;
     constexpr int kTargetMarkerCx = kLufsBarX + kLufsBarW + 8;
 
     // Peak meter scale: -24 .. 0 dBFS
@@ -165,25 +165,109 @@ namespace
         return fallback;
     }
 
-    bool readUiBoolParam (juce::AudioProcessorValueTreeState& apvts,
-                          const char* id,
-                          bool fallback) noexcept
-    {
-        return readUiParamValue (apvts, id, fallback ? 1.0f : 0.0f, 0.0f, 1.0f) > 0.5f;
-    }
-
-    int readUiChoiceParam (juce::AudioProcessorValueTreeState& apvts,
-                           const char* id,
-                           int fallback,
-                           int maxChoice) noexcept
-    {
-        const float value = readUiParamValue (apvts, id, (float) fallback, 0.0f, (float) maxChoice);
-        return juce::jlimit (0, maxChoice, (int) std::lround (value));
-    }
-
     inline juce::Rectangle<float> markerHitArea (float cx, float markerY)
     {
         return { cx - 13.0f, markerY - 9.0f, 26.0f, 18.0f };
+    }
+
+    // Hero callout geometry — shared between paint() and the mouse
+    // handlers so the INTEGRATED half's click-to-reset hit area can
+    // never drift from where the box is drawn.
+    inline juce::Rectangle<float> heroBoxBounds()
+    {
+        const int boxX = kInnerLeft + 4;
+        const int boxY = kBarBottomY + 22;
+        const int boxW = kMeterPanelW - 2 * (kPanelPadL + 4);
+        const int boxH = juce::jmin (104, kWinH - kMeterPanelB - boxY - 4);
+        return { (float) boxX, (float) boxY, (float) boxW, (float) boxH };
+    }
+
+    inline juce::Rectangle<float> integratedHalfBounds()
+    {
+        const auto box = heroBoxBounds();
+        return box.withLeft (box.getCentreX());   // INTEGRATED lives in the right half
+    }
+
+    // ── Gain Activity curve helpers ────────────────────────────────────────
+    // Catmull-Rom → cubic Bézier through every sample. The curve passes
+    // through each point exactly (interpolation, not averaging — a
+    // one-tick limiter spike keeps its full height); tangents come from
+    // the neighbouring samples. Control-point Y is clamped to
+    // [minY, maxY] so a segment leaving a flat run can't overshoot
+    // across the lane's baseline and read as gain in the wrong
+    // direction.
+    void addSmoothCurve (juce::Path& path,
+                         const juce::Point<float>* pts, int n,
+                         bool startSubPath, float minY, float maxY)
+    {
+        if (n <= 0)
+            return;
+
+        if (startSubPath) path.startNewSubPath (pts[0]);
+        else              path.lineTo          (pts[0]);
+
+        for (int i = 0; i < n - 1; ++i)
+        {
+            const auto& p0 = pts[std::max (i - 1, 0)];
+            const auto& p1 = pts[i];
+            const auto& p2 = pts[i + 1];
+            const auto& p3 = pts[std::min (i + 2, n - 1)];
+
+            path.cubicTo ({ p1.x + (p2.x - p0.x) * (1.0f / 6.0f),
+                            juce::jlimit (minY, maxY, p1.y + (p2.y - p0.y) * (1.0f / 6.0f)) },
+                          { p2.x - (p3.x - p1.x) * (1.0f / 6.0f),
+                            juce::jlimit (minY, maxY, p2.y - (p3.y - p1.y) * (1.0f / 6.0f)) },
+                          p2);
+        }
+    }
+
+    // Area between the smooth curve and a horizontal baseline — the
+    // lane fills (cut, boost, limiter).
+    void addCurveArea (juce::Path& path,
+                       const juce::Point<float>* pts, int n,
+                       float baselineY, float minY, float maxY)
+    {
+        if (n <= 0)
+            return;
+
+        path.startNewSubPath (pts[0].x, baselineY);
+        addSmoothCurve (path, pts, n, false, minY, maxY);
+        path.lineTo (pts[n - 1].x, baselineY);
+        path.closeSubPath();
+    }
+
+    // Stroke the smooth curve only across runs where pred(vals[i])
+    // holds — same subpath bookkeeping as the old polyline edges, so
+    // zero stretches don't draw a line lying on the baseline.
+    template <typename Pred>
+    void strokeCurveRuns (juce::Graphics& g, juce::Colour colour,
+                          const juce::Point<float>* pts, const float* vals, int n,
+                          Pred pred, float minY, float maxY, float thickness)
+    {
+        juce::Path path;
+        int runStart = -1;
+
+        for (int i = 0; i <= n; ++i)
+        {
+            const bool on = i < n && pred (vals[i]);
+            if (on && runStart < 0)
+            {
+                runStart = i;
+            }
+            else if (! on && runStart >= 0)
+            {
+                if (i - runStart >= 2)
+                    addSmoothCurve (path, pts + runStart, i - runStart, true, minY, maxY);
+                runStart = -1;
+            }
+        }
+
+        if (! path.isEmpty())
+        {
+            g.setColour (colour);
+            g.strokePath (path, juce::PathStrokeType (thickness, juce::PathStrokeType::curved,
+                                                      juce::PathStrokeType::rounded));
+        }
     }
 
     // ── Embedded font typefaces ────────────────────────────────────────────
@@ -233,7 +317,7 @@ namespace
     // Cream-filled rounded pill with the same uppercase / bold / kerning
     // treatment as the section banners ("AUTOMATIC GAIN CONTROL", "GAIN
     // ACTIVITY"), but rendered in brand coral. Sits on the right edge of
-    // whichever banner is showing while the plugin is in demo mode.
+    // the AGC banner while the plugin is in demo mode.
     class ActivatePill final : public juce::Button,
                                 private juce::Timer
     {
@@ -335,15 +419,8 @@ namespace
                                                               juce::PathStrokeType::rounded));
             }
 
-            // Filled arc. dimOuterArc lets a knob (Speed under Vocal
-            // Rider override, today) signal that its value isn't
-            // currently driving anything — drop the fill alpha so the
-            // arc reads as inactive without losing the position cue.
-            const bool dimOuter = slider.getProperties().contains ("dimOuterArc")
-                              && (int) slider.getProperties()["dimOuterArc"] != 0;
-            const float dimAlpha = dimOuter ? 0.30f : 1.0f;
-            const auto fillCol = slider.findColour (juce::Slider::rotarySliderFillColourId, true)
-                                       .withMultipliedAlpha (dimAlpha);
+            // Filled arc
+            const auto fillCol = slider.findColour (juce::Slider::rotarySliderFillColourId, true);
             {
                 juce::Path p;
                 p.addCentredArc (cx, cy, radius, radius,
@@ -364,26 +441,16 @@ namespace
             g.drawEllipse (cx - (innerR - 1.0f), cy - (innerR - 1.0f),
                            (innerR - 1.0f) * 2.0f, (innerR - 1.0f) * 2.0f, 1.0f);
 
-            // Optional GR meter ring around the center disc.
-            //
-            // Mode 1 — bottom-up magnitude fill ("grAmount" property).
-            // Used by Vari Comp and Pull. Single direction, color from
-            // "grColour". A full sweep represents the meter's ceiling.
-            //
-            // Mode 2 — bidirectional signed fill ("grAmountBoost" +
-            // "grAmountCut" properties). Used by Range. Anchors at
-            // 12 o'clock (centre of the visible arc); CW = sage (boost),
-            // CCW = coral (cut). Tan ticks at the absolute extents mark
-            // the maximum AGC authority at full Range.
+            // Optional GR meter ring around the center disc — bottom-up
+            // magnitude fill ("grAmount" property). Used by Dialog Bias.
+            // Single direction, color from "grColour". A full sweep
+            // represents the meter's ceiling.
             const auto& props = slider.getProperties();
             const float ringR = innerR + 4.0f;
             const float ringStartA = startAngle + juce::MathConstants<float>::halfPi;
             const float ringEndA   = endAngle   + juce::MathConstants<float>::halfPi;
 
-            const bool bidirectional = props.contains ("grAmountBoost")
-                                    || props.contains ("grAmountCut");
-
-            if (props.contains ("grAmount") && ! bidirectional)
+            if (props.contains ("grAmount"))
             {
                 const float grNorm = juce::jlimit (0.0f, 1.0f,
                                                    (float) (double) props["grAmount"]);
@@ -415,168 +482,9 @@ namespace
                                                                juce::PathStrokeType::curved,
                                                                juce::PathStrokeType::rounded));
                 }
-
-                // Peak-hold trail — lighter version of grColour from
-                // the live value up to the held peak (Kotelnikov-style
-                // high-water mark). Drawn after the solid fill so the
-                // trail sits "above" the current GR position.
-                if (props.contains ("grPeakHold"))
-                {
-                    const float peakNorm = juce::jlimit (0.0f, 1.0f,
-                        (float) (double) props["grPeakHold"]);
-                    if (peakNorm > grNorm + 0.005f)
-                    {
-                        const auto grCol = juce::Colour::fromString (
-                            props["grColour"].toString());
-                        const float peakValueA = ringStartA
-                                               + peakNorm * (ringEndA - ringStartA);
-
-                        juce::Path peak;
-                        peak.addCentredArc (cx, cy, ringR, ringR, 0.0f,
-                                             ringValueA, peakValueA, true);
-                        g.setColour (grCol.withMultipliedAlpha (0.35f));
-                        g.strokePath (peak, juce::PathStrokeType (4.0f,
-                                                                   juce::PathStrokeType::curved,
-                                                                   juce::PathStrokeType::rounded));
-                    }
-                }
-            }
-            else if (bidirectional)
-            {
-                const float grBoost = juce::jlimit (0.0f, 1.0f,
-                    props.contains ("grAmountBoost")
-                        ? (float) (double) props["grAmountBoost"] : 0.0f);
-                const float grCut = juce::jlimit (0.0f, 1.0f,
-                    props.contains ("grAmountCut")
-                        ? (float) (double) props["grAmountCut"] : 0.0f);
-
-                // Centre of the visible arc — 12 o'clock — is the midpoint
-                // between ringStartA (7:30) and ringEndA (4:30).
-                const float ringCentreA = 0.5f * (ringStartA + ringEndA);
-                const float halfSweep   = 0.5f * (ringEndA - ringStartA);
-
-                // Track behind both halves so the empty arc shape reads.
-                {
-                    juce::Path track;
-                    track.addCentredArc (cx, cy, ringR, ringR, 0.0f,
-                                         ringStartA, ringEndA, true);
-                    g.setColour (juce::Colour::fromFloatRGBA (1.0f, 1.0f, 1.0f, 0.05f));
-                    g.strokePath (track, juce::PathStrokeType (4.0f,
-                                                                juce::PathStrokeType::curved,
-                                                                juce::PathStrokeType::rounded));
-                }
-
-                // Optional ghost arcs — drawn under the solid fill in a
-                // dim version of the same colour. Used by Pull to show
-                // what the AGC *wants* to do (natural GR, before Pull
-                // throttling) vs what's *actually* applied (the solid
-                // arc on top). The visible gap between ghost and solid
-                // = the amount Pull is currently holding back. Range
-                // doesn't set these properties, so it draws as before.
-                const float ghostBoost = juce::jlimit (0.0f, 1.0f,
-                    props.contains ("ghostBoost")
-                        ? (float) (double) props["ghostBoost"] : 0.0f);
-                const float ghostCut = juce::jlimit (0.0f, 1.0f,
-                    props.contains ("ghostCut")
-                        ? (float) (double) props["ghostCut"] : 0.0f);
-
-                if (ghostBoost > 0.005f)
-                {
-                    const float endA = ringCentreA + ghostBoost * halfSweep;
-                    juce::Path fill;
-                    fill.addCentredArc (cx, cy, ringR, ringR, 0.0f,
-                                         ringCentreA, endA, true);
-                    g.setColour (juce::Colour::fromString (
-                        props.contains ("grColourBoost")
-                            ? props["grColourBoost"].toString()
-                            : juce::String ("ff83ada3")).withAlpha (0.28f));
-                    g.strokePath (fill, juce::PathStrokeType (4.0f,
-                                                               juce::PathStrokeType::curved,
-                                                               juce::PathStrokeType::rounded));
-                }
-                if (ghostCut > 0.005f)
-                {
-                    const float endA = ringCentreA - ghostCut * halfSweep;
-                    juce::Path fill;
-                    fill.addCentredArc (cx, cy, ringR, ringR, 0.0f,
-                                         endA, ringCentreA, true);
-                    g.setColour (juce::Colour::fromString (
-                        props.contains ("grColourCut")
-                            ? props["grColourCut"].toString()
-                            : juce::String ("ffe55a53")).withAlpha (0.28f));
-                    g.strokePath (fill, juce::PathStrokeType (4.0f,
-                                                               juce::PathStrokeType::curved,
-                                                               juce::PathStrokeType::rounded));
-                }
-
-                // Boost (CW from centre) — sage.
-                if (grBoost > 0.005f)
-                {
-                    const float endA = ringCentreA + grBoost * halfSweep;
-                    juce::Path fill;
-                    fill.addCentredArc (cx, cy, ringR, ringR, 0.0f,
-                                         ringCentreA, endA, true);
-                    g.setColour (juce::Colour::fromString (
-                        props.contains ("grColourBoost")
-                            ? props["grColourBoost"].toString()
-                            : juce::String ("ff83ada3")));   // brand sage
-                    g.strokePath (fill, juce::PathStrokeType (4.0f,
-                                                               juce::PathStrokeType::curved,
-                                                               juce::PathStrokeType::rounded));
-                }
-
-                // Cut (CCW from centre) — coral.
-                if (grCut > 0.005f)
-                {
-                    const float endA = ringCentreA - grCut * halfSweep;
-                    juce::Path fill;
-                    fill.addCentredArc (cx, cy, ringR, ringR, 0.0f,
-                                         endA, ringCentreA, true);
-                    g.setColour (juce::Colour::fromString (
-                        props.contains ("grColourCut")
-                            ? props["grColourCut"].toString()
-                            : juce::String ("ffe55a53")));   // brand coral
-                    g.strokePath (fill, juce::PathStrokeType (4.0f,
-                                                               juce::PathStrokeType::curved,
-                                                               juce::PathStrokeType::rounded));
-                }
-
-                // Tick marks scale with the knob's authority. Position is
-                // sent in via "tickPosBoost" / "tickPosCut" properties as
-                // a 0..1 fraction of the half-sweep (defaults to 1.0 if
-                // unset, i.e. full extent). White with moderate alpha.
-                {
-                    const float tickPosBoost = props.contains ("tickPosBoost")
-                        ? juce::jlimit (0.0f, 1.0f, (float) (double) props["tickPosBoost"])
-                        : 1.0f;
-                    const float tickPosCut   = props.contains ("tickPosCut")
-                        ? juce::jlimit (0.0f, 1.0f, (float) (double) props["tickPosCut"])
-                        : 1.0f;
-                    const float boostTickA = ringCentreA + tickPosBoost * halfSweep;
-                    const float cutTickA   = ringCentreA - tickPosCut   * halfSweep;
-
-                    g.setColour (juce::Colours::white.withAlpha (0.55f));
-                    // Match the LUFS / Trim inner-ring tick geometry so
-                    // the marker weight reads consistently across knobs.
-                    constexpr float tickLen    = 7.0f;
-                    constexpr float tickStroke = 2.0f;
-                    auto drawTick = [&] (float angle)
-                    {
-                        const float ax = cx + (ringR - 1.0f) * std::cos (angle - juce::MathConstants<float>::halfPi);
-                        const float ay = cy + (ringR - 1.0f) * std::sin (angle - juce::MathConstants<float>::halfPi);
-                        const float bx = cx + (ringR + tickLen) * std::cos (angle - juce::MathConstants<float>::halfPi);
-                        const float by = cy + (ringR + tickLen) * std::sin (angle - juce::MathConstants<float>::halfPi);
-                        g.drawLine (ax, ay, bx, by, tickStroke);
-                    };
-                    if (tickPosBoost > 0.005f) drawTick (boostTickA);
-                    if (tickPosCut   > 0.005f) drawTick (cutTickA);
-                }
             }
 
-            // Optional Input-Trim suggestion meter — bidirectional AGC-GR
-            // EMA on the inner ring, anchored at 12 o'clock. Convention
-            // matches the Range knob: boost (-GR) walks CW, cut (+GR)
-            // walks CCW. Coral center tick marks 0 dB (the AGC is doing
+            // Optional Input-Trim landing meter.
             // Mirrors the LUFS bar's TRGT and DBIAS reference lines onto
             // the inner ring so the user can dial Input Trim to land the
             // IN-side short-term LUFS in either zone:
@@ -659,7 +567,7 @@ namespace
                 // primary anchor; DBIAS sits underneath). Negative LU
                 // values place the zone CCW of noon. Hidden only when
                 // DBIAS is essentially zero — matches the LUFS bar's
-                // own DBIAS-line threshold.
+                // own SPEECH-line threshold.
                 const bool showDbiasZone = dbiasLu > 0.1f;
                 if (showDbiasZone)
                 {
@@ -758,33 +666,6 @@ namespace
                 }
             }
 
-            // Optional floor-active indicator — soft sage gradient in the
-            // centre disc that turns on when the AGC is frozen below
-            // floor. Mirrors the LUFS bar's tint with the same gradient
-            // softness as the Vari Sat saturation glow. Read as int to
-            // avoid juce::var's `operator bool()` quirk (which can
-            // return whether the var is defined rather than the stored
-            // bool value depending on JUCE version).
-            if (props.contains ("floorActive") && (int) props["floorActive"] != 0)
-            {
-                // Match the other centre-disc glow disks (Vari Sat,
-                // Speed, Pull) so all four read as the same family of
-                // visual feedback. Floor-active is binary rather than a
-                // continuous intensity, so the centre
-                // alpha is parked at ~0.65 — toward the upper half of
-                // the other glows' 0.05..0.85 range so the cue reads
-                // as positive activity, not background.
-                const float glowR = innerR * 0.95f;
-                juce::ColourGradient grad (
-                    kCol_floorActive.withAlpha (0.65f),
-                    cx, cy,
-                    kCol_floorActive.withAlpha (0.0f),
-                    cx + glowR, cy,
-                    true);
-                g.setGradientFill (grad);
-                g.fillEllipse (cx - glowR, cy - glowR, glowR * 2.0f, glowR * 2.0f);
-            }
-
             // Optional LUFS-bar inner ring — a smaller version of the main
             // LUFS meter mapped onto the inner ring. Tan fill from the
             // bottom of the visible arc up to the current LUFS value;
@@ -829,8 +710,8 @@ namespace
                 }
 
                 // Tick helper for the LUFS markers — same geometry as
-                // the bidirectional knob ticks, slightly longer and
-                // thicker for visibility against the tan fill.
+                // the trim-ring ticks, slightly longer and thicker for
+                // visibility against the tan fill.
                 constexpr float lufsTickLen    = 7.0f;
                 constexpr float lufsTickStroke = 2.0f;
                 auto drawLufsTick = [&] (float angle, juce::Colour c)
@@ -850,53 +731,6 @@ namespace
                 if (props.contains ("lufsDbias"))
                     drawLufsTick (lufsToA ((float) (double) props["lufsDbias"]),
                                   kCol_brandSage);   // match DBIAS column meter exactly
-            }
-
-            // Optional centre-disc glow — radial gradient driven by a
-            // 0..1 intensity. Signals "this knob is doing work right
-            // now". Used by Vari Sat (saturation amount, coral) and by
-            // Speed / Pull, both of which are sign-aware: coral while
-            // the AGC is cutting, sage while boosting, so the user can
-            // see at a glance which direction the AGC is leaning.
-            auto drawCentreGlow = [&] (float glow, juce::Colour col)
-            {
-                if (glow <= 0.005f) return;
-                const float glowR = innerR * 0.95f;
-                juce::ColourGradient grad (
-                    col.withAlpha (juce::jmin (0.85f, glow * 0.85f + 0.05f)),
-                    cx, cy,
-                    col.withAlpha (0.0f),
-                    cx + glowR, cy,
-                    true);
-                g.setGradientFill (grad);
-                g.fillEllipse (cx - glowR, cy - glowR, glowR * 2.0f, glowR * 2.0f);
-            };
-
-            if (props.contains ("saturationGlow"))
-            {
-                const auto col = props.contains ("saturationGlowColour")
-                    ? juce::Colour::fromString (props["saturationGlowColour"].toString())
-                    : kCol_brandCoral;
-                drawCentreGlow (juce::jlimit (0.0f, 1.0f,
-                    (float) (double) props["saturationGlow"]), col);
-            }
-
-            if (props.contains ("speedMotion"))
-            {
-                const auto col = props.contains ("speedMotionColour")
-                    ? juce::Colour::fromString (props["speedMotionColour"].toString())
-                    : kCol_brandCoral;
-                drawCentreGlow (juce::jlimit (0.0f, 1.0f,
-                    (float) (double) props["speedMotion"]), col);
-            }
-
-            if (props.contains ("pullActivity"))
-            {
-                const auto col = props.contains ("pullActivityColour")
-                    ? juce::Colour::fromString (props["pullActivityColour"].toString())
-                    : kCol_brandCoral;
-                drawCentreGlow (juce::jlimit (0.0f, 1.0f,
-                    (float) (double) props["pullActivity"]), col);
             }
 
             // Dot indicator
@@ -1003,146 +837,66 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     setResizable (false, false);
 
     // Load the logo BEFORE setSize() so the first resized() pass sees a
-    // valid image and can position header elements (the Vari Mode pill, in
-    // particular) relative to the logo's actual width. Otherwise resized()
-    // computes logoW=0 and places things on top of where the logo will
-    // eventually paint.
+    // valid image and can position header elements relative to the
+    // logo's actual width.
     logoImage = juce::ImageFileFormat::loadFrom (BinaryData::mkc_logo_png,
                                                  BinaryData::mkc_logo_pngSize);
 
     setSize (kWinW, kWinH);
 
-    // ── Configure knobs with handoff color assignments ────────────────────
+    // ── Configure knobs ───────────────────────────────────────────────────
     // Color story:
-    //   Sage  = setpoints / landmarks (set once per program, don't touch)
-    //   Coral = effort / behavior     (how hard the processor works)
-    //   Tan   = the perceptual layer  (Dialog Bias — alone, because it's the
-    //                                  only knob that knows voice vs music)
-    // Row 1 — Leveler (everything that shapes how the AGC behaves)
-    styleKnob (inTrimKnob,    kCol_brandTan);
-    styleKnob (targetKnob,    kCol_brandTan);
-    styleKnob (rangeKnob,     kCol_brandTan);
-    styleKnob (speedKnob,     kCol_brandTan);
-    styleKnob (floorKnob,     kCol_brandSage);
-
-    // Row 2 — Tweaks (perception + post-AGC processing)
+    //   Tan  = setpoints (Input Trim, Target LUFS)
+    //   Sage = the perceptual layer (Dialog Bias — alone, because it's the
+    //          only knob that knows voice vs music)
+    styleKnob (inTrimKnob,     kCol_brandTan);
+    styleKnob (targetKnob,     kCol_brandTan);
     styleKnob (dialogBiasKnob, kCol_brandSage);
-    styleKnob (pullKnob,      kCol_brandTan);
-    styleKnob (variCompKnob,  kCol_brandTan);
-    styleKnob (variSatKnob,   kCol_brandTan);
-    styleKnob (truePeakKnob,  kCol_brandTan);
 
-    for (auto* s : { &inTrimKnob, &targetKnob, &rangeKnob, &speedKnob, &floorKnob,
-                     &dialogBiasKnob, &pullKnob, &variCompKnob, &variSatKnob, &truePeakKnob })
+    for (auto* s : { &inTrimKnob, &targetKnob, &dialogBiasKnob })
         addAndMakeVisible (*s);
 
-    // Hover tooltips. Plain-English one-liners pulled from the user
-    // guide — enough to orient a first-time user without making them
-    // open the docs page.
+    // Hover tooltips. Plain-English one-liners — enough to orient a
+    // first-time user without making them open the docs page.
     inTrimKnob    .setTooltip (juce::String (juce::CharPointer_UTF8 (
                                "Input Trim — static gain at the front of the chain. "
-                               "Lands the program in the AGC's working range. Watch the "
-                               "inner ring's sage 0 to +3 dB sweet-spot arc.")));
+                               "Sets how hot the source hits the AGC. Aim the ring's "
+                               "fill at the coral zone while music plays, the sage "
+                               "zone while someone speaks.")));
     targetKnob    .setTooltip (juce::String (juce::CharPointer_UTF8 (
                                "Target LUFS — the loudness the AGC drives toward. "
                                "−14 LUFS is a common streaming target. Drag the TRGT "
                                "line on the meter for a faster set.")));
-    rangeKnob     .setTooltip (juce::String (juce::CharPointer_UTF8 (
-                               "Range — how far the AGC is allowed to move. 10 is full "
-                               "broadcast authority (+15 / −24 dB); 0 freezes the AGC. "
-                               "Inner ring shows live boost (sage) and cut (coral).")));
-    pullKnob      .setTooltip (juce::String (juce::CharPointer_UTF8 (
-                               "Pull — how forcefully the AGC chases the target. Range "
-                               "is how far it can move; Pull is how hard. 0 floats "
-                               "freely; 10 locks tight. Default 7 fits most material.")));
-    speedKnob     .setTooltip (juce::String (juce::CharPointer_UTF8 (
-                               "Speed — AGC attack and release. 0 is program-brick "
-                               "(5 s / 8 s); 10 is responsive (200 ms / 700 ms). "
-                               "Higher chases faster, lower is smoother.")));
-    floorKnob     .setTooltip (juce::String (juce::CharPointer_UTF8 (
-                               "Floor — LUFS level below which the AGC stops "
-                               "chasing. Prevents boosting noise floors. Safety net "
-                               "for silence, not a noise gate.")));
     dialogBiasKnob.setTooltip (juce::String (juce::CharPointer_UTF8 (
                                "Dialog Bias — when the detector hears spoken dialog, "
                                "lowers the effective LUFS target by up to N LU so a "
-                               "presenter doesn't punch over the music or crowd bed.")));
-    variCompKnob  .setTooltip (juce::String (juce::CharPointer_UTF8 (
-                               "Vari Comp — dual-detector compressor with a target-"
-                               "relative threshold. Inner ring shows GR (full = −6 dB). "
-                               "Auto makeup is always on. Character shifts with the "
-                               "Vari Mode pill.")));
-    variSatKnob   .setTooltip (juce::String (juce::CharPointer_UTF8 (
-                               "Vari Sat — asymmetric saturator after Vari Comp. Adds "
-                               "2nd harmonic so perceived bass survives translation to "
-                               "phones, laptops, and car dashboards.")));
-    truePeakKnob  .setTooltip (juce::String (juce::CharPointer_UTF8 (
-                               "True Peak — brickwall ceiling. Output never exceeds "
-                               "this, measured in true-peak (ITU-R BS.1770-4). "
-                               "−1.0 dBTP is safe for most streaming destinations.")));
+                               "presenter doesn't punch over the music or crowd bed. "
+                               "Set it to 0 for talk-only streams.")));
 
     bypassButton  .setTooltip (juce::String (juce::CharPointer_UTF8 (
                                "Bypass — passes audio through untouched.")));
     showModeButton.setTooltip (juce::String (juce::CharPointer_UTF8 (
                                "Show-mode Lock — locks every interactive control so a "
                                "tester or operator can't bump a setting mid-show.")));
-    detailButton  .setTooltip (juce::String (juce::CharPointer_UTF8 (
-                               "One Knob — hides every knob except Input Trim and "
-                               "parks the rest at factory defaults. Toggle off to "
-                               "reveal the full editor.")));
+    learnButton   .setTooltip (juce::String (juce::CharPointer_UTF8 (
+                               "Learn — listens for 10 seconds and sets Input Trim so "
+                               "your program lands in the AGC's working range. Run it "
+                               "on real material (music or speech) and keep hands off "
+                               "the trim knob. Click again to cancel.")));
 
     addAndMakeVisible (bypassButton);
 
-    // Vari Mode pill — click-to-cycle AUTO → DIALOG → MUSIC → AUTO,
-    // centred between Vari Comp and Vari Sat since the same mode drives
-    // both knobs as of v0.7.5. Text-only (icons retired); colour
-    // coding does the heavy lifting — coral MUSIC, sage DIALOG, and
-    // AUTO renders A/U coral and T/O sage so the bicolour spelling
-    // signals "either music or dialog automatically."
-    variModeButton = std::make_unique<VariModePill> (
-        kCol_brandCoral, kCol_brandSage, kCol_brandCream, kCol_well);
-    variModeButton->onClick = [this]
+    // Learn pill — under the Input Trim knob. Sage, same pill language
+    // as the header toggles; lit while listening. Clicking mid-listen
+    // cancels. All state lives in the editor and ticks at 30 Hz in
+    // timerCallback — see startLearn/finishLearn below.
+    learnButton.setColour (juce::TextButton::buttonOnColourId, kCol_brandSage);
+    learnButton.onClick = [this]
     {
-        if (auto* tp = proc.apvts.getParameter ("variMode"))
-        {
-            const float rawValue = tp->getValue();
-            const float safeValue = std::isfinite (rawValue) ? rawValue : 0.0f;
-            const int curIdx = (int) (safeValue * 2.0f + 0.5f);
-            const int nxtIdx = (curIdx + 1) % 3;
-            tp->beginChangeGesture();
-            tp->setValueNotifyingHost (tp->convertTo0to1 ((float) nxtIdx));
-            tp->endChangeGesture();
-        }
+        if (learnButton.getToggleState()) startLearn();
+        else                              abortLearn ("Learn");
     };
-    variModeButton->setTooltip (juce::String (juce::CharPointer_UTF8 (
-                                "Vari Mode — click to cycle AUTO / DIALOG / MUSIC. "
-                                "AUTO lets the voice detector decide; DIALOG and "
-                                "MUSIC force the endpoint. Drives both Vari Comp "
-                                "and Vari Sat in lockstep.")));
-    // Pill sits below the "Vari Comp" label, outside the variCompKnob's
-    // bounds — so it lives as a direct child of the editor, not the
-    // slider. Bounds (editor-local) are set in resized() below.
-    addAndMakeVisible (*variModeButton);
-
-    // Vocal Rider — pill under the Speed knob, styled as a sibling of
-    // the Vari Mode (AUTO) pill: cream outline, well-brightened fill,
-    // sage "VOX" text. While engaged the processor uses fast
-    // attack/release and forces Dialog comp mode regardless of the
-    // user's Vari Mode setting.
-    vocalRiderButton = std::make_unique<VocalRiderPill> (
-        kCol_brandSage, kCol_brandCream, kCol_well);
-    vocalRiderButton->setTooltip (juce::String (juce::CharPointer_UTF8 (
-                                  "Vox — swaps Speed for a fast attack/release "
-                                  "pair (80 ms / 250 ms) and forces Vari Comp into "
-                                  "Dialog. Use it for vocal-up moments; snaps back "
-                                  "to your knob settings when off.")));
-    addAndMakeVisible (*vocalRiderButton);
-
-    // setSize() above triggered resized() before variModeButton existed,
-    // so its `if (variModeButton)` block was skipped and the pill ended
-    // up with default (0,0,0,0) bounds — invisible. Re-run resized() now
-    // that the pill is in place so it gets its bounds set.
-    resized();
+    addAndMakeVisible (learnButton);
 
     // Show-mode lock — toggle pill that intercepts mouse on every
     // interactive control while engaged. Teal so it reads as a different
@@ -1156,77 +910,20 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     };
     addAndMakeVisible (showModeButton);
 
-    // One-knob toggle — pill in the header. ENGAGED (default) =
-    // one-knob mode; UNLIT = all knobs + preset bar visible. Sage to
-    // read as a third category alongside coral Bypass and teal Lock.
-    detailButton.setColour (juce::TextButton::buttonOnColourId, kCol_brandSage);
-    detailButton.onClick = [this]
-    {
-        // JUCE has already flipped the toggle state on click. Read
-        // the post-click state: TRUE means the user just engaged
-        // one-knob mode (and we need to confirm the param reset);
-        // FALSE means they just left it (no confirm needed — knobs
-        // appear at their current values, which were defaults).
-        const bool wantsOneKnob = detailButton.getToggleState();
-        if (wantsOneKnob)
-        {
-            // Snap visual back to "off" until the user confirms;
-            // promptEnterOneKnobMode restores it on confirm.
-            detailButton.setToggleState (false, juce::dontSendNotification);
-            promptEnterOneKnobMode();
-        }
-        else
-        {
-            if (auto* param = proc.apvts.getParameter ("oneKnobMode"))
-                param->setValueNotifyingHost (0.0f);
-        }
-    };
-    addAndMakeVisible (detailButton);
-
-    // Preset bar — visually matches the prior combobox, but click opens
-    // a custom PopupMenu so we can group factory / user presets with
-    // separators and append Save As / Rename / Delete commands.
-    presetMgr = std::make_unique<mkc::PresetManager> (proc.apvts);
-    presetBar.setColours (kCol_brandTeal.withAlpha (0.20f),
-                          kCol_border,
-                          kCol_brandCream,
-                          kCol_brandCream.withAlpha (0.65f));
-    presetBar.onClick = [this] { showPresetMenu(); };
-    addAndMakeVisible (presetBar);
-    refreshPresetBar();
-
     // Labels — positioned manually in resized() so they sit below value text.
-    styleLabel (inTrimLbl,    "Input Trim");
-    styleLabel (targetLbl,    "Target LUFS");
-    styleLabel (rangeLbl,     "Range");
-    styleLabel (speedLbl,     "Speed");
-    styleLabel (floorLbl,     "Floor");
-
+    styleLabel (inTrimLbl,     "Input Trim");
+    styleLabel (targetLbl,     "Target LUFS");
     styleLabel (dialogBiasLbl, "Dialog Bias");
-    styleLabel (pullLbl,      "Pull");
-    styleLabel (variCompLbl,  "Vari Comp");
-    styleLabel (variSatLbl,   "Vari Sat");
-    styleLabel (truePeakLbl,  "True Peak");
 
-    for (auto* l : { &inTrimLbl, &targetLbl, &rangeLbl, &speedLbl, &floorLbl,
-                     &dialogBiasLbl, &pullLbl, &variCompLbl, &variSatLbl, &truePeakLbl })
+    for (auto* l : { &inTrimLbl, &targetLbl, &dialogBiasLbl })
         addAndMakeVisible (*l);
 
     // APVTS attachments — current parameter IDs match the on-screen labels.
-    inTrimAtt    = std::make_unique<SAttach>(p.apvts, "inTrim",    inTrimKnob);
-    targetAtt    = std::make_unique<SAttach>(p.apvts, "target",    targetKnob);
-    rangeAtt     = std::make_unique<SAttach>(p.apvts, "agcRange",  rangeKnob);
-    variCompAtt = std::make_unique<SAttach>(p.apvts, "variComp", variCompKnob);
-
+    inTrimAtt     = std::make_unique<SAttach>(p.apvts, "inTrim",     inTrimKnob);
+    targetAtt     = std::make_unique<SAttach>(p.apvts, "target",     targetKnob);
     dialogBiasAtt = std::make_unique<SAttach>(p.apvts, "dialogBias", dialogBiasKnob);
-    speedAtt     = std::make_unique<SAttach>(p.apvts, "speed",     speedKnob);
-    pullAtt      = std::make_unique<SAttach>(p.apvts, "pull",      pullKnob);
-    floorAtt     = std::make_unique<SAttach>(p.apvts, "floor",     floorKnob);
-    truePeakAtt  = std::make_unique<SAttach>(p.apvts, "truePeak",  truePeakKnob);
-    variSatAtt   = std::make_unique<SAttach>(p.apvts, "variSat",   variSatKnob);
 
-    bypassAtt    = std::make_unique<BAttach>(p.apvts, "bypass",    bypassButton);
-    vocalRiderAtt = std::make_unique<BAttach>(p.apvts, "vocalRider", *vocalRiderButton);
+    bypassAtt     = std::make_unique<BAttach>(p.apvts, "bypass",     bypassButton);
 
     overlay.setExpirationDateText (mkc::beta::expirationDisplayDate());
     overlay.onActivate = [this] (const juce::String& key) -> bool
@@ -1250,11 +947,11 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
         repaint();
     };
 
-    // Cream "Activate" pill on the right side of the AGC / Gain Activity
-    // banner. Far more discoverable than burying the affordance in the
-    // header tag. Visible only while unlicensed + in-demo; once licensed
-    // (or the demo expires, at which point the overlay takes over), the
-    // pill is hidden by syncOverlayState.
+    // Cream "Activate" pill on the right side of the AGC banner. Far
+    // more discoverable than burying the affordance in the header tag.
+    // Visible only while unlicensed + in-demo; once licensed (or the
+    // demo expires, at which point the overlay takes over), the pill
+    // is hidden by syncOverlayState.
     activatePillBtn = std::make_unique<ActivatePill>();
     activatePillBtn->setMouseCursor (juce::MouseCursor::PointingHandCursor);
     activatePillBtn->setTooltip (juce::String (juce::CharPointer_UTF8 (
@@ -1275,12 +972,10 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     resized();
     syncOverlayState();
 
-    // Apply one-knob mode at construction so a fresh instance boots
-    // with knobs hidden / Detail toggle dim. The timerCallback keeps
-    // it in sync if the param changes later.
-    applyOneKnobMode (readUiBoolParam (proc.apvts, "oneKnobMode", true));
-
-    startTimerHz (30);
+    // 60 Hz display clock; everything calibrated against the original
+    // 30 Hz tick runs on every other callback — see the two-clock note
+    // at the top of timerCallback().
+    startTimerHz (60);
 }
 
 LivestreamLevelerEditor::~LivestreamLevelerEditor()
@@ -1295,6 +990,11 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
     g.fillAll (kCol_nearBlack);
 
     // ── Header ────────────────────────────────────────────────────────────
+    // Clip-guarded: the 60 Hz meter repaints never dirty this region,
+    // so skip its text/image work unless the header actually needs
+    // painting (demo-clock second changes, tester-name updates,
+    // host-driven exposes).
+    if (g.clipRegionIntersects (juce::Rectangle<int> (0, 0, kWinW, kHeaderH)))
     {
         // Title — vertically centered within the header
         const auto titleFont = sansFontMedium (38.5f);
@@ -1306,7 +1006,7 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
 
         // Build/version string — right of the title, dim. Picks up
         // JucePlugin_VersionString which JUCE derives from the project()
-        // VERSION in CMakeLists.txt. Lets a tester read off "v0.1.1" from
+        // VERSION in CMakeLists.txt. Lets a tester read off "v0.9.0" from
         // a screenshot without having to dig in the DAW's plugin manager.
         {
             const int titleW = juce::GlyphArrangement::getStringWidthInt (titleFont, "Livestream Leveler");
@@ -1384,14 +1084,12 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
         g.setColour (kCol_border);
         g.fillRect (juce::Rectangle<int> (0, kHeaderH, kWinW, 1));
 
-        // Logo (right of header, 36px tall, just left of bypass button)
+        // Logo (right of header, just left of the Lock / Bypass stack)
         if (logoImage.isValid())
         {
             const float logoH = 39.33f;
             const float logoW = logoH * (float) logoImage.getWidth() / (float) logoImage.getHeight();
-            // Sits left of the header right-stack: Detail + Lock + Bypass.
-            constexpr int kDetailBtnW = 80;
-            const int rightStackW = kHeaderBtnW + kShowModeBtnW + kDetailBtnW + kHeaderBtnGap * 2;
+            const int rightStackW = kHeaderBtnW + kShowModeBtnW + kHeaderBtnGap;
             const float logoX = (float) (kWinW - kPadX - rightStackW - 12) - logoW;
             const float logoY = (kHeaderH - logoH) * 0.5f;
             g.setOpacity (0.88f);
@@ -1423,9 +1121,9 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
     g.setColour (kCol_border);
     g.drawRoundedRectangle (panelBounds, 4.0f, 1.0f);
 
-    // "METERS" banner content — same treatment as the LEVELER / TWEAKS bars,
-    // with a tan accent rect on the left so each section's accent reads as
-    // a different sub-brand.
+    // "METERS" banner content — same treatment as the AGC / Gain Activity
+    // bars, with a tan accent rect on the left so each section's accent
+    // reads as a different sub-brand.
     {
         g.setColour (kCol_brandTan);
         g.fillRect (juce::Rectangle<float> (panelBounds.getX() + 16.0f,
@@ -1465,7 +1163,7 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
                     juce::Justification::centred);
     };
 
-    // ── LUFS bar + dB scale strip + GT/TG markers ─────────────────────────
+    // ── LUFS bar + dB scale strip + markers ───────────────────────────────
     {
         // "LUFS" header centered over the full bar. Numeric readout itself
         // lives in the hero callout below the meters; this is just the
@@ -1554,7 +1252,7 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
 
         // IN | OUT hairline divider — drawn after fills, before markers,
         // so it shows at silence (where there's no fill cliff to imply the
-        // split) but doesn't break the visual continuity of TRGT/DBIAS
+        // split) but doesn't break the visual continuity of TRGT/SPEECH
         // lines when those paint over it. Slight cream tint so it reads
         // against both the dark well and the cream fill.
         g.setColour (kCol_brandCream.withAlpha (0.22f));
@@ -1581,7 +1279,10 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
                         juce::Justification::centred);
         }
 
-        // FLOOR marker (sage) — line + "FLOOR" label to the LEFT
+        // FLOOR marker (sage) — line + "FLOOR" label to the LEFT.
+        // Read-only in v0.9 (the Floor knob lives under the hood) but
+        // still drawn: it explains the sage freeze tint, and legacy
+        // sessions may carry a non-default floor.
         {
             const float gy = lufsToY (currentFloorLufs);
             const auto col = currentFloorActive ? kCol_floorActive : kCol_brandSage;
@@ -1592,9 +1293,6 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
 
             // Label sits in the tick-strip column. Tick numbers are on integer
             // 10-dB rows; floor is typically at -55, so the two don't collide.
-            // Use the full panel-left-to-bar width and drawFittedText to
-            // shrink it just enough that it never clips, same approach
-            // as the DBIAS label.
             auto lf = sansFont (12.0f, true);
             g.setFont (lf);
             const int labelX = kMeterPanelX + 2;
@@ -1619,29 +1317,36 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
                         juce::Justification::centredLeft);
         }
 
-        // DBIAS marker (teal) — sits at TRGT − DBIAS knob LU. Moves with the
-        // knob: at knob 5 it's 5 LU under TRGT, at knob 3 it's 3 LU under,
-        // and so on. This is the operator-set "where dialog should land"
-        // goal post. The DBIAS column meter shows the live amount of bias
-        // actually being applied (between 0 and the knob value). Drawn in
-        // teal (matching the DBIAS bar) so it stands off the cream LUFS
-        // fill — tan blended into the bar.
-        if (currentDialogBiasLu > 0.1f)
+        // SPEECH marker (sage, dashed) — the live effective target the
+        // AGC is steering toward right now: TRGT − (live dialog bias,
+        // from the detector). While the detector says music the bias is
+        // ~0, the effective target IS the TRGT line, and this marker
+        // hides. When speech engages, the line walks down from TRGT by
+        // the engaged bias amount and labels itself — so an operator
+        // trimming input against spoken program sees the level land on
+        // a line that says SPEECH instead of an AGC that looks like
+        // it's undershooting TRGT. (v0.8.x drew this line at the knob
+        // value — a static goalpost. The DBIAS column still shows the
+        // live bias amount in LU; the Input Trim ring still shows the
+        // knob-value goalpost zone for soundcheck aiming.)
+        // Fades in/out over ~150 ms (speechFadeNorm) instead of popping
+        // at the threshold; position rides the display-ballistic bias so
+        // the line glides back up to TRGT while it fades.
+        if (speechFadeNorm > 0.01f)
         {
-            const float vy = lufsToY (currentTargetLufs - currentDialogBiasLu);
+            const float vy = lufsToY (currentTargetLufs - dispBiasDb);
             const float dashes[] = { 3.0f, 2.5f };
-            g.setColour (kCol_brandSage.withAlpha (0.9f));
+            g.setColour (kCol_brandSage.withAlpha (0.9f * speechFadeNorm));
             g.drawDashedLine (juce::Line<float> (lufsBar.getX() - 2.0f, vy,
                                                   lufsBar.getRight() + 2.0f, vy),
                               dashes, 2, 1.5f);
 
             auto lf = sansFont (12.6f, true);
-            g.setColour (kCol_brandSage);
+            g.setColour (kCol_brandSage.withAlpha (speechFadeNorm));
             g.setFont (lf);
-            // "DBIAS" is 5 chars where "TRGT" is 4 — drawFittedText shrinks
-            // it just enough to fit the same 28px label box without changing
-            // the shorthand.
-            g.drawFittedText ("DBIAS",
+            // "SPEECH" is 6 chars where "TRGT" is 4 — drawFittedText
+            // shrinks it just enough to fit the same label box.
+            g.drawFittedText ("SPEECH",
                               juce::Rectangle<int> (kLufsBarX + kLufsBarW + 4, (int) vy - 8, kTrgtSpaceW - 4, 16),
                               juce::Justification::centredLeft, 1);
         }
@@ -1650,12 +1355,15 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
     // ── AGC floating bar ──────────────────────────────────────────────────
     // Scaled to the LUFS bar (1 dB AGC = 1 dB LUFS in pixels). Max boost and
     // max cut draw as outlined "headroom" zones above and below the target
-    // line, and the live AGC gain fills upward (boost / teal) or downward
+    // line, and the live AGC gain fills upward (boost / sage) or downward
     // (cut / coral) within them. Everything stays within the LUFS bar's
     // vertical span so the AGC tab always reads in the same space as the
     // material it's correcting.
     {
-        const float agcDb = -currentLvlGr;   // +ve = boost, -ve = cut
+        // Bar fill and label colour ride the display-ballistic value so
+        // motion is continuous between data ticks; the numeral comes
+        // from the ~7.5 Hz readout snapshot so digits don't strobe.
+        const float agcDb = -dispLvlGr;   // +ve = boost, -ve = cut
 
         // Animated label color: dim → fully colored as |agcDb| approaches ~1.5
         const float fade = juce::jlimit (0.0f, 1.0f, std::abs (agcDb) / 1.5f);
@@ -1663,8 +1371,8 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
         const auto dimCol = kCol_brandCream.withAlpha (0.75f);
         const auto labelCol = dimCol.interpolatedWith (baseRgb.withAlpha (0.75f + fade * 0.25f), fade * 0.7f + 0.3f);
 
-        const auto agcStr = (agcDb >= 0.0f ? juce::String ("+") : juce::String())
-                          + juce::String (agcDb, 1);
+        const auto agcStr = (readoutAgcDb >= 0.0f ? juce::String ("+") : juce::String())
+                          + juce::String (readoutAgcDb, 1);
         drawColLabel   (kAgcColX, kThinColW, "AGC",   labelCol);
         drawColReadout (kAgcColX, kThinColW, agcStr,  labelCol);
 
@@ -1726,11 +1434,11 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
         g.drawRect (rect, 1.0f);
     }
 
-    // ── DBIAS bar (teal, fills from top) ──────────────────────────────────
+    // ── DBIAS bar (sage, fills from top) ──────────────────────────────────
     {
         constexpr float maxBiasDb = 10.0f;
-        const float frac = juce::jlimit (0.0f, 1.0f, currentBiasDb / maxBiasDb);
-        const auto dbiasStr = juce::String (currentBiasDb, 1);
+        const float frac = juce::jlimit (0.0f, 1.0f, dispBiasDb / maxBiasDb);
+        const auto dbiasStr = juce::String (readoutBiasDb, 1);
         const auto dbiasLabelCol = kCol_brandSage;
         drawColLabel   (kDBiasColX, kThinColW, "DBIAS",  dbiasLabelCol);
         drawColReadout (kDBiasColX, kThinColW, dbiasStr, dbiasLabelCol);
@@ -1758,8 +1466,8 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
     // ── LIM bar (coral, fills from top) ───────────────────────────────────
     {
         constexpr float maxGrDb = 12.0f;
-        const float frac = juce::jlimit (0.0f, 1.0f, currentLimGr / maxGrDb);
-        const auto limStr = juce::String (currentLimGr, 1);
+        const float frac = juce::jlimit (0.0f, 1.0f, dispLimGr / maxGrDb);
+        const auto limStr = juce::String (readoutLimGr, 1);
         const auto limLabelCol = kCol_brandCoral.brighter (0.25f);
         drawColLabel   (kLimColX, kThinColW, "LIM",   limLabelCol);
         drawColReadout (kLimColX, kThinColW, limStr,  limLabelCol);
@@ -1786,8 +1494,10 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
 
     // ── PEAK ballistics meter (RMS deep tan + inst peak tan + cream hold) ─
     {
-        const bool clipping = peakHoldDb > 0.0f;
-        const auto holdStr = juce::String (peakHoldDb, 1);
+        // Readout (and its clip colour) follow the throttled snapshot so
+        // the digits don't strobe; the hold line below stays live.
+        const bool clipping = readoutPeakDb > 0.0f;
+        const auto holdStr = juce::String (readoutPeakDb, 1);
 
         const auto peakLabelCol = kCol_brandTan.brighter (0.35f);
         drawColLabel   (kPeakColX, kThinColW, "PEAK",  peakLabelCol);
@@ -1829,6 +1539,21 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
             }
         }
 
+        // CEILING marker (coral, dashed) — the True Peak limiter's
+        // brickwall, read straight from the truePeak param. There's no
+        // knob for it in v0.9: −1.0 dBTP is the right answer for every
+        // streaming destination, so it's reported instead of asked.
+        // Legacy sessions with a different stored ceiling draw at their
+        // actual value.
+        {
+            const float cy = peakToY (currentTruePeakDb);
+            const float dashes[] = { 3.0f, 2.5f };
+            g.setColour (kCol_brandCoral.withAlpha (0.9f));
+            g.drawDashedLine (juce::Line<float> (rect.getX() - 2.0f, cy,
+                                                 rect.getRight() + 2.0f, cy),
+                              dashes, 2, 1.5f);
+        }
+
         // Peak hold line — cream reads cleanly on tan; coral when held above 0
         {
             const float hy = peakToY (peakHoldDb);
@@ -1841,16 +1566,17 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
     }
 
     // ── LUFS hero callout — below the meter bars ──────────────────────────
-    // Two big readouts side by side: momentary (M, 400 ms) and short-term
-    // (S, 3 s). Coral accent for M (faster, "live"), sage accent for S
-    // (slower, "operator reference"). These are the numbers the engineer
-    // wants to glance at from across the room.
+    // Two big readouts side by side: SHORT TERM (3 s — sage, the
+    // operator's live reference) on the left, INTEGRATED (gated, since
+    // reset — coral, the number streaming platforms actually normalize
+    // on) on the right. Live value leads, contract value concludes.
+    // Integrated replaced the old MOMENTARY readout in v0.9: momentary
+    // duplicated what the LUFS bar already shows, while integrated is
+    // proof of delivery. Click the INTEGRATED half to reset it at
+    // stream start; the clock in its corner shows how much program the
+    // number represents.
     {
-        const int boxX = kInnerLeft + 4;
-        const int boxY = kBarBottomY + 22;
-        const int boxW = kMeterPanelW - 2 * (kPanelPadL + 4);
-        const int boxH = juce::jmin (104, kWinH - kMeterPanelB - boxY - 4);
-        const juce::Rectangle<float> box ((float) boxX, (float) boxY, (float) boxW, (float) boxH);
+        const auto box = heroBoxBounds();
 
         g.setColour (kCol_deepBlack);
         g.fillRoundedRectangle (box, 5.0f);
@@ -1866,6 +1592,7 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
 
         auto drawHalf = [&] (juce::Rectangle<float> half,
                               const juce::String& caption,
+                              const juce::String& subRight,
                               juce::Colour accent,
                               float valueDb)
         {
@@ -1876,17 +1603,22 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
                                                 3.0f,
                                                 half.getHeight() - 24.0f));
 
-            // Caption
+            // Caption — full width of the half. The elapsed clock used
+            // to share this row, which squeezed "INTEGRATED" into an
+            // ellipsis at the half's width; the clock lives in the
+            // bottom-right strip instead.
             auto headF = sansFont (13.0f, true);
             headF.setExtraKerningFactor (0.18f);
             g.setColour (kCol_brandCream.withAlpha (0.95f));
             g.setFont (headF);
-            g.drawText (caption,
-                        juce::Rectangle<int> ((int) half.getX() + 20, (int) half.getY() + 10,
-                                              (int) half.getWidth() - 24, 16),
-                        juce::Justification::centredLeft);
+            g.drawFittedText (caption,
+                              juce::Rectangle<int> ((int) half.getX() + 20, (int) half.getY() + 10,
+                                                    (int) half.getWidth() - 24, 16),
+                              juce::Justification::centredLeft, 1);
 
-            // Big number
+            // Big number — bottom-trimmed to keep a clear strip for the
+            // clock row. Both halves trim so the two numbers share a
+            // centerline whether or not a clock is drawn.
             const auto str = valueDb > -90.0f
                               ? juce::String (valueDb, 1)
                               : juce::String ("-inf");
@@ -1894,8 +1626,20 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
             g.setFont (monoFont (32.0f));
             g.drawText (str,
                         juce::Rectangle<int> ((int) half.getX() + 4, (int) half.getY() + 28,
-                                              (int) half.getWidth() - 8, (int) half.getHeight() - 34),
+                                              (int) half.getWidth() - 8, (int) half.getHeight() - 44),
                         juce::Justification::centred);
+
+            // Elapsed-since-reset clock, bottom-right (INTEGRATED only).
+            if (subRight.isNotEmpty())
+            {
+                g.setColour (kCol_dimText);
+                g.setFont (monoFont (10.5f));
+                g.drawText (subRight,
+                            juce::Rectangle<int> ((int) half.getX() + 12,
+                                                  (int) half.getBottom() - 18,
+                                                  (int) half.getWidth() - 24, 12),
+                            juce::Justification::centredRight);
+            }
         };
 
         const auto leftHalf  = juce::Rectangle<float> (box.getX(), box.getY(),
@@ -1903,32 +1647,23 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
         const auto rightHalf = juce::Rectangle<float> (box.getCentreX(), box.getY(),
                                                         box.getWidth() * 0.5f, box.getHeight());
 
-        drawHalf (leftHalf,  "MOMENTARY",  kCol_brandCoral, currentLufsM);
-        drawHalf (rightHalf, "SHORT TERM", kCol_brandSage,  currentLufs);
+        // Elapsed-since-reset, MM:SS under an hour, H:MM:SS beyond —
+        // services run long.
+        juce::String elapsed;
+        if (currentIntegratedSecs >= 0)
+        {
+            const int s = currentIntegratedSecs;
+            elapsed = (s >= 3600)
+                ? juce::String::formatted ("%d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60)
+                : juce::String::formatted ("%d:%02d", s / 60, s % 60);
+        }
+
+        drawHalf (leftHalf,  "SHORT TERM", juce::String(), kCol_brandSage,  currentLufs);
+        drawHalf (rightHalf, "INTEGRATED", elapsed,        kCol_brandCoral, currentIntegratedLufs);
     }
 
-    // ── Knob area: section panels + header bars ───────────────────────────
-    //
-    // L-shaped Automatic Gain Control panel + Everything Else panel.
-    //
-    // The AGC group has 7 knobs that exceed a single row's 5-cell width.
-    // Layout:
-    //   Row 1 (5 cells, full-width AGC banner):
-    //     Input Trim · Target LUFS · Range · Pull · Dialog Bias
-    //   Row 2 (left 2 cells continue AGC, right 3 cells are Vari &
-    //          Limiter with its own banner):
-    //     Speed · Floor || Vari Comp · Vari Sat · True Peak
-    //
-    // The L-shape is drawn as one continuous panel (full row 1 + the
-    // left two cells of row 2 plus the row gap between them, so the
-    // panels read as a single unbroken volume). The Everything Else
-    // panel is a smaller rectangle covering the right three cells of
-    // row 2 with its own banner above.
+    // ── Right side: knob panel + Gain Activity panel ──────────────────────
     const int knobAreaW = kWinW - kKnobAreaX - kKnobAreaR;
-    const int knobAreaH = kWinH - kKnobAreaY - kKnobAreaB;
-    const int rowH      = (knobAreaH - kRowGap) / 2;
-    const int cellW     = knobAreaW / 5;
-    const int agcSplitX = kKnobAreaX + 2 * cellW;   // boundary between AGC and Everything Else on row 2
 
     // Helper: draw a banner header bar with teal background, accent
     // stripe, and title text.
@@ -1955,45 +1690,95 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
                     juce::Justification::centredLeft);
     };
 
-    // ── One-knob mode: simplified single panel + oversized sparkline ────
-    if (currentOneKnobMode)
+    // ── Automatic Gain Control panel (the three knobs) ───────────────────
+    // Clip-guarded like the header — static chrome, out of the 60 Hz
+    // loop. Knob repaints (their own bounds) still intersect this rect,
+    // so the body keeps painting beneath them.
+    if (g.clipRegionIntersects (juce::Rectangle<int> (kKnobAreaX, kKnobAreaY,
+                                                      knobAreaW,
+                                                      kHeaderBarH + kKnobPanelBodyH)))
     {
-        // One big panel filling the knob area, minus the column where
-        // Input Trim lives — that keeps the trim knob visually anchored
-        // and the sparkline gets the rest. Banner reads as a single
-        // "Gain Activity" panel to signal that the chain is in
-        // hands-off mode and this is the only diagnostic on the right.
-        const float left   = (float) (kKnobAreaX + cellW);   // start after Input Trim column
-        const float right  = (float) (kKnobAreaX + knobAreaW);
-        const float top    = (float) kKnobAreaY;
-        const float bot    = (float) (kKnobAreaY + 2 * rowH + kRowGap);
-        const float bodyT  = top + (float) kHeaderBarH;
+        const float left  = (float) kKnobAreaX;
+        const float w     = (float) knobAreaW;
+        const float bodyT = (float) (kKnobAreaY + kHeaderBarH);
 
-        const juce::Rectangle<float> body (left, bodyT, right - left, bot - bodyT);
+        const juce::Rectangle<float> body (left, bodyT, w, (float) kKnobPanelBodyH);
         g.setColour (kCol_well);
         g.fillRect (body);
         g.setColour (kCol_brandCream.withAlpha (0.28f));
         g.drawRect (body, 1.5f);
 
-        drawBanner (juce::Rectangle<float> (left, top, right - left, (float) kHeaderBarH),
-                    "Gain Activity", kCol_brandCoral);
+        drawBanner (juce::Rectangle<float> (left, (float) kKnobAreaY, w, (float) kHeaderBarH),
+                    "Automatic Gain Control", kCol_brandCoral);
+    }
 
-        // Oversized sparkline filling most of the panel. Centred
-        // vertically; coral cuts grow downward from the midline, sage
-        // boosts grow upward — same grammar as the small sparkline, just
-        // 3x the height so it reads as the primary indicator.
+    // ── Gain Activity panel — what the chain is doing, decomposed ────────
+    // Two lanes over the shared 8 s ring buffers:
+    //   Lane 1 — the leveling unit. AGC gain, signed: boost (sage)
+    //            grows up from the midline, cut (coral) grows down.
+    //            Vari Comp GR rides as a tan band stacked beneath the
+    //            AGC's cut curve at the same px/dB — the comp is the
+    //            AGC's fast inner loop (target-relative threshold,
+    //            auto-makeup), so it draws as a component of one
+    //            engine, not a separate stage. The lane's total
+    //            below-midline depth = the unit's combined cut.
+    //   Lane 2 — the True Peak limiter alone (coral, growing down
+    //            from a zero line). Brickwall hits are exceptions
+    //            worth isolating, not part of the engine's breathing.
+    {
+        const float left  = (float) kKnobAreaX;
+        const float w     = (float) knobAreaW;
+        const float bodyT = (float) kActivityBodyY;
+        const float bodyB = (float) (kWinH - kKnobAreaB);
+
+        const juce::Rectangle<float> body (left, bodyT, w, bodyB - bodyT);
+        g.setColour (kCol_well);
+        g.fillRect (body);
+        g.setColour (kCol_brandCream.withAlpha (0.28f));
+        g.drawRect (body, 1.5f);
+
+        drawBanner (juce::Rectangle<float> (left, (float) kActivityBannerY, w, (float) kHeaderBarH),
+                    "Gain Activity", kCol_brandSage);
+
+        // Limiter ceiling readout — right end of the banner. The True
+        // Peak ceiling has no knob in v0.9; this is where the promise
+        // is stated. Mirrors the dashed coral line on the PEAK meter.
         {
-            constexpr float kSparkInsetX = 24.0f;
-            constexpr float kMaxBoostDb  = 15.0f;
-            constexpr float kMaxCutDb    = 24.0f;
+            auto f = sansFont (11.5f, true);
+            f.setExtraKerningFactor (0.14f);
+            g.setFont (f);
+            g.setColour (kCol_brandCream.withAlpha (0.55f));
+            g.drawText ("CEILING " + juce::String (currentTruePeakDb, 1) + " dBTP",
+                        juce::Rectangle<int> ((int) left, kActivityBannerY,
+                                              knobAreaW - 14, kHeaderBarH),
+                        juce::Justification::centredRight);
+        }
 
-            const float pad    = 24.0f;
-            const float sLeft  = body.getX() + kSparkInsetX;
-            const float sWidth = body.getWidth() - 2.0f * kSparkInsetX;
-            const float sTop   = body.getY() + pad;
-            const float sH     = body.getHeight() - 2.0f * pad;
-            const float sMid   = sTop + sH * 0.5f;
-            const float sHalf  = sH * 0.5f;
+        constexpr float kSparkInsetX = 24.0f;
+        const float sLeft  = left + kSparkInsetX;
+        const float sWidth = w - 2.0f * kSparkInsetX;
+
+        auto drawLaneCaption = [&] (const juce::String& text, float y)
+        {
+            auto f = sansFont (11.5f, true);
+            f.setExtraKerningFactor (0.08f);
+            g.setFont (f);
+            g.setColour (kCol_midText);
+            g.drawText (text, juce::Rectangle<int> ((int) sLeft, (int) y, 300, 12),
+                        juce::Justification::centredLeft);
+        };
+
+        // ── Lane 1: AGC + COMP (the leveling unit) ────────────────────
+        {
+            constexpr float kMaxBoostDb = 15.0f;   // ar*1.5 at ar=10
+            constexpr float kMaxCutDb   = 24.0f;   // ar*2.4 at ar=10
+
+            drawLaneCaption ("AGC + COMP", bodyT + 6.0f);
+
+            const float sTop  = bodyT + 22.0f;
+            const float sH    = 116.0f;
+            const float sMid  = sTop + sH * 0.5f;
+            const float sHalf = sH * 0.5f;
 
             g.setColour (kCol_brandCream.withAlpha (0.10f));
             g.fillRect (juce::Rectangle<float> (sLeft, sMid - 0.5f, sWidth, 1.0f));
@@ -2002,99 +1787,121 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
             g.fillRect (juce::Rectangle<float> (sLeft, sTop, 1.0f, sH));
             g.fillRect (juce::Rectangle<float> (sLeft + sWidth - 1.0f, sTop, 1.0f, sH));
 
-            // Smooth fill — one stride-1 polyline traced over every
-            // sample in grHistory, separately above the midline for
-            // boost (sage) and below for cut (coral). Looks fluid even
-            // at this width, where the discrete-column renderer that
-            // the small sparkline uses would read as chunky.
-            const float dx = sWidth / (float) (kGrHistorySize - 1);
+            // Smooth fill — Catmull-Rom curves through every sample in
+            // grHistory plus one in-flight point holding the live values
+            // polled this tick. The whole trace slides left by
+            // grScrollPhase·dx between ring-buffer pushes (sub-pixel
+            // scroll) and the in-flight point eases in from beyond the
+            // right rail, so the lane moves continuously instead of
+            // hopping one sample column per data tick. The binomial
+            // [1, 2, 1] / 4 kernel stays underneath — the spline removes
+            // the segment facets, the kernel the sample-to-sample
+            // jitter.
+            constexpr int kPts = kGrHistorySize + 1;
+            const float dx   = sWidth / (float) (kGrHistorySize - 1);
+            const float xOff = grScrollPhase * dx;
 
             auto rawAt = [&] (int i) -> float
             {
                 const int idx = (grHistoryIdx + i) % kGrHistorySize;
                 return grHistory[(size_t) idx];
             };
+            auto compRawAt = [&] (int i) -> float
+            {
+                const int idx = (grHistoryIdx + i) % kGrHistorySize;
+                return compHistory[(size_t) idx];
+            };
 
-            // Smooth across each sample's two neighbours with a
-            // binomial [1, 2, 1] / 4 kernel. The audio thread updates
-            // grHistory at 30 Hz, and adjacent samples sometimes jump
-            // enough to look like a staircase when stretched across
-            // this wide panel; smoothing roughly halves the visible
-            // step amplitude while preserving the curve's overall
-            // shape and any sustained peak/trough.
-            auto sampleAt = [&] (int i) -> float
+            // Kernel-smoothed series, oldest → newest, live point last.
+            std::array<float, kPts> agcS, compS;
+            for (int i = 0; i < kGrHistorySize; ++i)
             {
                 const int prev = std::max (0, i - 1);
                 const int next = std::min (kGrHistorySize - 1, i + 1);
-                return (rawAt (prev) + 2.0f * rawAt (i) + rawAt (next)) * 0.25f;
-            };
+                agcS[(size_t) i]  = (rawAt (prev) + 2.0f * rawAt (i) + rawAt (next)) * 0.25f;
+                compS[(size_t) i] = (compRawAt (prev) + 2.0f * compRawAt (i)
+                                                      + compRawAt (next)) * 0.25f;
+            }
+            agcS[kGrHistorySize]  = currentLvlGr;
+            compS[kGrHistorySize] = std::max (currentCompGr, 0.0f);
+
+            std::array<juce::Point<float>, kPts> cutPts, boostPts, totPts;
+            for (int i = 0; i < kPts; ++i)
+            {
+                const float x      = sLeft + (float) i * dx - xOff;
+                const float cutH   = std::min (std::max (agcS[(size_t) i], 0.0f) / kMaxCutDb,
+                                               1.0f) * sHalf;
+                const float boostH = std::min (std::max (-agcS[(size_t) i], 0.0f) / kMaxBoostDb,
+                                               1.0f) * sHalf;
+                const float totH   = std::min (cutH + (compS[(size_t) i] / kMaxCutDb) * sHalf,
+                                               sHalf);
+                cutPts  [(size_t) i] = { x, sMid + cutH };
+                boostPts[(size_t) i] = { x, sMid - boostH };
+                totPts  [(size_t) i] = { x, sMid + totH };
+            }
+
+            // The scroll offset walks points past both rails — clip to
+            // the lane so the overhang never paints outside it.
+            juce::Graphics::ScopedSaveState laneState (g);
+            g.reduceClipRegion (juce::Rectangle<int> ((int) sLeft, (int) sTop - 1,
+                                                      (int) sWidth, (int) sH + 2));
 
             // Cut area (positive GR, below midline, coral).
-            juce::Path cutFill;
-            cutFill.startNewSubPath (sLeft, sMid);
-            for (int i = 0; i < kGrHistorySize; ++i)
             {
-                const float gr   = sampleAt (i);
-                const float clamped = std::max (gr, 0.0f);
-                const float h    = std::min (clamped / kMaxCutDb, 1.0f) * sHalf;
-                cutFill.lineTo (sLeft + (float) i * dx, sMid + h);
+                juce::Path cutFill;
+                addCurveArea (cutFill, cutPts.data(), kPts, sMid, sMid, sMid + sHalf);
+                g.setColour (kCol_brandCoral.withAlpha (0.32f));
+                g.fillPath (cutFill);
             }
-            cutFill.lineTo (sLeft + sWidth, sMid);
-            cutFill.closeSubPath();
-            g.setColour (kCol_brandCoral.withAlpha (0.32f));
-            g.fillPath (cutFill);
 
             // Boost area (negative GR, above midline, sage).
-            juce::Path boostFill;
-            boostFill.startNewSubPath (sLeft, sMid);
-            for (int i = 0; i < kGrHistorySize; ++i)
             {
-                const float gr   = sampleAt (i);
-                const float clamped = std::min (gr, 0.0f);
-                const float h    = std::min (-clamped / kMaxBoostDb, 1.0f) * sHalf;
-                boostFill.lineTo (sLeft + (float) i * dx, sMid - h);
+                juce::Path boostFill;
+                addCurveArea (boostFill, boostPts.data(), kPts, sMid, sMid - sHalf, sMid);
+                g.setColour (kCol_brandSage.withAlpha (0.32f));
+                g.fillPath (boostFill);
             }
-            boostFill.lineTo (sLeft + sWidth, sMid);
-            boostFill.closeSubPath();
-            g.setColour (kCol_brandSage.withAlpha (0.32f));
-            g.fillPath (boostFill);
 
-            // Saturated outline along each curve's outer edge — the
-            // visual "rim" the small sparkline gets from its per-column
-            // tip rectangles.
-            // Rim outline. Each side ((cut, boost)) gets its own path
-            // with explicit subpath bookkeeping so zero-crossings don't
-            // accidentally draw a straight line through the midline.
-            juce::Path cutEdge, boostEdge;
-            bool cutActive = false, boostActive = false;
-            for (int i = 0; i < kGrHistorySize; ++i)
+            // Saturated outline along each curve's outer edge — runs
+            // split where the sign flips, so zero stretches don't draw
+            // a line lying on the midline.
+            strokeCurveRuns (g, kCol_brandCoral, cutPts.data(), agcS.data(), kPts,
+                             [] (float v) { return v > 0.0f; },
+                             sMid, sMid + sHalf, 1.0f);
+            strokeCurveRuns (g, kCol_brandSage, boostPts.data(), agcS.data(), kPts,
+                             [] (float v) { return v < 0.0f; },
+                             sMid - sHalf, sMid, 1.0f);
+
+            // Comp band — Vari Comp GR stacked beneath the AGC's cut
+            // curve at the same px/dB. Hangs straight off the midline
+            // while the AGC boosts (the comp can be cutting peaks at
+            // the same moment the AGC lifts the average — both are
+            // true, and they draw on their own sides). Typical comp
+            // GR is 1–3 dB, a deliberate sliver against the 24 dB cut
+            // scale: visible, attributable, subordinate. Band fill is
+            // the area between the AGC cut curve (top, forward) and
+            // the combined cut curve (bottom, walked back reversed) —
+            // zero-height wherever the comp is idle.
             {
-                const float gr  = sampleAt (i);
-                const float x   = sLeft + (float) i * dx;
-                if (gr > 0.0f)
-                {
-                    const float h = std::min (gr / kMaxCutDb, 1.0f) * sHalf;
-                    if (! cutActive) { cutEdge.startNewSubPath (x, sMid + h); cutActive = true; }
-                    else             cutEdge.lineTo (x, sMid + h);
-                    boostActive = false;
-                }
-                else if (gr < 0.0f)
-                {
-                    const float h = std::min (-gr / kMaxBoostDb, 1.0f) * sHalf;
-                    if (! boostActive) { boostEdge.startNewSubPath (x, sMid - h); boostActive = true; }
-                    else               boostEdge.lineTo (x, sMid - h);
-                    cutActive = false;
-                }
-                else
-                {
-                    cutActive   = false;
-                    boostActive = false;
-                }
+                juce::Path compBand;
+                addSmoothCurve (compBand, cutPts.data(), kPts, true, sMid, sMid + sHalf);
+
+                std::array<juce::Point<float>, kPts> totRev;
+                for (int i = 0; i < kPts; ++i)
+                    totRev[(size_t) i] = totPts[(size_t) (kPts - 1 - i)];
+                addSmoothCurve (compBand, totRev.data(), kPts, false, sMid, sMid + sHalf);
+
+                compBand.closeSubPath();
+                g.setColour (kCol_brandTan.withAlpha (0.45f));
+                g.fillPath (compBand);
             }
-            g.setColour (kCol_brandCoral);
-            g.strokePath (cutEdge, juce::PathStrokeType (1.0f));
-            g.setColour (kCol_brandSage);
-            g.strokePath (boostEdge, juce::PathStrokeType (1.0f));
+
+            // Saturated tan edge along the combined cut curve wherever
+            // the comp is actually contributing — same outline grammar
+            // as the AGC's coral/sage edges.
+            strokeCurveRuns (g, kCol_brandTan, totPts.data(), compS.data(), kPts,
+                             [] (float v) { return v > 0.05f; },
+                             sMid, sMid + sHalf, 1.0f);
 
             // Subtle scale hints tucked at the right edge.
             g.setColour (kCol_brandCream.withAlpha (0.40f));
@@ -2105,190 +1912,74 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
             g.drawText ("CUT",    labelArea.withTrimmedTop (labelArea.getHeight() - 12),
                         juce::Justification::bottomRight);
         }
-    }
-    else
 
-    // ── Automatic Gain Control panel (L-shape) ──────────────────────────
-    {
-        const float row1BodyTop = (float) (kKnobAreaY + kHeaderBarH);
-        const float row1BodyBot = (float) (kKnobAreaY + rowH);
-        const float row2BodyTop = (float) (kKnobAreaY + rowH + kRowGap + kHeaderBarH);
-        const float row2BodyBot = (float) (kKnobAreaY + 2 * rowH + kRowGap);
-
-        const float left   = (float) kKnobAreaX;
-        const float right  = (float) (kKnobAreaX + knobAreaW);
-        const float splitX = (float) agcSplitX;
-
-        // L-shape body path. The right portion of row 1 (Range / Pull /
-        // Dialog Bias) extends DOWN through the row gap so the AGC well
-        // butts directly against the Vari & Limiter banner — no dark
-        // sliver between them on the right. The knob layout itself is
-        // unchanged; only the panel's bottom edge moves on the right
-        // side. Going clockwise from top-left:
-        //   top-left → top-right → down past row1BodyBot to where the
-        //   Vari banner starts → left to splitX → down through the row
-        //   gap to bottom of row 2 left section → left to bottom-left →
-        //   up to start.
-        const float row1BotR = row1BodyBot + (float) kRowGap;   // right portion's bottom (= Vari banner top)
-        juce::Path lBody;
-        lBody.startNewSubPath (left,   row1BodyTop);
-        lBody.lineTo          (right,  row1BodyTop);
-        lBody.lineTo          (right,  row1BotR);
-        lBody.lineTo          (splitX, row1BotR);
-        lBody.lineTo          (splitX, row2BodyBot);
-        lBody.lineTo          (left,   row2BodyBot);
-        lBody.closeSubPath();
-
-        g.setColour (kCol_well);
-        g.fillPath (lBody);
-        // Outline at 1.5 px and a touch more alpha than kCol_border so the
-        // L-extension under Speed / Floor reads clearly as part of the AGC
-        // panel rather than free-floating against the editor backdrop.
-        // The horizontal segment between (right, row1BotR) and
-        // (splitX, row1BotR) is intentionally omitted — the Vari &
-        // Limiter banner butts up against that edge, and a tan line
-        // through the seam reads as a divider rather than the panels
-        // touching cleanly. Stroke the perimeter as two open subpaths.
-        juce::Path lOutline;
-        lOutline.startNewSubPath (left,   row1BodyTop);
-        lOutline.lineTo          (right,  row1BodyTop);
-        lOutline.lineTo          (right,  row1BotR);
-        lOutline.startNewSubPath (splitX, row1BotR);
-        lOutline.lineTo          (splitX, row2BodyBot);
-        lOutline.lineTo          (left,   row2BodyBot);
-        lOutline.lineTo          (left,   row1BodyTop);
-        g.setColour (kCol_brandCream.withAlpha (0.28f));
-        g.strokePath (lOutline, juce::PathStrokeType (1.5f));
-
-        // Full-width AGC banner above row 1.
-        drawBanner (juce::Rectangle<float> (left, (float) kKnobAreaY,
-                                             (float) knobAreaW, (float) kHeaderBarH),
-                    "Automatic Gain Control", kCol_brandCoral);
-
-        // Bridge fill across the row gap on the left two cells so the
-        // L visually merges. The lBody path already covers the gap
-        // region between rows on the left, so this is just for
-        // continuity of the well colour without a horizontal line.
-        (void) row2BodyTop;
-
-        // ── AGC gain-history sparkline ───────────────────────────────
-        // Lives in the L-shape's empty area above Speed and Floor. Each
-        // ring-buffer sample becomes one vertical 1 px column; positive
-        // GR (cut) draws downward from the centre line in coral, negative
-        // GR (boost) draws upward in sage. The chart is the visualisation
-        // of "what has the AGC been doing for the last 8 seconds" — same
-        // story as the AGC bar on the LUFS meter, but unrolled in time.
+        // ── Lane 2: LIMITER (GR, downward) ────────────────────────────
         {
-            constexpr float kSparkInsetX = 12.0f;
-            constexpr float kSparkH      = 60.0f;
-            constexpr float kMaxBoostDb  = 15.0f;   // ar*1.5 at ar=10
-            constexpr float kMaxCutDb    = 24.0f;   // ar*2.4 at ar=10
+            constexpr float kLaneCeilingDb = 12.0f;   // matches the LIM column scale
 
-            // Centre line aligned with the top of the Vari & Limiter
-            // banner — gives the sparkline a clean horizontal anchor to
-            // the panel structure on the right.
-            const float sMid   = (float) (kKnobAreaY + rowH + kRowGap);
-            const float sHalf  = kSparkH * 0.5f;
-            const float sTop   = sMid - sHalf;
-            const float sLeft  = (float) kKnobAreaX + kSparkInsetX;
-            const float sWidth = 2.0f * (float) cellW - 2.0f * kSparkInsetX;
+            drawLaneCaption ("LIMITER", bodyT + 146.0f);
 
-            // Faint zero-line.
+            const float lTop = bodyT + 162.0f;
+            const float lH   = 50.0f;
+
+            // Zero line across the top; end caps frame the lane so an
+            // empty stretch reads as "the meter, currently flat".
             g.setColour (kCol_brandCream.withAlpha (0.10f));
-            g.fillRect (juce::Rectangle<float> (sLeft, sMid - 0.5f, sWidth, 1.0f));
-
-            // End caps — thin cream verticals at the left and right
-            // edges, spanning the full GR range of the chart. Frames
-            // the sparkline so the empty zero-line section reads as
-            // "the meter, currently flat" rather than blank space.
+            g.fillRect (juce::Rectangle<float> (sLeft, lTop - 0.5f, sWidth, 1.0f));
             g.setColour (kCol_brandCream.withAlpha (0.22f));
-            g.fillRect (juce::Rectangle<float> (sLeft,             sTop, 1.0f, kSparkH));
-            g.fillRect (juce::Rectangle<float> (sLeft + sWidth - 1.0f, sTop, 1.0f, kSparkH));
+            g.fillRect (juce::Rectangle<float> (sLeft,                  lTop, 1.0f, lH));
+            g.fillRect (juce::Rectangle<float> (sLeft + sWidth - 1.0f,  lTop, 1.0f, lH));
 
-            // 2-sample buckets so each visible column is ~2 px wide.
-            // Samples in a bucket are reduced to the larger-magnitude
-            // value so peaks aren't lost to averaging. grHistoryIdx
-            // points at the slot the *next* sample will overwrite
-            // (the oldest currently in the buffer), so reading
-            // [idx, idx+1, ..., idx+N-1] mod N walks chronologically
-            // left → right. Each column draws as a translucent body
-            // in the direction's brand colour with a saturated tip at
-            // the GR value — adjacent tips line up to trace a
-            // continuous outline along the chart's outer edge.
-            constexpr int kStride  = 2;
-            constexpr int kNumCols = kGrHistorySize / kStride;
-            const float colW       = sWidth / (float) kNumCols;
-            const float w          = std::max (2.0f, colW);
-            const auto  sageBody   = kCol_brandSage .withAlpha (0.32f);
-            const auto  coralBody  = kCol_brandCoral.withAlpha (0.32f);
-            const auto& sageEdge   = kCol_brandSage;
-            const auto& coralEdge  = kCol_brandCoral;
-            for (int i = 0; i < kGrHistorySize; i += kStride)
+            // Same smooth-curve grammar and sub-pixel scroll as the AGC
+            // lane (the 2-sample bucket columns left with the polyline
+            // renderer). Catmull-Rom passes through every sample, so a
+            // one-tick brickwall hit keeps its full height — nothing is
+            // lost to averaging, which is also why the limiter series
+            // skips the [1, 2, 1] kernel the AGC lane uses: halving a
+            // single-tick spike is exactly what this lane must not do.
+            // A busy lane here is still the cue to pull Input Trim or
+            // Target down; the saturated edge keeps brickwall work
+            // legible against the fill.
+            constexpr int kPts = kGrHistorySize + 1;
+            const float dx   = sWidth / (float) (kGrHistorySize - 1);
+            const float xOff = grScrollPhase * dx;
+
+            std::array<float, kPts> limS;
+            for (int i = 0; i < kGrHistorySize; ++i)
+                limS[(size_t) i] = limHistory[(size_t) ((grHistoryIdx + i) % kGrHistorySize)];
+            limS[kGrHistorySize] = std::max (currentLimGr, 0.0f);
+
+            std::array<juce::Point<float>, kPts> limPts;
+            for (int i = 0; i < kPts; ++i)
             {
-                const int   srcIdx0 = (grHistoryIdx + i)     % kGrHistorySize;
-                const int   srcIdx1 = (grHistoryIdx + i + 1) % kGrHistorySize;
-                const float a = grHistory[(size_t) srcIdx0];
-                const float b = grHistory[(size_t) srcIdx1];
-                const float gr = (std::abs (a) >= std::abs (b)) ? a : b;
-                if (std::abs (gr) < 0.05f) continue;
-
-                const float x = sLeft + (float) (i / kStride) * colW;
-                if (gr > 0.0f)   // cut → coral, downward
-                {
-                    const float h = std::min (gr / kMaxCutDb, 1.0f) * sHalf;
-                    g.setColour (coralBody);
-                    g.fillRect (juce::Rectangle<float> (x, sMid, w, h));
-                    g.setColour (coralEdge);
-                    g.fillRect (juce::Rectangle<float> (x, sMid + h - 1.0f, w, 1.0f));
-                }
-                else             // boost → sage, upward
-                {
-                    const float h = std::min (-gr / kMaxBoostDb, 1.0f) * sHalf;
-                    g.setColour (sageBody);
-                    g.fillRect (juce::Rectangle<float> (x, sMid - h, w, h));
-                    g.setColour (sageEdge);
-                    g.fillRect (juce::Rectangle<float> (x, sMid - h, w, 1.0f));
-                }
+                const float h = std::min (limS[(size_t) i] / kLaneCeilingDb, 1.0f) * lH;
+                limPts[(size_t) i] = { sLeft + (float) i * dx - xOff, lTop + h };
             }
+
+            juce::Graphics::ScopedSaveState laneState (g);
+            g.reduceClipRegion (juce::Rectangle<int> ((int) sLeft, (int) lTop - 1,
+                                                      (int) sWidth, (int) lH + 2));
+
+            {
+                juce::Path limFill;
+                addCurveArea (limFill, limPts.data(), kPts, lTop, lTop, lTop + lH);
+                g.setColour (kCol_brandCoral.withAlpha (0.40f));
+                g.fillPath (limFill);
+            }
+            strokeCurveRuns (g, kCol_brandCoral, limPts.data(), limS.data(), kPts,
+                             [] (float v) { return v > 0.05f; },
+                             lTop, lTop + lH, 1.2f);
+
+            // Scale hints — 0 at the zero line, −12 at the lane floor.
+            g.setColour (kCol_brandCream.withAlpha (0.40f));
+            g.setFont (sansFontMedium (10.0f));
+            const auto hintArea = juce::Rectangle<int> ((int) (sLeft + sWidth - 36),
+                                                        (int) lTop, 32, (int) lH);
+            g.drawText ("0",   hintArea.withHeight (12), juce::Justification::topRight);
+            g.drawText ("-12", hintArea.withTrimmedTop (hintArea.getHeight() - 12),
+                        juce::Justification::bottomRight);
         }
     }
-
-    // ── Vari & Limiter panel (bottom-right) ─────────────────────────────
-    if (! currentOneKnobMode)
-    {
-        const float left  = (float) agcSplitX;
-        const float top   = (float) (kKnobAreaY + rowH + kRowGap);
-        const float w     = (float) (kKnobAreaX + knobAreaW - agcSplitX);
-        const float bodyT = top + (float) kHeaderBarH;
-        const float bodyH = (float) (rowH - kHeaderBarH);
-
-        const juce::Rectangle<float> body (left, bodyT, w, bodyH);
-        g.setColour (kCol_well);
-        g.fillRect (body);
-        // Match the AGC panel's outline weight + alpha for visual parity.
-        g.setColour (kCol_brandCream.withAlpha (0.28f));
-        g.drawRect (body, 1.5f);
-
-        // Banner stays 28 px tall (matches the AGC banner). The AGC
-        // L-panel's right portion extends down to row1BodyBot + kRowGap
-        // (see lBody above), so the Vari banner top butts cleanly
-        // against the AGC well — no upward extension needed here.
-        drawBanner (juce::Rectangle<float> (left, top, w, (float) kHeaderBarH),
-                    "Vari Vibe & Limiter", kCol_brandSage);
-
-        // Internal divider between the Vari Vibe pair (Vari Comp /
-        // Vari Sat — cols 2-3) and the limiter (True Peak — col 4).
-        // The shared banner labels both sub-sections, but the line
-        // signals the grouping under it: "vari vibe" on the left of
-        // the line, "limiter" on the right.
-        const float dividerX = (float) (kKnobAreaX + 4 * cellW);
-        g.setColour (kCol_brandCream.withAlpha (0.10f));
-        g.fillRect (juce::Rectangle<float> (dividerX - 0.5f,
-                                            bodyT + 10.0f,
-                                            1.0f,
-                                            bodyH - 20.0f));
-    }
-
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2352,11 +2043,9 @@ void LivestreamLevelerEditor::syncOverlayState()
 void LivestreamLevelerEditor::resized()
 {
     const int knobAreaW = kWinW - kKnobAreaX - kKnobAreaR;
-    const int knobAreaH = kWinH - kKnobAreaY - kKnobAreaB;
-    const int rowH      = (knobAreaH - kRowGap) / 2;
 
-    constexpr int kKnobsPerRow = 5;
-    const int cellW   = knobAreaW / kKnobsPerRow;
+    constexpr int kKnobsPerRow = 3;
+    const int cellW = knobAreaW / kKnobsPerRow;
 
     // Each knob "cell" is laid out as:
     //   [arc + value text-box]  (slider bounds)
@@ -2367,12 +2056,14 @@ void LivestreamLevelerEditor::resized()
     constexpr int kLabelH  = 22;
     constexpr int kLabelGap = 4;
 
-    auto layoutRow = [&] (juce::Slider* knobs[kKnobsPerRow], juce::Label* labels[kKnobsPerRow], int rowY)
     {
-        const int bodyTop  = rowY + kHeaderBarH;
-        const int bodyH    = rowH - kHeaderBarH;
-        const int blockH   = kSliderH + kLabelGap + kLabelH;
-        const int blockY   = bodyTop + (bodyH - blockH) / 2;
+        // Block sits high in the body (8 px air) so the LEARN pill row
+        // fits beneath the labels inside kKnobPanelBodyH.
+        const int bodyTop = kKnobAreaY + kHeaderBarH;
+        const int blockY  = bodyTop + 8;
+
+        juce::Slider* knobs[kKnobsPerRow]  = { &inTrimKnob, &targetKnob, &dialogBiasKnob };
+        juce::Label*  labels[kKnobsPerRow] = { &inTrimLbl,  &targetLbl,  &dialogBiasLbl  };
 
         for (int i = 0; i < kKnobsPerRow; ++i)
         {
@@ -2381,108 +2072,27 @@ void LivestreamLevelerEditor::resized()
             knobs[i]->setBounds  (sx, blockY, kSliderW, kSliderH);
             labels[i]->setBounds (cellX, blockY + kSliderH + kLabelGap - 3, cellW, kLabelH);
         }
-    };
 
-    // L-shape AGC layout:
-    //   Row 1: Input Trim · Target LUFS · Range · Pull · Speed
-    //   Row 2: Dialog Bias · Floor || Vari Comp · Vari Sat · True Peak
-    // Dialog Bias and Floor continue the AGC group on row 2's left side;
-    // the remaining three knobs sit under the "Vari & Limiter" banner.
-    juce::Slider* row1Knobs[5]  = { &inTrimKnob,    &targetKnob,    &rangeKnob, &pullKnob, &speedKnob      };
-    juce::Label*  row1Labels[5] = { &inTrimLbl,     &targetLbl,     &rangeLbl,  &pullLbl,  &speedLbl       };
-    juce::Slider* row2Knobs[5]  = { &dialogBiasKnob, &floorKnob, &variCompKnob, &variSatKnob, &truePeakKnob };
-    juce::Label*  row2Labels[5] = { &dialogBiasLbl,  &floorLbl,  &variCompLbl,  &variSatLbl,  &truePeakLbl  };
-
-    layoutRow (row1Knobs, row1Labels, kKnobAreaY);
-    layoutRow (row2Knobs, row2Labels, kKnobAreaY + rowH + kRowGap);
-
-    // Vari Mode pill — single-label click-to-cycle, sized to fit the
-    // longest label ("DIALOG") with comfortable padding. Centred on
-    // the boundary between Vari Comp (col 2) and Vari Sat (col 3)
-    // since the same mode drives both knobs.
-    if (variModeButton)
-    {
-        constexpr int kBtnW   = 63;     // sized to fit "DIALOG" with a small margin
-        constexpr int kBtnH   = 22;
-        constexpr int kBtnGap = -2;
-        constexpr int kVariCompCol = 2;     // Vari Comp's column on row 2
-
-        const int row2Y       = kKnobAreaY + rowH + kRowGap;
-        const int row2BodyTop = row2Y + kHeaderBarH;
-        const int row2BodyH   = rowH - kHeaderBarH;
-        const int blockH      = kSliderH + kLabelGap + kLabelH;
-        const int row2BlockY  = row2BodyTop + (row2BodyH - blockH) / 2;
-        const int labelBottom = row2BlockY + blockH;
-
-        // Centre on the col 2 / col 3 boundary = kKnobAreaX + 3·cellW.
-        const int boundaryX = kKnobAreaX + (kVariCompCol + 1) * cellW;
-
-        variModeButton->setBounds (boundaryX - kBtnW / 2,
-                                   labelBottom + kBtnGap,
-                                   kBtnW, kBtnH);
-    }
-
-    // Vocal Rider pill — mirrors the Vari Mode pill's placement, but on
-    // row 1 col 4 (Speed). Same compact size so the two pills read as
-    // siblings (knob-attached overrides) regardless of which row they
-    // sit on.
-    if (vocalRiderButton)
-    {
-        // Match the AUTO pill exactly so the two read as siblings.
-        constexpr int kBtnW       = 65;
-        constexpr int kBtnH       = 22;
-        constexpr int kBtnGap     = 1;      // 2 px lower than the AUTO pill's −1
-        constexpr int kSpeedCol   = 4;
-
-        const int row1Y       = kKnobAreaY;
-        const int row1BodyTop = row1Y + kHeaderBarH;
-        const int row1BodyH   = rowH - kHeaderBarH;
-        const int blockH      = kSliderH + kLabelGap + kLabelH;
-        const int row1BlockY  = row1BodyTop + (row1BodyH - blockH) / 2;
-        const int labelBottom = row1BlockY + blockH;
-
-        const int cellX  = kKnobAreaX + kSpeedCol * cellW;
-        const int cellCx = cellX + cellW / 2;
-
-        vocalRiderButton->setBounds (cellCx - kBtnW / 2,
-                                     labelBottom + kBtnGap,
-                                     kBtnW, kBtnH);
+        // LEARN pill — centred under the Input Trim label.
+        constexpr int kLearnW = 96;
+        constexpr int kLearnH = 22;
+        const int trimCellCx = kKnobAreaX + cellW / 2;
+        const int labelBot   = blockY + kSliderH + kLabelGap - 3 + kLabelH;
+        learnButton.setBounds (trimCellCx - kLearnW / 2, labelBot + 4, kLearnW, kLearnH);
     }
 
     // Header right-stack pills, laid out right-to-left:
-    //   Bypass  — far right
-    //   Lock    — left of Bypass
-    //   Detail  — leftmost of the stack
-    constexpr int kDetailBtnW = 80;
-    const int btnY      = (kHeaderH - kHeaderBtnH) / 2;
-    const int bypassX   = kWinW - kPadX - kHeaderBtnW;
-    const int lockX     = bypassX - kHeaderBtnGap - kShowModeBtnW;
-    const int detailX   = lockX   - kHeaderBtnGap - kDetailBtnW;
+    //   Bypass — far right
+    //   Lock   — left of Bypass
+    const int btnY    = (kHeaderH - kHeaderBtnH) / 2;
+    const int bypassX = kWinW - kPadX - kHeaderBtnW;
+    const int lockX   = bypassX - kHeaderBtnGap - kShowModeBtnW;
 
-    bypassButton  .setBounds (bypassX,  btnY, kHeaderBtnW,   kHeaderBtnH);
-    showModeButton.setBounds (lockX,    btnY, kShowModeBtnW, kHeaderBtnH);
-    detailButton  .setBounds (detailX,  btnY, kDetailBtnW,   kHeaderBtnH);
+    bypassButton  .setBounds (bypassX, btnY, kHeaderBtnW,   kHeaderBtnH);
+    showModeButton.setBounds (lockX,   btnY, kShowModeBtnW, kHeaderBtnH);
 
-    // Preset bar — anchored to the right side just left of the mkc
-    // logo (whose own X is computed inside paint() from rightStackW).
-    // Centered placement collided with the logo once we added the One
-    // Knob pill to the right stack; this guarantees a fixed gap
-    // regardless of right-stack width.
-    constexpr int kLogoApproxW = 80;
-    constexpr int kPresetLogoGap = 10;
-    const int rightStackTotalW = kHeaderBtnW + kShowModeBtnW + kDetailBtnW + kHeaderBtnGap * 2;
-    const int logoLeftX  = kWinW - kPadX - rightStackTotalW - 12 - kLogoApproxW;
-    const int presetEndX = logoLeftX - kPresetLogoGap;
-    presetBar.setBounds (presetEndX - kPresetW,
-                         (kHeaderH - kPresetH) / 2,
-                         kPresetW, kPresetH);
-
-    // "Activate" pill, right side of the AGC / Gain Activity banner.
-    // Banner top = kKnobAreaY, banner height = kHeaderBarH. Anchor the
-    // pill to the right edge of the knob area so it sits at the far
-    // end of the banner regardless of which mode draws the banner
-    // (full-width AGC vs. trimmed Gain Activity in One Knob mode) —
-    // both banners share the same right edge.
+    // "Activate" pill, right side of the AGC banner. Banner top =
+    // kKnobAreaY, banner height = kHeaderBarH.
     constexpr int kPillW = 118;
     constexpr int kPillH = 24;
     const int pillX = kWinW - kKnobAreaR - 12 - kPillW;
@@ -2507,345 +2117,101 @@ void LivestreamLevelerEditor::applyShowModeLock()
         c.setAlpha (dimAlpha);
     };
 
-    for (auto* s : { &inTrimKnob, &targetKnob, &rangeKnob, &speedKnob, &floorKnob,
-                     &dialogBiasKnob, &pullKnob, &variCompKnob, &variSatKnob, &truePeakKnob })
+    for (auto* s : { &inTrimKnob, &targetKnob, &dialogBiasKnob })
         guard (*s);
 
     guard (bypassButton);
-    guard (presetBar);
-    guard (detailButton);   // can't switch modes mid-show
-    if (vocalRiderButton)
-        guard (*vocalRiderButton);
-    if (variModeButton)
-        guard (*variModeButton);
+    guard (learnButton);   // a learn already running keeps ticking; the lock only blocks starting/cancelling
 
     // showModeButton itself stays full-brightness and clickable so the
-    // lock can be released. Marker drags (Target/Floor on the LUFS bar)
-    // are gated separately in mouseDown().
+    // lock can be released. The Target marker drag and the INTEGRATED
+    // reset on the LUFS hero are gated separately in mouseDown().
 }
 
-// ─── One-knob mode ───────────────────────────────────────────────────────────
-
-void LivestreamLevelerEditor::applyOneKnobMode (bool oneKnob)
-{
-    currentOneKnobMode = oneKnob;
-
-    // One Knob toggle visual = same boolean as the mode itself: lit
-    // means one-knob mode is active.
-    detailButton.setToggleState (oneKnob, juce::dontSendNotification);
-
-    // Everything except Input Trim is hidden in One-Knob mode. The window is
-    // a fixed size in both modes — no resize, so no host-resize hazard.
-    setTopPanelVisible (! oneKnob);
-
-    // Preset bar stays visible in both modes, but is greyed out and
-    // non-clickable in One Knob mode — the mode's promise is "factory
-    // defaults under the hood," so letting a tester swap presets there
-    // would change those defaults out from under them. Showing the bar
-    // dimmed signals "you're at the default preset" without offering a
-    // change.
-    presetBar.setVisible (true);
-    presetBar.setAlpha (oneKnob ? 0.45f : 1.0f);
-    presetBar.setInterceptsMouseClicks (! oneKnob, ! oneKnob);
-
-    // Input Trim and its label stay visible in both modes.
-    inTrimKnob.setVisible (true);
-    inTrimLbl .setVisible (true);
-
-    repaint();
-}
-
-// Top-panel knobs / labels / pills — everything except Input Trim, which
-// stays visible in both modes. Hidden in One-Knob mode.
-void LivestreamLevelerEditor::setTopPanelVisible (bool showAll)
-{
-    targetKnob   .setVisible (showAll);
-    rangeKnob    .setVisible (showAll);
-    speedKnob    .setVisible (showAll);
-    floorKnob     .setVisible (showAll);
-    dialogBiasKnob.setVisible (showAll);
-    pullKnob      .setVisible (showAll);
-    variCompKnob .setVisible (showAll);
-    variSatKnob  .setVisible (showAll);
-    truePeakKnob .setVisible (showAll);
-
-    targetLbl    .setVisible (showAll);
-    rangeLbl     .setVisible (showAll);
-    speedLbl     .setVisible (showAll);
-    floorLbl     .setVisible (showAll);
-    dialogBiasLbl.setVisible (showAll);
-    pullLbl      .setVisible (showAll);
-    variCompLbl .setVisible (showAll);
-    variSatLbl   .setVisible (showAll);
-    truePeakLbl  .setVisible (showAll);
-
-    if (variModeButton)   variModeButton  ->setVisible (showAll);
-    if (vocalRiderButton) vocalRiderButton->setVisible (showAll);
-}
-
-void LivestreamLevelerEditor::resetParamsToDefaults()
-{
-    // Walk every APVTS param, restore to default. Skip:
-    //   - bypass: operational state, not a tonal choice
-    //   - oneKnobMode: the toggle itself, set separately
-    //   - inTrim: the one knob the user keeps control of
-    for (auto* p : proc.apvts.processor.getParameters())
-    {
-        auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p);
-        if (ranged == nullptr) continue;
-        const auto& id = ranged->paramID;
-        if (id == "bypass" || id == "oneKnobMode" || id == "inTrim")
-            continue;
-        ranged->beginChangeGesture();
-        ranged->setValueNotifyingHost (ranged->getDefaultValue());
-        ranged->endChangeGesture();
-    }
-
-    // Drop the stored preset name so the header bar reads "Start Here"
-    // (the factory-defaults fallback in refreshPresetBar). Without this,
-    // a user who loaded "LOUD AND PROUD" then re-engaged One Knob mode
-    // would see the old name in the bar even though the params are now
-    // defaults.
-    proc.apvts.state.setProperty ("currentPreset", juce::String(), nullptr);
-    refreshPresetBar();
-}
-
-void LivestreamLevelerEditor::promptEnterOneKnobMode()
-{
-    juce::AlertWindow::showAsync (
-        juce::MessageBoxOptions()
-            .withIconType (juce::MessageBoxIconType::QuestionIcon)
-            .withTitle ("Return to One-Knob Mode?")
-            .withMessage ("All knobs except Input Trim will reset to factory defaults. "
-                          "Your current settings will be lost.")
-            .withButton ("Reset and continue")
-            .withButton ("Cancel"),
-        [this] (int r)
-        {
-            if (r != 1)
-            {
-                // User cancelled — knobs stay visible, button stays unlit.
-                detailButton.setToggleState (false, juce::dontSendNotification);
-                return;
-            }
-            resetParamsToDefaults();
-            if (auto* p = proc.apvts.getParameter ("oneKnobMode"))
-                p->setValueNotifyingHost (1.0f);
-        });
-}
-
-// ─── Preset menu ─────────────────────────────────────────────────────────────
-
-void LivestreamLevelerEditor::refreshPresetBar()
-{
-    if (presetMgr == nullptr) return;
-    const auto cur = presetMgr->getCurrentName();
-    // Empty currentPreset means a fresh instance, or a host session
-    // saved before the preset system existed. createLayout defaults
-    // match "Start Here" exactly, so that's the honest fallback.
-    presetBar.setPresetText (cur.isEmpty() ? juce::String ("Start Here") : cur);
-}
+// ─── Learn (trim calibration) ────────────────────────────────────────────────
 
 namespace
 {
-    // PopupMenu ID ranges. juce::PopupMenu uses positive ints; 0 means
-    // "menu was dismissed without a selection." We carve out three
-    // disjoint ranges so the result handler can dispatch by range.
-    constexpr int kFactoryIdBase = 1;       // 1..999
-    constexpr int kUserIdBase    = 1000;    // 1000..9999
-    constexpr int kCmdSaveAs     = 10001;
-    constexpr int kCmdRename     = 10002;
-    constexpr int kCmdDelete     = 10003;
-    constexpr int kCmdRevealUser = 10004;
+    constexpr int kLearnDurationTicks = 300;   // 10 s @ 30 Hz
+    constexpr int kLearnMinValidTicks = 60;    // need ≥2 s of real signal
+    constexpr int kLearnFlashTicks    = 75;    // result flash ~2.5 s
 }
 
-void LivestreamLevelerEditor::showPresetMenu()
+void LivestreamLevelerEditor::startLearn()
 {
-    if (presetMgr == nullptr) return;
+    learnTicksLeft      = kLearnDurationTicks;
+    learnFlashTicks     = 0;
+    learnInputEnergySum = 0.0;
+    learnEffTargetSum   = 0.0;
+    learnValidTicks     = 0;
+    learnStartTrim      = readUiParamValue (proc.apvts, "inTrim", 0.0f, -24.0f, 24.0f);
+    learnButton.setToggleState (true, juce::dontSendNotification);
+    learnButton.setButtonText ("Learn 10s");
+}
 
-    // Always rescan before showing — the user might have dropped a
-    // .preset file into the folder from Finder, or saved one from a
-    // second plugin instance in the same session.
-    presetMgr->rescanUser();
+void LivestreamLevelerEditor::abortLearn (const juce::String& flashText)
+{
+    learnTicksLeft = 0;
+    learnButton.setToggleState (false, juce::dontSendNotification);
+    learnButton.setButtonText (flashText);
+    learnFlashTicks = (flashText == "Learn") ? 0 : kLearnFlashTicks;
+}
 
-    juce::PopupMenu m;
-    const auto curName = presetMgr->getCurrentName();
-    const auto& fac    = presetMgr->getFactory();
-    const auto& usr    = presetMgr->getUser();
+void LivestreamLevelerEditor::finishLearn()
+{
+    learnButton.setToggleState (false, juce::dontSendNotification);
 
-    for (int i = 0; i < fac.size(); ++i)
+    if (learnValidTicks < kLearnMinValidTicks)
     {
-        const bool ticked = fac[i].name.equalsIgnoreCase (curName);
-        m.addItem (kFactoryIdBase + i, fac[i].name, /*enabled*/ true, ticked);
+        // Under 2 s of usable program in the window — refuse to set
+        // trim from what was mostly silence.
+        learnButton.setButtonText ("No Signal");
+        learnFlashTicks = kLearnFlashTicks;
+        return;
     }
 
-    if (! usr.isEmpty())
+    // Input is averaged in the energy domain (a log-domain mean would
+    // underweight the loud passages the AGC actually works against);
+    // the effective target is a dB-domain mean of (target − bias
+    // asymptote), so a spoken window calibrates against where the AGC
+    // will settle (the SPEECH line) and a music window against TRGT.
+    const float measuredIn = (float) (10.0 * std::log10 (
+        std::max (learnInputEnergySum / (double) learnValidTicks, 1.0e-12)));
+    const float wantedIn   = (float) (learnEffTargetSum / (double) learnValidTicks);
+    const float newTrim    = juce::jlimit (-24.0f, 24.0f,
+                                           learnStartTrim + (wantedIn - measuredIn));
+
+    if (auto* param = proc.apvts.getParameter ("inTrim"))
     {
-        m.addSeparator();
-        m.addSectionHeader ("User Presets");
-        for (int i = 0; i < usr.size(); ++i)
-        {
-            const bool ticked = usr[i].name.equalsIgnoreCase (curName);
-            m.addItem (kUserIdBase + i, usr[i].name, true, ticked);
-        }
+        const auto& range = param->getNormalisableRange();
+        param->beginChangeGesture();
+        param->setValueNotifyingHost (range.convertTo0to1 (newTrim));
+        param->endChangeGesture();
     }
 
-    m.addSeparator();
-    // Three ASCII dots, not the Unicode ellipsis — JUCE's default String
-    // construction from a const char* is locale-dependent and renders the
-    // 0x2026 byte sequence as mojibake in the popup on some hosts.
-    m.addItem (kCmdSaveAs, "Save As...");
-    m.addItem (kCmdRename, "Rename...", presetMgr->isCurrentUser());
-    m.addItem (kCmdDelete, "Delete",      presetMgr->isCurrentUser());
-    m.addSeparator();
-    m.addItem (kCmdRevealUser, "Reveal User Presets Folder");
-
-    m.showMenuAsync (juce::PopupMenu::Options()
-                         .withTargetComponent (&presetBar)
-                         .withMinimumWidth (presetBar.getWidth()),
-                     [this] (int result)
-                     {
-                         if (result == 0 || presetMgr == nullptr) return;
-
-                         if (result >= kFactoryIdBase && result < kUserIdBase)
-                         {
-                             presetMgr->loadFactory (result - kFactoryIdBase);
-                             refreshPresetBar();
-                             return;
-                         }
-                         if (result >= kUserIdBase && result < 10000)
-                         {
-                             presetMgr->loadUser (result - kUserIdBase);
-                             refreshPresetBar();
-                             return;
-                         }
-                         switch (result)
-                         {
-                             case kCmdSaveAs:     promptSaveAs(); break;
-                             case kCmdRename:     promptRename(); break;
-                             case kCmdDelete:     promptDelete(); break;
-                             case kCmdRevealUser: mkc::PresetManager::getUserDir().revealToUser(); break;
-                             default: break;
-                         }
-                     });
-}
-
-void LivestreamLevelerEditor::promptSaveAs()
-{
-    auto* aw = new juce::AlertWindow ("Save Preset",
-                                      "Name the preset:",
-                                      juce::MessageBoxIconType::NoIcon);
-    aw->addTextEditor ("name", presetMgr->getCurrentName(), {});
-    aw->addButton ("Save",   1, juce::KeyPress (juce::KeyPress::returnKey));
-    aw->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-    aw->enterModalState (true,
-                         juce::ModalCallbackFunction::create (
-                             [this, aw] (int r)
-                             {
-                                 std::unique_ptr<juce::AlertWindow> owner (aw);
-                                 if (r != 1 || presetMgr == nullptr) return;
-                                 const auto name = aw->getTextEditorContents ("name");
-                                 juce::String err;
-                                 if (! presetMgr->saveAs (name, err))
-                                 {
-                                     juce::AlertWindow::showAsync (
-                                         juce::MessageBoxOptions()
-                                             .withIconType (juce::MessageBoxIconType::WarningIcon)
-                                             .withTitle ("Couldn't save preset")
-                                             .withMessage (err)
-                                             .withButton ("OK"),
-                                         nullptr);
-                                     return;
-                                 }
-                                 refreshPresetBar();
-                             }),
-                         true);
-}
-
-void LivestreamLevelerEditor::promptRename()
-{
-    if (presetMgr == nullptr || ! presetMgr->isCurrentUser()) return;
-
-    auto* aw = new juce::AlertWindow ("Rename Preset",
-                                      "New name:",
-                                      juce::MessageBoxIconType::NoIcon);
-    aw->addTextEditor ("name", presetMgr->getCurrentName(), {});
-    aw->addButton ("Rename", 1, juce::KeyPress (juce::KeyPress::returnKey));
-    aw->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-    aw->enterModalState (true,
-                         juce::ModalCallbackFunction::create (
-                             [this, aw] (int r)
-                             {
-                                 std::unique_ptr<juce::AlertWindow> owner (aw);
-                                 if (r != 1 || presetMgr == nullptr) return;
-                                 const auto name = aw->getTextEditorContents ("name");
-                                 juce::String err;
-                                 if (! presetMgr->renameCurrentUser (name, err))
-                                 {
-                                     juce::AlertWindow::showAsync (
-                                         juce::MessageBoxOptions()
-                                             .withIconType (juce::MessageBoxIconType::WarningIcon)
-                                             .withTitle ("Couldn't rename preset")
-                                             .withMessage (err)
-                                             .withButton ("OK"),
-                                         nullptr);
-                                     return;
-                                 }
-                                 refreshPresetBar();
-                             }),
-                         true);
-}
-
-void LivestreamLevelerEditor::promptDelete()
-{
-    if (presetMgr == nullptr || ! presetMgr->isCurrentUser()) return;
-
-    const auto name = presetMgr->getCurrentName();
-    juce::AlertWindow::showAsync (
-        juce::MessageBoxOptions()
-            .withIconType (juce::MessageBoxIconType::QuestionIcon)
-            .withTitle ("Delete preset?")
-            .withMessage ("Permanently delete \"" + name + "\"?")
-            .withButton ("Delete")
-            .withButton ("Cancel"),
-        [this] (int r)
-        {
-            if (r != 1 || presetMgr == nullptr) return;
-            juce::String err;
-            if (! presetMgr->deleteCurrentUser (err))
-            {
-                juce::AlertWindow::showAsync (
-                    juce::MessageBoxOptions()
-                        .withIconType (juce::MessageBoxIconType::WarningIcon)
-                        .withTitle ("Couldn't delete preset")
-                        .withMessage (err)
-                        .withButton ("OK"),
-                    nullptr);
-                return;
-            }
-            refreshPresetBar();
-        });
+    const float applied = newTrim - learnStartTrim;
+    learnButton.setButtonText ((applied >= 0.0f ? "Set +" : "Set ")
+                               + juce::String (applied, 1) + " dB");
+    learnFlashTicks = kLearnFlashTicks;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 
 void LivestreamLevelerEditor::mouseMove (const juce::MouseEvent& e)
 {
-    // In one-knob (or locked) mode the markers aren't draggable, so
-    // don't hint that they are.
-    if (currentOneKnobMode || showModeLocked)
+    // While locked the marker isn't draggable, so don't hint that it is.
+    if (showModeLocked)
     {
         setMouseCursor (juce::MouseCursor::NormalCursor);
         return;
     }
 
-    const auto p = e.position;
-
     const auto tArea = markerHitArea ((float) kTargetMarkerCx, lufsToY (currentTargetLufs));
-    const auto gArea = markerHitArea ((float) kFloorMarkerCx,   lufsToY (currentFloorLufs));
 
-    if (tArea.contains (p) || gArea.contains (p))
+    if (tArea.contains (e.position))
         setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
+    else if (integratedHalfBounds().contains (e.position))
+        setMouseCursor (juce::MouseCursor::PointingHandCursor);   // click resets INTEGRATED
     else
         setMouseCursor (juce::MouseCursor::NormalCursor);
 }
@@ -2854,59 +2220,38 @@ void LivestreamLevelerEditor::mouseDown (const juce::MouseEvent& e)
 {
     if (showModeLocked) return;
 
-    // One-knob mode locks every adjustable param except Input Trim
-    // (knob) and the demo / activation flow. The Target and Floor
-    // markers on the LUFS bar are also params — lock them too so
-    // the only thing a one-knob user can change is the Input Trim
-    // knob itself.
-    if (currentOneKnobMode) return;
-
-    const auto p = e.position;
-    const float ty = lufsToY (currentTargetLufs);
-    const float gy = lufsToY (currentFloorLufs);
-    const auto tArea = markerHitArea ((float) kTargetMarkerCx, ty);
-    const auto gArea = markerHitArea ((float) kFloorMarkerCx,   gy);
-
-    const bool inT = tArea.contains (p);
-    const bool inG = gArea.contains (p);
-
-    auto pickWhich = [&]() -> Drag
+    // Click the INTEGRATED hero half to restart its measurement —
+    // gated by the show-mode lock above: losing the stream's
+    // integrated number mid-show is exactly the kind of bump the
+    // lock exists to prevent.
+    if (integratedHalfBounds().contains (e.position))
     {
-        if (inT && inG)
-            return std::abs (p.y - ty) < std::abs (p.y - gy) ? Drag::Target : Drag::Floor;
-        if (inT) return Drag::Target;
-        if (inG) return Drag::Floor;
-        return Drag::None;
-    };
-
-    activeDrag = pickWhich();
-    if (activeDrag == Drag::Target)
-    {
-        dragOffsetY = p.y - ty;
-        if (auto* param = proc.apvts.getParameter ("target"))
-            param->beginChangeGesture();
-        else
-            activeDrag = Drag::None;
+        proc.resetIntegratedLoudness();
+        return;
     }
-    else if (activeDrag == Drag::Floor)
+
+    const float ty = lufsToY (currentTargetLufs);
+    const auto tArea = markerHitArea ((float) kTargetMarkerCx, ty);
+
+    if (! tArea.contains (e.position))
+        return;
+
+    if (auto* param = proc.apvts.getParameter ("target"))
     {
-        dragOffsetY = p.y - gy;
-        if (auto* param = proc.apvts.getParameter ("floor"))
-            param->beginChangeGesture();
-        else
-            activeDrag = Drag::None;
+        activeDrag  = Drag::Target;
+        dragOffsetY = e.position.y - ty;
+        param->beginChangeGesture();
     }
 }
 
 void LivestreamLevelerEditor::mouseDrag (const juce::MouseEvent& e)
 {
-    if (activeDrag == Drag::None) return;
+    if (activeDrag != Drag::Target) return;
 
     const float adjustedY = e.position.y - dragOffsetY;
     const float lufs = yToLufs (adjustedY);
 
-    const char* paramId = (activeDrag == Drag::Target) ? "target" : "floor";
-    auto* param = proc.apvts.getParameter (paramId);
+    auto* param = proc.apvts.getParameter ("target");
     if (param == nullptr)
         return;
 
@@ -2922,11 +2267,6 @@ void LivestreamLevelerEditor::mouseUp (const juce::MouseEvent&)
         if (auto* param = proc.apvts.getParameter ("target"))
             param->endChangeGesture();
     }
-    else if (activeDrag == Drag::Floor)
-    {
-        if (auto* param = proc.apvts.getParameter ("floor"))
-            param->endChangeGesture();
-    }
 
     activeDrag = Drag::None;
 }
@@ -2935,21 +2275,33 @@ void LivestreamLevelerEditor::mouseUp (const juce::MouseEvent&)
 
 void LivestreamLevelerEditor::timerCallback()
 {
-    // Re-check beta expiration about once a minute (timer is 30 Hz). If
-    // the state flipped, syncOverlayState() will swap the overlay mode.
-    if (++betaCheckCounter >= 30 * 60)
+    // Two clocks in one timer. The timer runs at 60 Hz for display
+    // smoothness — ballistics, sub-pixel lane scroll, repaints — while
+    // everything calibrated against the original 30 Hz tick (ring-
+    // buffer pushes, Learn's counters, the beta clock, knob-ring
+    // property writes) runs on every other tick so its timing math is
+    // untouched.
+    meterDataTick = ! meterDataTick;
+    const bool dataTick = meterDataTick;
+
+    // Real elapsed time for the display ballistics — robust against
+    // timer jitter and hosts that throttle background editors.
+    const double nowMs = juce::Time::getMillisecondCounterHiRes();
+    const float  dt    = (lastTickMs > 0.0)
+        ? juce::jlimit (0.001f, 0.1f, (float) ((nowMs - lastTickMs) * 0.001))
+        : (1.0f / 60.0f);
+    lastTickMs = nowMs;
+
+    // Re-check beta expiration about once a minute (data tick is
+    // 30 Hz). If the state flipped, syncOverlayState() will swap the
+    // overlay mode.
+    if (dataTick && ++betaCheckCounter >= 30 * 60)
     {
         betaCheckCounter = 0;
         proc.refreshBetaExpiration();
     }
-    syncOverlayState();
-
-    // One-knob mode follows the APVTS param. Detect changes (e.g. the
-    // host restored a session in the other mode, or the user toggled
-    // via automation) and re-apply visibility.
-    const bool oneKnobNow = readUiBoolParam (proc.apvts, "oneKnobMode", true);
-    if (oneKnobNow != currentOneKnobMode)
-        applyOneKnobMode (oneKnobNow);
+    if (dataTick)
+        syncOverlayState();
 
     // Repaint the demo countdown badge once a second while unlicensed.
     // Cheap repaint — just the 14 px strip below the title.
@@ -2964,43 +2316,75 @@ void LivestreamLevelerEditor::timerCallback()
         }
     }
 
-    // If the host restored a session (setStateInformation), the
-    // currentPreset property may have changed under us — refresh the
-    // bar so it reads whatever the project saved. Cheap string compare
-    // gated by a cached value, so this is a no-op on every other tick.
-    if (presetMgr != nullptr)
-    {
-        const auto cur = presetMgr->getCurrentName();
-        const auto shown = cur.isEmpty() ? juce::String ("Start Here") : cur;
-        if (shown != lastPresetShown)
-        {
-            lastPresetShown = shown;
-            presetBar.setPresetText (shown);
-        }
-    }
-
     const float l   = proc.getShortTermLufs();      // smooth — drives OUT half + AGC center
     const float li  = proc.getInputShortTermLufs(); // post-trim/pre-AGC — drives IN half
-    const float lm  = proc.getMomentaryLufs();      // bouncy — drives the M hero readout
     const float pk  = proc.getOutputPeakDb();
     const float lvl = proc.getLevelerGrDb();
     const float vb  = proc.getDialogBiasDb();
+    const float vba = proc.getDialogBiasAsymptoteDb();   // ungated/unsmoothed — Learn's aim, not the meter's
+    const float cmp = proc.getVariGrDb();
     const float lim = proc.getLimiterGrDb();
     const float tg  = readUiParamValue (proc.apvts, "target", -14.0f, -32.0f,  -8.0f);
     const float gt  = readUiParamValue (proc.apvts, "floor",  -55.0f, -60.0f, -20.0f);
     // Boost / cut zones on the LUFS meter mirror the AGC's actual reach.
     // The processor derives these from agcRange (×1.5 boost, ×2.4 cut as
     // of v0.4.2); re-derive them here with the same scaling so the visible
-    // zones expand and contract as the Range knob moves. Cut stays signed
+    // zones reflect whatever the (now under-the-hood) Range param holds —
+    // 10 by default, possibly less in a legacy session. Cut stays signed
     // negative — the paint code uses (centerY − mc·pixPerDb) and
     // expects mc < 0 to walk downward.
     const float ar  = readUiParamValue (proc.apvts, "agcRange", 10.0f, 0.0f, 10.0f);
     const float mb  =  ar * 1.5f;
     const float mc  = -ar * 2.4f;
     const float dbk = readUiParamValue (proc.apvts, "dialogBias", 7.0f, 0.0f, 10.0f);
+    const float tp  = readUiParamValue (proc.apvts, "truePeak", -1.0f, -6.0f, -0.5f);
     const bool  ga  = proc.isGateActive();
+    const float il  = proc.getIntegratedLufs();
+    const int   ils = proc.getIntegratedSeconds();
 
-    // Peak-hold ballistics: instant attack, 1.5s hold, 12 dB/s decay.
+    // ── Learn tick ────────────────────────────────────────────────────────
+    // Accumulate the listen window, keep the pill's countdown honest,
+    // and bail if the operator moves the trim knob themselves — their
+    // gesture wins over the measurement.
+    if (dataTick && learnTicksLeft > 0)
+    {
+        const float trimNow = readUiParamValue (proc.apvts, "inTrim", 0.0f, -24.0f, 24.0f);
+        if (std::abs (trimNow - learnStartTrim) > 0.05f)
+        {
+            abortLearn ("Learn");
+        }
+        else
+        {
+            if (li > -70.0f)   // mirror the integrated meter's absolute gate
+            {
+                learnInputEnergySum += std::pow (10.0, (double) li / 10.0);
+                // Aim at the bias ASYMPTOTE, not the live bias: the live
+                // value trails speech onset by the 1.5 s section latch plus
+                // the ~1.3 s attack, so a spoken window averaged against it
+                // calibrates most of the way to TRGT. The asymptote follows
+                // voice confidence instantly; the 10 s mean supplies the
+                // temporal robustness the section latch provides live.
+                learnEffTargetSum   += (double) (tg - vba);
+                ++learnValidTicks;
+            }
+
+            const int secsLeft = (learnTicksLeft + 29) / 30;
+            const auto txt = "Learn " + juce::String (secsLeft) + "s";
+            if (learnButton.getButtonText() != txt)
+                learnButton.setButtonText (txt);
+
+            if (--learnTicksLeft == 0)
+                finishLearn();
+        }
+    }
+    else if (dataTick && learnFlashTicks > 0)
+    {
+        if (--learnFlashTicks == 0)
+            learnButton.setButtonText ("Learn");
+    }
+
+    // Peak-hold ballistics: instant attack, 1.5 s hold, 12 dB/s decay.
+    // dt-based so the maths hold at the 60 Hz display clock.
     if (pk >= peakHoldDb)
     {
         peakHoldDb = pk;
@@ -3008,28 +2392,44 @@ void LivestreamLevelerEditor::timerCallback()
     }
     else
     {
-        peakHoldTimer += 1.0f / 30.0f;
+        peakHoldTimer += dt;
         if (peakHoldTimer > 1.5f)
-            peakHoldDb = juce::jmax (-24.0f, peakHoldDb - 12.0f / 30.0f);
+            peakHoldDb = juce::jmax (-24.0f, peakHoldDb - 12.0f * dt);
     }
 
     // RMS smoother — display ballistics only. Not a true RMS, just a slow
     // follow of (peak - 3) so the peak meter shows a stable underbar.
-    rmsSmoothDb += (pk - 3.0f - rmsSmoothDb) * 0.08f;
+    // 0.4 s time constant ≡ the old per-tick 0.08 alpha at 30 Hz.
+    rmsSmoothDb += (pk - 3.0f - rmsSmoothDb) * (1.0f - std::exp (-dt / 0.4f));
 
-    // AGC gain history — push the latest leveler GR into the ring buffer.
-    // grHistoryIdx points at the oldest sample (next slot to overwrite),
-    // so reading [idx, idx+1, ..., idx+N-1] mod N walks chronologically
-    // from oldest to newest. Drives the sparkline in paint().
-    grHistory[(size_t) grHistoryIdx] = lvl;
-    grHistoryIdx = (grHistoryIdx + 1) % kGrHistorySize;
+    // Gain histories — push the latest AGC / comp / limiter values into
+    // the shared ring buffers on the 30 Hz data tick. grHistoryIdx
+    // points at the oldest sample (next slot to overwrite), so reading
+    // [idx, idx+1, ..., idx+N-1] mod N walks chronologically from
+    // oldest to newest. Drives the Gain Activity lanes in paint().
+    if (dataTick)
+    {
+        grHistory[(size_t) grHistoryIdx]   = lvl;
+        compHistory[(size_t) grHistoryIdx] = std::max (cmp, 0.0f);
+        limHistory[(size_t) grHistoryIdx]  = std::max (lim, 0.0f);
+        grHistoryIdx = (grHistoryIdx + 1) % kGrHistorySize;
+        lastPushMs   = nowMs;
+    }
+
+    // Sub-pixel scroll phase — how far between pushes this paint sits.
+    // The lanes slide left by phase·dx so the trace moves continuously
+    // instead of hopping one sample column per push.
+    grScrollPhase = (float) juce::jlimit (0.0, 1.0, (nowMs - lastPushMs) / 33.333);
 
     // Input Trim meter — mirrors the LUFS bar's TRGT and DBIAS lines onto
     // the knob's inner ring. Fill position is IN LUFS minus TRGT
     // (post-trim, pre-AGC), so dialling Input Trim swings the fill
     // directly through the coral TRGT zone (music landing) and the sage
     // DBIAS zone (dialog landing). No extra smoothing — the input meter
-    // already feeds us a 3 s short-term value.
+    // already feeds us a 3 s short-term value. Property writes and
+    // their slider repaints run on the data tick — the ring is a
+    // slow-moving soundcheck aid, not part of the 60 Hz loop.
+    if (dataTick)
     {
         // First-tick seed: write properties off the left edge of the
         // visible scale so the TRGT and DBIAS zones render from editor
@@ -3122,214 +2522,15 @@ void LivestreamLevelerEditor::timerCallback()
         }
     }
 
-    // Speed knob motion glow — fast EMA of |d(GR)/dt|. AGC moving
-    // briskly → bright coral inner disc; AGC steady → dim. Gives the
-    // user a live read on whether the leveler is actually working
-    // hard right now (independent of where the Speed knob is set).
-    // ~300 ms time constant smooths frame-to-frame jitter without
-    // hiding the rapid corrections we want to highlight. Scale tuned
-    // so a 6 dB/s correction (≈ 0.2 dB / tick at 30 Hz) reads as
-    // ~near-full glow.
-    {
-        constexpr float kMotionEmaAlpha = 1.0f / 9.0f;   // ~300 ms @ 30 Hz
-        constexpr float kMotionScale    = 5.0f;          // |dGR| → 0..1 norm
-
-        const float instantRate = std::abs (lvl - prevLvlGr);
-        prevLvlGr = lvl;
-        speedMotionEma += kMotionEmaAlpha * (instantRate - speedMotionEma);
-
-        const float motionNorm = juce::jlimit (0.0f, 1.0f,
-                                               speedMotionEma * kMotionScale);
-        // Sign-aware colour: lvl follows "+ = cut, − = boost" so the
-        // glow turns coral while the AGC is cutting and sage while
-        // it's boosting. Tracks live signed GR rather than the EMA so
-        // the colour flips immediately when the AGC reverses direction.
-        const bool speedCutSide = (lvl >= 0.0f);
-        const auto speedCol = speedCutSide ? kCol_brandCoral : kCol_brandSage;
-
-        const bool magChanged  = std::abs (motionNorm - currentSpeedMotionNorm) > 0.01f;
-        const bool sideChanged = speedCutSide != currentSpeedMotionCutSide;
-        if (magChanged || sideChanged)
-        {
-            currentSpeedMotionNorm    = motionNorm;
-            currentSpeedMotionCutSide = speedCutSide;
-            speedKnob.getProperties().set ("speedMotion", motionNorm);
-            speedKnob.getProperties().set ("speedMotionColour", speedCol.toString());
-            speedKnob.repaint();
-        }
-
-        // Vocal Rider override → dim the Speed knob's outer arc so the
-        // user can see at a glance the knob isn't currently driving
-        // anything. Inner-disc motion glow stays bright (still shows
-        // real AGC motion regardless of what's setting attack/release).
-        const bool riderOn = readUiBoolParam (proc.apvts, "vocalRider", false);
-        if (riderOn != currentSpeedDimOuter)
-        {
-            currentSpeedDimOuter = riderOn;
-            speedKnob.getProperties().set ("dimOuterArc", riderOn);
-            speedKnob.repaint();
-        }
-    }
-
-    // Pull knob activity glow — medium-fast EMA of |GR|. Brightens
-    // while the AGC is applying a meaningful correction (steady boost
-    // or cut) and fades when the gain settles near 0. Slightly slower
-    // than Speed's motion EMA (~500 ms vs 300 ms) because Pull is the
-    // depth axis — we want the glow to track sustained work, not
-    // every transient. Scale tuned so 6 dB of GR reads as full glow.
-    {
-        constexpr float kPullEmaAlpha = 1.0f / 15.0f;   // ~500 ms @ 30 Hz
-        constexpr float kPullScaleDb  = 6.0f;
-
-        const float instantGrMag = std::abs (lvl);
-        pullActivityEma += kPullEmaAlpha * (instantGrMag - pullActivityEma);
-
-        const float pullNorm = juce::jlimit (0.0f, 1.0f,
-                                             pullActivityEma / kPullScaleDb);
-        // Sign-aware colour: lvl follows the AGC's "+ = cut, − = boost"
-        // convention, so positive GR → coral (cutting), negative → sage
-        // (boosting). Tracks the live signed GR rather than the EMA so
-        // the colour flips immediately when the AGC reverses direction.
-        const bool cutSide = (lvl >= 0.0f);
-        const auto pullCol = cutSide ? kCol_brandCoral : kCol_brandSage;
-
-        const bool magChanged  = std::abs (pullNorm - currentPullActivityNorm) > 0.01f;
-        const bool sideChanged = cutSide != currentPullActivityCutSide;
-        if (magChanged || sideChanged)
-        {
-            currentPullActivityNorm    = pullNorm;
-            currentPullActivityCutSide = cutSide;
-            pullKnob.getProperties().set ("pullActivity", pullNorm);
-            pullKnob.getProperties().set ("pullActivityColour", pullCol.toString());
-            pullKnob.repaint();
-        }
-    }
-
-    // Vari Mode pill — re-sync from the param value so preset loads
-    // and host automation update the pill's render state.
-    if (variModeButton)
-    {
-        const int tm = readUiChoiceParam (proc.apvts, "variMode", 0, 2);
-        if (tm != currentVariMode)
-        {
-            currentVariMode = tm;
-            variModeButton->setMode (juce::jlimit (0, 2, tm));
-        }
-    }
-
-    // Vari Comp knob: outer arc stays brandTan; the inner center disc
-    // doubles as a GR meter, filling bottom-up. Colour lerps coral → sage
-    // tracking the comp's dialog modulation (0 = music endpoint coral,
-    // 1 = dialog endpoint sage), read from the processor's
-    // variDialogMix atomic. Properties drive the LookAndFeel — see
-    // drawRotarySlider().
-    {
-        const float bcMix = proc.getVariDialogMix();
-        const float gr    = proc.getVariGrDb();
-        // Normalize to 6 dB visual ceiling — beyond that the meter pegs.
-        // Matches the tone of the LIM bar (12 dB scale): Vari Comp rarely
-        // applies more than ~3 dB GR even on dense program, so 6 dB gives
-        // visible dynamics without making 1 dB look like nothing.
-        constexpr float kGrCeilingDb = 6.0f;
-        const float grNorm = juce::jlimit (0.0f, 1.0f, gr / kGrCeilingDb);
-
-        // Peak-hold ballistics in normalised meter space: instant
-        // attack on a higher GR, 0.5 s hold, then 0.25 norm/s decay
-        // (= 1.5 dB/s on the 6-dB-scaled meter).
-        if (grNorm >= grPeakHoldNorm)
-        {
-            grPeakHoldNorm  = grNorm;
-            grPeakHoldTimer = 0.0f;
-        }
-        else
-        {
-            grPeakHoldTimer += 1.0f / 30.0f;
-            if (grPeakHoldTimer > 0.5f)
-                grPeakHoldNorm = juce::jmax (0.0f, grPeakHoldNorm - 0.25f / 30.0f);
-        }
-
-        // Threshold-guard the property writes so we only repaint the knob
-        // when something visibly changed.
-        const bool peakChanged = std::abs (grPeakHoldNorm - currentGrPeakHoldNorm) > 0.01f;
-        if (std::abs (bcMix  - currentVariCompMix) > 0.01f
-         || std::abs (grNorm - currentVariCompGrNorm) > 0.01f
-         || peakChanged)
-        {
-            currentVariCompMix     = bcMix;
-            currentVariCompGrNorm  = grNorm;
-            currentGrPeakHoldNorm = grPeakHoldNorm;
-            const auto col = kCol_brandCoral.interpolatedWith (kCol_brandSage, bcMix);
-            variCompKnob.getProperties().set ("grAmount",   grNorm);
-            variCompKnob.getProperties().set ("grColour",   col.toString());
-            variCompKnob.getProperties().set ("grPeakHold", grPeakHoldNorm);
-            variCompKnob.repaint();
-        }
-    }
-
-    // Range knob inner-disc — bidirectional AGC-GR meter. Solid fill
-    // (sage boost / coral cut) is the live AGC GR, normalised against
-    // the AGC's absolute max authority on each side (+15 dB boost /
-    // −24 dB cut at full Range — values match the processor's
-    // lp.maxBoostDb = ar*1.5 and lp.maxCutDb = ar*2.4 mapping). White
-    // ticks at rangeFrac mark the user's current Range cap. Faint
-    // ghost arcs underneath the solid fill show what the AGC *would
-    // have* pulled if Pull were 10 (boostNorm/pullFrac, cutNorm/pullFrac);
-    // the gap between ghost and solid is the throttle Pull is currently
-    // applying. Pull's own inner disc stays empty — both knobs share
-    // the same live GR signal, so the throttle story reads on Range
-    // alone instead of duplicating across two knobs.
-    {
-        const float lvlGr       = proc.getLevelerGrDb();   // +cut, -boost
-        const float pullSetting = readUiParamValue (proc.apvts, "pull", 7.0f, 0.0f, 10.0f);
-        constexpr float kMaxBoostDb = 15.0f;   // ar*1.5 at ar=10
-        constexpr float kMaxCutDb   = 24.0f;   // ar*2.4 at ar=10
-
-        const float boostNorm = juce::jlimit (0.0f, 1.0f,
-                                              std::max (-lvlGr, 0.0f) / kMaxBoostDb);
-        const float cutNorm   = juce::jlimit (0.0f, 1.0f,
-                                              std::max ( lvlGr, 0.0f) / kMaxCutDb);
-
-        const float rangeFrac = juce::jlimit (0.0f, 1.0f, ar / 10.0f);
-
-        // 0.05 floor on pullFrac avoids division-by-zero glitches when
-        // the user pulls the knob to 0; with Pull at 0 the AGC isn't
-        // actually applying GR anyway so the ghost is irrelevant.
-        const float pullFrac   = juce::jlimit (0.05f, 1.0f, pullSetting / 10.0f);
-        const float ghostBoost = juce::jlimit (0.0f, 1.0f, boostNorm / pullFrac);
-        const float ghostCut   = juce::jlimit (0.0f, 1.0f, cutNorm   / pullFrac);
-
-        if (std::abs (boostNorm  - currentRangeBoostNorm)  > 0.01f
-         || std::abs (cutNorm    - currentRangeCutNorm)    > 0.01f
-         || std::abs (rangeFrac  - currentRangeTickPos)    > 0.01f
-         || std::abs (ghostBoost - currentRangeGhostBoost) > 0.01f
-         || std::abs (ghostCut   - currentRangeGhostCut)   > 0.01f)
-        {
-            currentRangeBoostNorm  = boostNorm;
-            currentRangeCutNorm    = cutNorm;
-            currentRangeTickPos    = rangeFrac;
-            currentRangeGhostBoost = ghostBoost;
-            currentRangeGhostCut   = ghostCut;
-            rangeKnob.getProperties().set ("grAmountBoost", boostNorm);
-            rangeKnob.getProperties().set ("grAmountCut",   cutNorm);
-            rangeKnob.getProperties().set ("tickPosBoost",  rangeFrac);
-            rangeKnob.getProperties().set ("tickPosCut",    rangeFrac);
-            rangeKnob.getProperties().set ("ghostBoost",    ghostBoost);
-            rangeKnob.getProperties().set ("ghostCut",      ghostCut);
-            rangeKnob.repaint();
-        }
-
-        // Pull knob — inner disc deliberately empty. Throttle story
-        // lives on Range's ghost arcs (above), not duplicated here.
-    }
-
     // Dialog Bias inner-disc — magnitude meter showing the live bias
     // amount being applied, in absolute LU on the knob's 0..10 scale.
     // Sage colour (matches the knob's theme). Inner ring's max length
     // tracks the outer arc: at full engagement (live bias hits the
     // knob's setting) the inner ring meets the outer arc's endpoint.
     // The visible gap between inner and outer = headroom the bias has
-    // before it pegs at the knob's authority. Same visual story as
-    // Range's outer-vs-inner relationship — apples to apples.
+    // before it pegs at the knob's authority. Data tick, like the
+    // trim ring.
+    if (dataTick)
     {
         const float biasMag  = std::max (vb, 0.0f);
         const float biasNorm = juce::jlimit (0.0f, 1.0f, biasMag / 10.0f);
@@ -3343,38 +2544,14 @@ void LivestreamLevelerEditor::timerCallback()
         }
     }
 
-    // True Peak inner-disc — limiter GR meter. Coral (limiter only ever
-    // cuts). 12 dB visual ceiling matches the LIM column meter's scale.
-    {
-        constexpr float kLimGrCeilingDb = 12.0f;
-        const float limNorm = juce::jlimit (0.0f, 1.0f, lim / kLimGrCeilingDb);
-
-        if (std::abs (limNorm - currentLimGrNorm) > 0.01f)
-        {
-            currentLimGrNorm = limNorm;
-            truePeakKnob.getProperties().set ("grAmount", limNorm);
-            truePeakKnob.getProperties().set ("grColour", kCol_brandCoral.toString());
-            truePeakKnob.repaint();
-        }
-    }
-
-    // Floor inner-disc — small filled sage circle that lights when the
-    // AGC is frozen below the floor, mirroring the LUFS bar's sage tint.
-    // Stored as int so the LookAndFeel's read-as-int comparison works
-    // regardless of juce::var's operator bool() behaviour.
-    if (ga != currentFloorDotActive)
-    {
-        currentFloorDotActive = ga;
-        floorKnob.getProperties().set ("floorActive", ga ? 1 : 0);
-        floorKnob.repaint();
-    }
-
     // Target LUFS inner ring — small version of the main LUFS bar
     // mapped to the knob's inner disc. Tan fill from bottom of the
     // arc up to current LUFS, coral tick at the user's target setting,
     // teal tick at the DBIAS line (target − Dialog Bias). Gives an
     // at-a-glance read of where the program currently sits relative to
-    // both anchors without scanning the meters column.
+    // both anchors without scanning the meters column. Data tick,
+    // like the other knob rings.
+    if (dataTick)
     {
         const float lufsTargetLine = tg;
         const float dbiasLine      = tg - dbk;
@@ -3396,65 +2573,67 @@ void LivestreamLevelerEditor::timerCallback()
         }
     }
 
-    // Vari Sat inner-disc — radial coral gradient that responds to the
-    // LIVE saturation level. The saturator exposes an envelope follower
-    // of its harmonic-residue magnitude (fast attack / slow release on
-    // |residue|, post-scale so values track actual program level). At
-    // rest or with knob at 0 the disc is dark; on hot peaks driven into
-    // a hot-knob saturator it glows coral.
-    //
-    // Mapping linear residue to glow: empirically the residue rarely
-    // exceeds ~0.15 in linear amplitude even at heavy settings on hot
-    // program. Use 0.20 as the visual ceiling so the meter pegs only on
-    // genuinely heavy saturation.
-    {
-        const float variSatLevel = proc.getVariSatLevel();
-        constexpr float kVariSatGlowCeiling = 0.20f;
-        const float variSatNorm = juce::jlimit (0.0f, 1.0f, variSatLevel / kVariSatGlowCeiling);
-        const float bcMix       = proc.getVariDialogMix();   // 0 = music, 1 = dialog
+    // ── Display ballistics + readout throttle (every tick, 60 Hz) ────────
+    // The bars read short EMAs over the polled values so motion is
+    // continuous between data ticks; the raw values keep feeding the
+    // ring buffers and the lanes' in-flight point. Limiter is
+    // asymmetric — near-instant attack so a brickwall hit lands at
+    // full height, slower release so the decay reads instead of
+    // strobing.
+    dispLvlGr  += (lvl - dispLvlGr)  * (1.0f - std::exp (-dt / 0.10f));
+    dispBiasDb += (vb  - dispBiasDb) * (1.0f - std::exp (-dt / 0.10f));
+    dispLimGr  += (lim - dispLimGr)
+                * (1.0f - std::exp (-dt / (lim > dispLimGr ? 0.015f : 0.18f)));
 
-        const bool normChanged = std::abs (variSatNorm - currentVariSatGlowNorm) > 0.01f;
-        const bool mixChanged  = std::abs (bcMix       - currentVariSatGlowMix)  > 0.01f;
-        if (normChanged || mixChanged)
-        {
-            currentVariSatGlowNorm = variSatNorm;
-            currentVariSatGlowMix  = bcMix;
-            const auto col = kCol_brandCoral.interpolatedWith (kCol_brandSage, bcMix);
-            variSatKnob.getProperties().set ("saturationGlow",       variSatNorm);
-            variSatKnob.getProperties().set ("saturationGlowColour", col.toString());
-            variSatKnob.repaint();
-        }
+    // SPEECH marker fade — ~150 ms ramp instead of the old hard pop at
+    // the 0.5 LU threshold.
+    {
+        const float target = (vb > 0.5f) ? 1.0f : 0.0f;
+        speechFadeNorm += (target - speechFadeNorm) * (1.0f - std::exp (-dt / 0.15f));
     }
 
-    if (std::abs (l   - currentLufs)       > 0.05f
-     || std::abs (li  - currentInputLufs)  > 0.05f
-     || std::abs (lm  - currentLufsM)      > 0.05f
-     || std::abs (pk  - currentPeakDb)     > 0.05f
-     || std::abs (lvl - currentLvlGr)      > 0.05f
-     || std::abs (vb  - currentBiasDb)     > 0.05f
-     || std::abs (lim - currentLimGr)      > 0.05f
-     || std::abs (tg  - currentTargetLufs) > 0.01f
-     || std::abs (gt  - currentFloorLufs)   > 0.01f
-     || std::abs (mb  - currentAgcBoostLimitDb)     > 0.01f
-     || std::abs (mc  - currentAgcCutLimitDb)      > 0.01f
-     || std::abs (dbk - currentDialogBiasLu) > 0.01f
-     || ga != currentFloorActive
-     // Always repaint while peak hold is decaying so the line moves smoothly.
-     || peakHoldTimer > 0.0f)
+    // Column numerals sample every 8th tick (~7.5 Hz) so the digits
+    // don't strobe at the paint rate. The bars stay at full rate.
+    readoutDivider = (readoutDivider + 1) & 7;
+    if (readoutDivider == 0)
     {
-        currentLufs       = l;
-        currentInputLufs  = li;
-        currentLufsM      = lm;
-        currentPeakDb     = pk;
-        currentLvlGr      = lvl;
-        currentBiasDb     = vb;
-        currentLimGr      = lim;
-        currentTargetLufs = tg;
-        currentFloorLufs   = gt;
-        currentAgcBoostLimitDb    = mb;
-        currentAgcCutLimitDb     = mc;
-        currentDialogBiasLu = dbk;
-        currentFloorActive = ga;
-        repaint();
+        readoutAgcDb  = -dispLvlGr;
+        readoutBiasDb = dispBiasDb;
+        readoutLimGr  = dispLimGr;
+        readoutPeakDb = peakHoldDb;
     }
+
+    // Cache the polled values for paint(). The old change-detection
+    // gate existed to decide a full-window repaint(); now the two live
+    // panels repaint every tick regardless — the lanes scroll and the
+    // ballistics move even while the polled values hold still — and
+    // nothing outside those panels is drawn from these members. The
+    // header repaints on its own one-second clock above; the knob
+    // panel's chrome and the knob rings repaint themselves on the
+    // data tick.
+    currentLufs       = l;
+    currentInputLufs  = li;
+    currentPeakDb     = pk;
+    currentLvlGr      = lvl;
+    currentBiasDb     = vb;
+    currentCompGr     = cmp;
+    currentLimGr      = lim;
+    currentTargetLufs = tg;
+    currentFloorLufs   = gt;
+    currentAgcBoostLimitDb    = mb;
+    currentAgcCutLimitDb     = mc;
+    currentDialogBiasLu = dbk;
+    currentTruePeakDb  = tp;
+    currentIntegratedLufs = il;
+    currentIntegratedSecs = ils;
+    currentFloorActive = ga;
+
+    // Meter panel (columns + hero callout), then the Gain Activity
+    // banner + body (the banner's CEILING readout included). paint()'s
+    // clip guards keep the header and knob-panel chrome out of these.
+    repaint (kMeterPanelX, kMeterPanelY,
+             kMeterPanelW, kWinH - kMeterPanelY - kMeterPanelB);
+    repaint (kKnobAreaX, kActivityBannerY,
+             kWinW - kKnobAreaX - kKnobAreaR,
+             kWinH - kActivityBannerY - kKnobAreaB);
 }

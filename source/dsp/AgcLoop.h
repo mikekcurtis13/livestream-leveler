@@ -232,6 +232,7 @@ public:
         gateEnvMs    = 1.0e-12f;
         gainDb       = 0.0f;
         lastBiasDb   = 0.0f;
+        lastBiasAsymptoteDb = 0.0f;
         gated        = false;
         gatedSamples = 0;
         for (auto& v : hpY)     v = 0.0f;
@@ -318,6 +319,11 @@ public:
 
     // Magnitude of the active Dialog Bias target offset, in dB (positive).
     float getLastBiasDb() const noexcept { return lastBiasDb; }
+
+    // Where the bias is heading on the current content — confidence-weighted
+    // DBIAS, ungated and unsmoothed. Learn calibrates against this; the live
+    // lastBiasDb lags it by the section latch plus the bias attack.
+    float getBiasAsymptoteDb() const noexcept { return lastBiasAsymptoteDb; }
 
     // True while the gate is freezing the AGC integrator.
     bool isGated() const noexcept { return gated; }
@@ -481,6 +487,14 @@ private:
             0.0f);
         const float sectionBiasGate = dialogSectionActive ? 1.0f : 0.0f;
         const float biasTargetDb = effDialogBias * scoreEnv * sectionBiasGate;
+
+        // Bias asymptote — where lastBiasDb settles if the content keeps
+        // sounding like it does right now: confidence-weighted DBIAS with
+        // no section latch and no attack smoothing. Learn averages against
+        // this instead of lastBiasDb; the 1.5 s section latch plus the
+        // ~1.3 s bias attack otherwise make a spoken learn window read
+        // mostly "no bias" and calibrate dialog to TRGT instead of SPEECH.
+        lastBiasAsymptoteDb = effDialogBias * scoreEnv;
 
         // DBIAS = 0 short-circuits to a hard zero offset — no smoothing
         // tail, no detector influence on the AGC target. Pull the knob
@@ -1312,6 +1326,7 @@ private:
     float relCoef    {0};
     float gainDb     {0};
     float lastBiasDb {0};
+    float lastBiasAsymptoteDb {0};
     Diagnostics diagnostics;
 
     bool gated        {false};
