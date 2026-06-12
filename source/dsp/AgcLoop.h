@@ -66,6 +66,15 @@ class AgcLoop
         return std::clamp ((value - low) / (high - low), 0.0f, 1.0f);
     }
 
+    // Hermite smoothstep over [low, high]: 0 below, 1 above, S-curve between
+    // with zero slope at both ends. Used to replace hard scoreEnv thresholds
+    // with knee-free crossfades so the gain target has no step discontinuity.
+    static float smoothstep01 (float value, float low, float high) noexcept
+    {
+        const float t = normalise01 (value, low, high);
+        return t * t * (3.0f - 2.0f * t);
+    }
+
     struct DetectorFrame
     {
         float lufs = -120.0f;
@@ -310,6 +319,7 @@ public:
         modWarmupSamples = (int) (sr * 1.0);
         gatedRunSamples  = 0;
         dialogSectionActive = false;
+        sectionGapActive    = false;
         sectionEngageSamps  = 0;
         sectionDecaySamps   = 0;
         hfEnvFast    = 0.0f;
@@ -654,17 +664,28 @@ private:
         // (e.g. 30 % short at Pull 0.7). Gated identically to the
         // dialog floor below, so music — which never enters a dialog
         // section — keeps the user's Pull setting and its dynamics.
-        const bool  dialogRide    = (dialogSectionActive && scoreEnv >= kDialogRideVoiceActive);
-        const float rideDepth     = dialogRide ? 1.0f : params.depth;
-        // On confirmed dialog, ease the bedness throttle to ~half
-        // (0.50 vs the 0.95 music keeps). Voice over a music bed (a
-        // prayer with pads) reads low-crest, so bedness would otherwise
-        // hold its ride back and the intimate prayer lands ~2 LU under
-        // the projected dialog. Partial relief lifts it a hair (~1 LU)
-        // without the full bypass, which slammed it into the boost
-        // ceiling. Tuned on the Mosaic FOH-offset render. Music keeps
-        // full bedness — it never enters a dialog section.
-        const float bednessCoef   = dialogRide ? 0.50f : 0.95f;
+        // Dialog-ride weight: a smoothstep over scoreEnv instead of a hard
+        // flip at kDialogRideVoiceActive. The instant boolean stepped
+        // rideDepth (params.depth → 1.0) and bednessCoef (0.95 → 0.50) in
+        // one sample when scoreEnv crossed 0.45 — at Pull 7 / 10 LU deficit
+        // that was a ~3 dB jump in gainTarget, audible as a grab on sung
+        // vocal-over-pads that hovers right at the threshold. The ramp is
+        // centred on the old 0.45 (band 0.40–0.50), so content clearly
+        // above or below is unchanged; only the knee is removed. Gated by
+        // dialogSectionActive, so music (never in a section) stays at
+        // rideW = 0 and keeps the user's Pull and full bedness.
+        const float rideW = dialogSectionActive
+            ? smoothstep01 (scoreEnv, kDialogRideVoiceActive - 0.05f,
+                                      kDialogRideVoiceActive + 0.05f)
+            : 0.0f;
+        const float rideDepth     = params.depth + (1.0f - params.depth) * rideW;
+        // Ease the bedness throttle from the 0.95 music keeps toward 0.50 on
+        // confirmed dialog. Voice over a music bed (a prayer with pads)
+        // reads low-crest, so full bedness would hold its ride back and the
+        // intimate prayer lands ~2 LU under the projected dialog. Partial
+        // relief lifts it ~1 LU without the full bypass that slammed it into
+        // the boost ceiling. Tuned on the Mosaic FOH-offset render.
+        const float bednessCoef   = 0.95f - 0.45f * rideW;
         const float effDepth      = rideDepth * (1.0f - bednessCoef * bedness);
 
         // Comfort-band depth reduction (v0.5.4, scoreEnv-gated in
@@ -801,15 +822,21 @@ private:
         constexpr float hfGuard          = 0.005f;
         constexpr float hfPresLow        = 0.03f;  // intimate threshold
         constexpr float hfPresHigh       = 0.10f;  // projected threshold
-        if (dialogSectionActive && scoreEnv >= kDialogRideVoiceActive
-            && presenceEma >= hfGuard)
+        // Same rideW weight as the depth/bedness ride above, so the floor
+        // fades in over scoreEnv 0.40–0.50 instead of snapping on at 0.45.
+        // The presence guard stays a hard precondition — it's the music-
+        // false-positive suppressor, not part of the voice-activity ramp.
+        // gainTarget is lerped UPWARD toward gainToFloor by rideW (the floor
+        // only ever lifts): at rideW = 0 it's untouched, at rideW = 1 it's
+        // max(gainTarget, gainToFloor) exactly as before.
+        if (dialogSectionActive && presenceEma >= hfGuard && rideW > 0.0f)
         {
             const float pres = normalise01 (presenceEma, hfPresLow, hfPresHigh);
             const float floorOffsetLU = floorMinOffsetLU
                                       + (floorMaxOffsetLU - floorMinOffsetLU) * pres;
             const float floorLufs   = effTarget - floorOffsetLU;
             const float gainToFloor = (floorLufs - lufs) * params.depth;
-            gainTarget = std::max (gainTarget, gainToFloor);
+            gainTarget += rideW * std::max (0.0f, gainToFloor - gainTarget);
         }
 
         const float gainClamped = std::clamp (gainTarget, -params.maxCutDb, params.maxBoostDb);
@@ -1130,7 +1157,24 @@ private:
                 sectionEngageSamps = 0;
         }
 
-        return dialogSectionActive && (scoreEnv < kSectionGapVoiceActive);
+        // Section-gap freeze stays a boolean — freezing the integrator is
+        // all-or-nothing, it can't crossfade. But the bare threshold let
+        // scoreEnv hovering at kSectionGapVoiceActive chatter the freeze on
+        // and off sample-to-sample (each toggle nudges the gain a hair, the
+        // opposite of transparent). Hysteresis: enter the gap only on clear
+        // silence (< 0.28), leave it only when voice is clearly back
+        // (> 0.32), centred on the old 0.30.
+        if (! dialogSectionActive)
+            sectionGapActive = false;
+        else if (sectionGapActive)
+        {
+            if (scoreEnv > kSectionGapVoiceActive + 0.02f) sectionGapActive = false;
+        }
+        else
+        {
+            if (scoreEnv < kSectionGapVoiceActive - 0.02f) sectionGapActive = true;
+        }
+        return sectionGapActive;
     }
 
     DetectorFrame updateDetectorFrame (float* const* io, int sampleIndex) noexcept
@@ -1462,6 +1506,7 @@ private:
     // and the section-gap freeze (integrator hold) when voice is silent
     // inside a section.
     bool dialogSectionActive {false};
+    bool sectionGapActive    {false};   // hysteretic gap-freeze state
     int  sectionEngageSamps  {0};
     int  sectionDecaySamps   {0};
 
