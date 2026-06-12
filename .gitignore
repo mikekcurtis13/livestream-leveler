@@ -16,6 +16,8 @@ out/
 .env
 analysis/**/.venv/
 analysis/**/out/
+analysis/**/probe/
+analysis/**/__pycache__/
 .streamleveler-keyserver/
 
 # Large generated AGC stress-test audio fixtures.
