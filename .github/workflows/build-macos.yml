@@ -1,0 +1,139 @@
+name: Build macOS
+
+# Tag pushes produce the signed + notarized macOS installer and publish
+# it to the PUBLIC livestream-leveler-dist repo (alongside the Windows
+# assets the other workflow pushes to the same tag). workflow_dispatch
+# runs a no-secrets dry build so the macOS compile can be smoke-tested
+# without cutting a release. Per-commit macOS builds are intentionally
+# skipped — the Windows workflow already runs the test suite on every
+# push, and macOS runner minutes are expensive.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  build-macos:
+    runs-on: macos-latest
+
+    # The release is published to a DIFFERENT repo via a PAT, so this
+    # job needs no write scope on the current repo.
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Read version from CMakeLists.txt
+        id: version
+        run: |
+          v=$(grep -E '^project\(StreamLeveler VERSION' CMakeLists.txt | sed -E 's/.*VERSION ([0-9.]+).*/\1/')
+          if [ -z "$v" ]; then echo "Could not parse version from CMakeLists.txt"; exit 1; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "Version: $v"
+
+      # Universal (arm64 + x86_64) is forced in CMakeLists, so a single
+      # configure/build on the Apple-Silicon runner produces a fat binary
+      # for both architectures. COPY_AFTER_BUILD/BETA_EXPIRY match the
+      # flags package-mac.sh uses, so its later reconfigure is a no-op.
+      - name: Configure
+        run: >
+          cmake -B build
+          -DCMAKE_BUILD_TYPE=Release
+          -DSTREAM_LEVELER_COPY_AFTER_BUILD=OFF
+          -DSTREAM_LEVELER_ENABLE_BETA_EXPIRY=OFF
+
+      - name: Build
+        run: cmake --build build --config Release --target StreamLeveler_All StreamLevelerTests --parallel
+
+      - name: Run tests
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      # pluginval is the only automated thing that exercises the editor
+      # (open/close cycles, parameter sweeps, state round-trips) — the
+      # unit tests run the processor headless. Pinned version so a
+      # pluginval release can't change what "passing" means under us.
+      # Strictness 5 matches the local pre-release check.
+      - name: Validate plugin (pluginval)
+        run: |
+          curl -fsSL -o pluginval.zip \
+            https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_macOS.zip
+          unzip -q pluginval.zip
+          pluginval.app/Contents/MacOS/pluginval \
+            --strictness-level 5 --timeout-ms 120000 \
+            --validate "build/StreamLeveler_artefacts/Release/VST3/Livestream Leveler.vst3"
+
+      # ── Release flow (tag pushes only): sign, notarize, publish ──────
+      # Everything below is gated on a v* tag. workflow_dispatch stops at
+      # the build+test steps above (no signing secrets required).
+
+      - name: Import signing certificates
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          CERT_P12_BASE64:   ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          CERT_PASSWORD:     ${{ secrets.MACOS_CERT_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.MACOS_KEYCHAIN_PASSWORD }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/app-signing.keychain-db"
+          echo "$CERT_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/cert.p12" -P "$CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          # Keep the login keychain in the search list too, so the notary
+          # profile (stored there in the next step) is still found.
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/cert.p12"
+          echo "Signing identities available:"
+          security find-identity -v -p codesigning
+
+      - name: Store notarization credentials
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+          NOTARY_TEAM_ID:  ${{ secrets.NOTARY_TEAM_ID }}
+          NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
+        run: |
+          xcrun notarytool store-credentials "stream-leveler-notary" \
+            --apple-id "$NOTARY_APPLE_ID" \
+            --team-id  "$NOTARY_TEAM_ID" \
+            --password "$NOTARY_PASSWORD"
+
+      # Reuses the same packaging script run locally. STREAM_LEVELER_LOAD_ENV=0
+      # skips the .env source (no .env on the runner); cert names + notary
+      # profile come from the steps above. Produces dist/LivestreamLeveler-<v>.pkg.
+      - name: Package, sign, and notarize (.pkg)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          STREAM_LEVELER_LOAD_ENV: '0'
+          DEVELOPER_ID_APP:        ${{ secrets.DEVELOPER_ID_APP }}
+          DEVELOPER_ID_INSTALLER:  ${{ secrets.DEVELOPER_ID_INSTALLER }}
+          NOTARY_PROFILE:          stream-leveler-notary
+        run: ./scripts/package-mac.sh
+
+      - name: Verify the .pkg exists
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          pkg="dist/LivestreamLeveler-${{ steps.version.outputs.version }}.pkg"
+          if [ ! -f "$pkg" ]; then echo "Expected installer not found: $pkg"; ls -la dist || true; exit 1; fi
+          shasum -a 256 "$pkg"
+
+      - name: Publish to public download repo
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          # Same cross-repo publish as the Windows workflow — assets land
+          # in the PUBLIC dist repo via a PAT. Same tag_name, so this
+          # appends the macOS .pkg to the release the Windows job creates
+          # (or creates it first if macOS finishes first).
+          repository: mikekcurtis13/livestream-leveler-dist
+          token: ${{ secrets.RELEASES_REPO_TOKEN }}
+          tag_name: ${{ github.ref_name }}
+          name: Livestream Leveler ${{ github.ref_name }}
+          body: "Livestream Leveler ${{ github.ref_name }} — macOS and Windows installers."
+          files: dist/LivestreamLeveler-${{ steps.version.outputs.version }}.pkg
+          draft: false
+          prerelease: true
+          generate_release_notes: false
