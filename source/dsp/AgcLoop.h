@@ -255,6 +255,7 @@ public:
         hfCrestRelCoef = timeCoef (sampleRate, 1.0);
         hfMeanCoef     = timeCoef (sampleRate, 1.0);
         harmGateCoef   = timeCoef (sampleRate, 0.4);
+        transBoostWindowSamps = (int) (sampleRate * 1.0);
 
         reset();
         updateBallistics();
@@ -268,6 +269,8 @@ public:
         gateEnvMs    = 1.0e-12f;
         gainDb       = 0.0f;
         gainDbStage1 = 0.0f;
+        transBoostSamps = 0;
+        prevBandOnset   = false;
         lastBiasDb   = 0.0f;
         lastBiasAsymptoteDb = 0.0f;
         gated        = false;
@@ -842,13 +845,26 @@ private:
 
         const float gainClamped = std::clamp (gainTarget, -params.maxCutDb, params.maxBoostDb);
         const bool  reducing    = gainClamped < gainDb;
+        // Adaptive-transition boost: within ~1 s of a band onset, lerp the
+        // cascade toward the 2×-faster coefficients so the gain change rides
+        // the transition's masking. Weight decays linearly to 0 across the
+        // window. Outside the window it's the plain 0.65×-TC S-curve.
+        float boostW = 0.0f;
+        if (transBoostSamps > 0)
+        {
+            boostW = (float) transBoostSamps / (float) std::max (1, transBoostWindowSamps);
+            --transBoostSamps;
+        }
+        const float c2att = att2Coef + (att2CoefFast - att2Coef) * boostW;
+        const float c2rel = rel2Coef + (rel2CoefFast - rel2Coef) * boostW;
+
         // Two cascaded one-poles (S-curve): the first stage chases the
         // clamped target, the output chases the first stage. Both run at the
         // 0.65×-TC coefficient (see updateBallistics) so the gain leaves its
         // resting value with zero slope instead of a velocity step, while
         // the overall 10–90% settling matches the prior single pole.
         // Attack/release is selected on the OUTPUT crossing, as before.
-        const float c2 = reducing ? att2Coef : rel2Coef;
+        const float c2 = reducing ? c2att : c2rel;
         gainDbStage1 = smoothToward (gainDbStage1, c2, gainClamped);
         gainDb       = smoothToward (gainDb,       c2, gainDbStage1);
     }
@@ -1123,6 +1139,18 @@ private:
             const bool bandOnset   = ! applauseCandidateActive
                                    && (speechFrac < 0.78f)
                                    && (lufs > -25.0f);
+            // Adaptive transition ballistics (v0.9.1, experimental): on the
+            // RISING edge of a band onset, arm a ~1 s window during which the
+            // gain smoother runs ~2× faster (see updateGainRide). The premise
+            // is perceptual masking — when the band slams in, the listener's
+            // attention is captured by the new material, so the gain cut that
+            // chases the new level is least audible if it completes inside
+            // that first second rather than walking down over the song's
+            // quiet opening. Only the band-onset edge is armed (the clearest
+            // music-after-speech transition); inter-phrase gate blips are not.
+            if (bandOnset && ! prevBandOnset)
+                transBoostSamps = (int) (sr * 1.0);
+            prevBandOnset = bandOnset;
             // Ambiguous vocal-music release: sung voice over pads can sit in
             // the detector's mid-confidence band (above "gap", below confident
             // dialog) for a long time. Holding that as dialog pulls down-chorus
@@ -1163,6 +1191,10 @@ private:
             }
             else
                 sectionEngageSamps = 0;
+
+            // No band onset is computed while out of a section; clear the
+            // edge memory so re-entry detects a fresh rising edge.
+            prevBandOnset = false;
         }
 
         // Section-gap freeze stays a boolean — freezing the integrator is
@@ -1363,6 +1395,11 @@ private:
         constexpr double kCascadeTcScale = 0.65;
         att2Coef = timeCoef (sr, params.attackMs  * 0.001 * kCascadeTcScale);
         rel2Coef = timeCoef (sr, params.releaseMs * 0.001 * kCascadeTcScale);
+        // Adaptive-transition coefficients: the same cascade at half the
+        // time constant (2× faster). updateGainRide lerps toward these
+        // during a band-onset boost window (see updateDialogSectionState).
+        att2CoefFast = timeCoef (sr, params.attackMs  * 0.001 * kCascadeTcScale * 0.5);
+        rel2CoefFast = timeCoef (sr, params.releaseMs * 0.001 * kCascadeTcScale * 0.5);
     }
 
     void updateHold()
@@ -1533,8 +1570,15 @@ private:
     float relCoef    {0};
     float att2Coef   {0};   // 0.65×-TC stage coefs for the S-curve cascade
     float rel2Coef   {0};
+    float att2CoefFast {0}; // 2×-faster cascade coefs for the transition boost
+    float rel2CoefFast {0};
     float gainDb     {0};
     float gainDbStage1 {0};  // first pole of the gainDb S-curve cascade
+    // Adaptive transition ballistics: band-onset arms transBoostSamps to the
+    // window length; updateGainRide decays it and lerps the cascade faster.
+    int   transBoostSamps {0};
+    int   transBoostWindowSamps {0};
+    bool  prevBandOnset   {false};
     float lastBiasDb {0};
     float lastBiasAsymptoteDb {0};
     Diagnostics diagnostics;
