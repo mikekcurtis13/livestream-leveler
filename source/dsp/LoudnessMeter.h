@@ -62,6 +62,31 @@ public:
         currentLufs.store ((float) lufs, std::memory_order_relaxed);
     }
 
+    // Pre-weighted entry point: takes the per-sample K-weighted mean-square
+    // (sum over channels of k²) already computed upstream, so several meters
+    // measuring the SAME signal share one filter pass instead of each
+    // running its own identical K-weighting. Equivalent to process() to the
+    // bit — same ring accumulation, just no internal filter.
+    void processPreWeighted (const float* msSamples, int numSamples) noexcept
+    {
+        if (numSamples <= 0 || msSamples == nullptr || buffer.empty())
+            return;
+
+        const int windowSamples = (int) buffer.size();
+        for (int n = 0; n < numSamples; ++n)
+        {
+            const float msSample = msSamples[n];
+            sumSq -= buffer[(size_t) writeIdx];
+            buffer[(size_t) writeIdx] = msSample;
+            sumSq += msSample;
+            writeIdx = (writeIdx + 1) % windowSamples;
+        }
+
+        const double mean = sumSq / (double) windowSamples;
+        const double lufs = -0.691 + 10.0 * std::log10 (std::max (mean, 1.0e-12));
+        currentLufs.store ((float) lufs, std::memory_order_relaxed);
+    }
+
     float getMomentaryLufs() const noexcept
     {
         return currentLufs.load (std::memory_order_relaxed);
@@ -145,6 +170,48 @@ public:
             {
                 hopCounter = 0;
                 if (samplesSeen >= windowSamples)   // first block needs a full window
+                    pushBlock (sumSq / (double) windowSamples);
+            }
+        }
+
+        samplesSinceReset += (std::int64_t) numSamples;
+        elapsedSeconds.store ((int) (samplesSinceReset / (std::int64_t) sampleRateHz),
+                              std::memory_order_relaxed);
+    }
+
+    // Pre-weighted entry point — see LoudnessMeter::processPreWeighted. Takes
+    // the per-sample K-weighted mean-square (sum of k² over channels) so this
+    // meter shares one filter pass with the others measuring the same signal.
+    // The reset service, window, hop, and histogram logic are unchanged.
+    void processPreWeighted (const float* msSamples, int numSamples) noexcept
+    {
+        if (numSamples <= 0 || msSamples == nullptr || window.empty())
+            return;
+
+        if (resetRequested.exchange (false, std::memory_order_relaxed))
+        {
+            clearHistogram();
+            integratedLufs.store (-100.0f, std::memory_order_relaxed);
+            elapsedSeconds.store (0, std::memory_order_relaxed);
+            samplesSinceReset = 0;
+            hopCounter        = 0;
+        }
+
+        const int windowSamples = (int) window.size();
+        for (int n = 0; n < numSamples; ++n)
+        {
+            const float msSample = msSamples[n];
+            sumSq -= window[(size_t) writeIdx];
+            window[(size_t) writeIdx] = msSample;
+            sumSq += msSample;
+            writeIdx = (writeIdx + 1) % windowSamples;
+
+            if (samplesSeen < windowSamples) ++samplesSeen;
+
+            if (++hopCounter >= hopSamples)
+            {
+                hopCounter = 0;
+                if (samplesSeen >= windowSamples)
                     pushBlock (sumSq / (double) windowSamples);
             }
         }

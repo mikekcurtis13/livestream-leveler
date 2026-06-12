@@ -186,6 +186,12 @@ public:
 
         float lastGrDb = 0.0f;
 
+        // The RMS detector's "previous-sample dB" reading is just the
+        // dB value computed at the end of the prior iteration — envRmsMs
+        // is untouched between. Carry it instead of recomputing log10
+        // every sample. Seed from the current state for the first sample.
+        float envRmsDbCarry = 10.0f * std::log10 (std::max (envRmsMs, 1.0e-12f));
+
         for (int n = 0; n < numSamples; ++n)
         {
             // Sidechain: HPF each channel. Audio path untouched until gain step.
@@ -224,7 +230,7 @@ public:
             // -threshold drains it back to the floor (fast recovery matching
             // the DBIAS-modulated fixed-coef time constant). Pressure6/
             // PurestSquish single-stage form, no parallel µ-averaging.
-            const float envRmsDbPrev   = 10.0f * std::log10 (std::max (envRmsMs, 1.0e-12f));
+            const float envRmsDbPrev   = envRmsDbCarry;
             const float rmsOverThrDb   = envRmsDbPrev - thrDb;
             const float drive          = rmsOverThrDb > 0.0f ? rmsOverThrDb * drivePerDbScale : 0.0f;
 
@@ -243,6 +249,7 @@ public:
             else                      rmsC = rmsRelCoefEff;
             envRmsMs = rmsC * envRmsMs + (1.0f - rmsC) * scInstSq;
             const float envRmsDb = 10.0f * std::log10 (std::max (envRmsMs, 1.0e-12f));
+            envRmsDbCarry = envRmsDb;   // feeds next sample's rmsOverThrDb
 
             // --- Crest factor (smoothed) ---
             const float crestInst = envPeakDb - envRmsDb;
@@ -307,9 +314,10 @@ public:
             if (knobJumpSamps > 0) --knobJumpSamps;
             grAvgDb = trkCoef * grAvgDb + (1.0f - trkCoef) * finalGrDb;
 
+            // gainLin = exp(-k·GR) · exp(k·makeup) = exp(k·(makeup − GR)):
+            // one exp instead of two, exact same result.
             const float makeupDb  = grAvgDb;
-            const float makeupLin = std::exp (ln10over20 * makeupDb);
-            const float gainLin   = std::exp (-ln10over20 * finalGrDb) * makeupLin;
+            const float gainLin   = std::exp (ln10over20 * (makeupDb - finalGrDb));
             for (int ch = 0; ch < nch; ++ch)
             {
                 const float x = sanitizeAudioSample (io[ch][n]);

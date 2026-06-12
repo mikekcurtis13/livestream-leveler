@@ -184,6 +184,14 @@ private:
     mkc::dsp::LoudnessMeter   inputShortTermMeter;   // 3 s, tapped post-trim/pre-AGC — drives IN half of LUFS bar
     mkc::dsp::IntegratedLoudnessMeter integratedMeter;   // gated integrated since reset — drives the INTEGRATED hero readout
 
+    // The three OUTPUT meters above (M, S, integrated) all measure the same
+    // post-chain buffer, so they share one K-weighting pass: this filter and
+    // scratch produce the per-sample mean-square once and feed all three via
+    // processPreWeighted(). inputShortTermMeter taps a different point and
+    // keeps its own filter.
+    mkc::dsp::KWeighting      outputKw;
+    std::vector<float>        meterMsScratch;
+
     std::atomic<float> levelerGrDb  {0.0f};
     std::atomic<float> dialogBiasDb {0.0f};
     std::atomic<float> dialogBiasAsymptoteDb {0.0f};

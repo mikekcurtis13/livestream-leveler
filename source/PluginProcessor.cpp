@@ -584,6 +584,9 @@ void LivestreamLevelerProcessor::prepareToPlay (double sampleRate, int blockSize
     shortTermMeter     .prepare (sampleRate, 2, 3.0);
     inputShortTermMeter.prepare (sampleRate, 2, 3.0);
     integratedMeter    .prepare (sampleRate, 2);
+    outputKw.prepare (sampleRate, 2);
+    outputKw.reset();
+    meterMsScratch.assign ((size_t) safeBlockSize, 0.0f);
     heldPeakDb = -100.0f;
 
     dryDelayLength = std::max (1, limiter.getLatencySamples());
@@ -1039,10 +1042,31 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     }
     outputPeakDb.store (heldPeakDb, std::memory_order_relaxed);
 
+    // The three output meters measure the same buffer, so K-weight it once
+    // here and hand each meter the per-sample mean-square — three identical
+    // filter passes collapse to one. Scratch is sized to the max block in
+    // prepareToPlay; clamp defensively in case a host exceeds it.
     const float* metIn[2] = { buffer.getReadPointer (0), buffer.getReadPointer (1) };
-    momentaryMeter.process (metIn, numSamples);
-    shortTermMeter.process (metIn, numSamples);
-    integratedMeter.process (metIn, numSamples);
+    if ((int) meterMsScratch.size() >= numSamples)
+    {
+        float* ms = meterMsScratch.data();
+        for (int n = 0; n < numSamples; ++n)
+        {
+            const float k0 = outputKw.processSample (0, metIn[0][n]);
+            const float k1 = outputKw.processSample (1, metIn[1][n]);
+            ms[n] = k0 * k0 + k1 * k1;
+        }
+        momentaryMeter.processPreWeighted (ms, numSamples);
+        shortTermMeter.processPreWeighted (ms, numSamples);
+        integratedMeter.processPreWeighted (ms, numSamples);
+    }
+    else
+    {
+        // Fallback: oversized block, each meter filters independently.
+        momentaryMeter.process (metIn, numSamples);
+        shortTermMeter.process (metIn, numSamples);
+        integratedMeter.process (metIn, numSamples);
+    }
 }
 
 void LivestreamLevelerProcessor::getStateInformation (juce::MemoryBlock& destData)

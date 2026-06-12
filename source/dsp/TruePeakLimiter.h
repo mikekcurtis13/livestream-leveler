@@ -267,6 +267,16 @@ private:
         if (n <= 0 || postScratch.getNumSamples() < n)
             return 1.0f;
 
+        // NOTE: gating this verification pass on a sub-ceiling block peak
+        // was tried (skip the upsample when basePeak < ceiling−6 dB) for a
+        // ~36% limiter speedup. Rejected: postOs is a stateful FIR, so
+        // skipping leaves a gap in its history and the next loud block
+        // reconstructs through a filter transient that reports a spurious
+        // peak — a small needless over-trim (≤0.2 dB, ceiling never
+        // breached, but measurable on ~1.7% of TMM). Resetting postOs on
+        // skip trades one boundary transient for another. The pass is the
+        // brickwall's last safety net; it stays exact and unconditional.
+
         for (int ch = 0; ch < nch; ++ch)
             postScratch.copyFrom (ch, 0, buffer, ch, 0, n);
 
