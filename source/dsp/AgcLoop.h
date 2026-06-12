@@ -267,6 +267,7 @@ public:
         envMs        = 1.0e-12f;
         gateEnvMs    = 1.0e-12f;
         gainDb       = 0.0f;
+        gainDbStage1 = 0.0f;
         lastBiasDb   = 0.0f;
         lastBiasAsymptoteDb = 0.0f;
         gated        = false;
@@ -841,8 +842,15 @@ private:
 
         const float gainClamped = std::clamp (gainTarget, -params.maxCutDb, params.maxBoostDb);
         const bool  reducing    = gainClamped < gainDb;
-        const float c           = reducing ? attCoef : relCoef;
-        gainDb = smoothToward (gainDb, c, gainClamped);
+        // Two cascaded one-poles (S-curve): the first stage chases the
+        // clamped target, the output chases the first stage. Both run at the
+        // 0.65×-TC coefficient (see updateBallistics) so the gain leaves its
+        // resting value with zero slope instead of a velocity step, while
+        // the overall 10–90% settling matches the prior single pole.
+        // Attack/release is selected on the OUTPUT crossing, as before.
+        const float c2 = reducing ? att2Coef : rel2Coef;
+        gainDbStage1 = smoothToward (gainDbStage1, c2, gainClamped);
+        gainDb       = smoothToward (gainDb,       c2, gainDbStage1);
     }
 
     DialogScoreFrame updateDialogScoreState() noexcept
@@ -1344,6 +1352,17 @@ private:
     {
         attCoef = timeCoef (sr, params.attackMs * 0.001);
         relCoef = timeCoef (sr, params.releaseMs * 0.001);
+        // Two-pole S-curve smoother on gainDb (see updateGainRide). A single
+        // one-pole's step response has a discontinuous first derivative — the
+        // gain velocity jumps from 0 to maximum the instant the target moves,
+        // perceived as the leveler "grabbing" even on a modest excursion.
+        // Cascading two poles makes the onset start at zero slope. Each stage
+        // runs at 0.65× the time constant so the cascade's 10–90% settling
+        // matches the original single pole: the goal is a smoother gain
+        // trajectory, not a faster (or slower) AGC.
+        constexpr double kCascadeTcScale = 0.65;
+        att2Coef = timeCoef (sr, params.attackMs  * 0.001 * kCascadeTcScale);
+        rel2Coef = timeCoef (sr, params.releaseMs * 0.001 * kCascadeTcScale);
     }
 
     void updateHold()
@@ -1512,7 +1531,10 @@ private:
 
     float attCoef    {0};
     float relCoef    {0};
+    float att2Coef   {0};   // 0.65×-TC stage coefs for the S-curve cascade
+    float rel2Coef   {0};
     float gainDb     {0};
+    float gainDbStage1 {0};  // first pole of the gainDb S-curve cascade
     float lastBiasDb {0};
     float lastBiasAsymptoteDb {0};
     Diagnostics diagnostics;
