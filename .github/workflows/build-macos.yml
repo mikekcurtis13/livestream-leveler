@@ -55,6 +55,12 @@ jobs:
       # unit tests run the processor headless. Pinned version so a
       # pluginval release can't change what "passing" means under us.
       # Strictness 5 matches the local pre-release check.
+      #
+      # Gate on the printed result, not the exit code — same contract as
+      # the Windows job so both platforms pass/fail identically. tee keeps
+      # the validation visible in the log; the pipeline's status is tee's,
+      # so a nonzero pluginval exit can't skip the grep gate below. A
+      # clean run prints "SUCCESS" and never "FAILED".
       - name: Validate plugin (pluginval)
         run: |
           curl -fsSL -o pluginval.zip \
@@ -62,7 +68,10 @@ jobs:
           unzip -q pluginval.zip
           pluginval.app/Contents/MacOS/pluginval \
             --strictness-level 5 --timeout-ms 120000 \
-            --validate "build/StreamLeveler_artefacts/Release/VST3/Livestream Leveler.vst3"
+            --validate "build/StreamLeveler_artefacts/Release/VST3/Livestream Leveler.vst3" 2>&1 | tee pluginval.log
+          if ! grep -q "SUCCESS" pluginval.log || grep -q "FAILED" pluginval.log; then
+            echo "::error::pluginval reported failures"; exit 1
+          fi
 
       # ── Release flow (tag pushes only): sign, notarize, publish ──────
       # Everything below is gated on a v* tag. workflow_dispatch stops at
