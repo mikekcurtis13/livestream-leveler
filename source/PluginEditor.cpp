@@ -926,19 +926,29 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     bypassAtt     = std::make_unique<BAttach>(p.apvts, "bypass",     bypassButton);
 
     overlay.setExpirationDateText (mkc::beta::expirationDisplayDate());
-    overlay.onActivate = [this] (const juce::String& key) -> bool
+    overlay.onActivate = [this] (const juce::String& key)
     {
-        const auto result = proc.tryActivate (key);
-        if (! result.ok)
-        {
-            overlay.setLastErrorMessage (result.errorMessage);
-            return false;
-        }
-
-        userInvokedActivation = false;
-        syncOverlayState();
-        repaint();
-        return true;
+        overlay.setBusy (true);
+        // The completion may arrive from a worker via callAsync after this
+        // editor (and with it the processor) is gone — SafePointer guards
+        // the whole re-entry. Editor-alive implies processor-alive.
+        juce::Component::SafePointer<LivestreamLevelerEditor> safe (this);
+        proc.startActivation (key,
+            [safe] (const LivestreamLevelerProcessor::ActivationResult& result)
+            {
+                if (safe == nullptr)
+                    return;
+                if (! result.ok)
+                {
+                    safe->overlay.showError (result.errorMessage);
+                    return;
+                }
+                safe->overlay.setBusy (false);
+                safe->proc.applyActivationResult (result);
+                safe->userInvokedActivation = false;
+                safe->syncOverlayState();
+                safe->repaint();
+            });
     };
     overlay.onCancel = [this]
     {
@@ -2219,6 +2229,13 @@ void LivestreamLevelerEditor::mouseMove (const juce::MouseEvent& e)
 void LivestreamLevelerEditor::mouseDown (const juce::MouseEvent& e)
 {
     if (showModeLocked) return;
+
+    // JUCE delivers a separate mouseDown per MouseInputSource: a second
+    // finger (touchscreen) or pen landing mid-drag would begin a second
+    // change gesture on "target", and the single mouseUp then leaves one
+    // gesture permanently open — hosts treat that as automation-write
+    // stuck on. One drag at a time.
+    if (activeDrag != Drag::None) return;
 
     // Click the INTEGRATED hero half to restart its measurement —
     // gated by the show-mode lock above: losing the stream's

@@ -97,7 +97,22 @@ public:
         int          seatLimit   { -1 };   // -1 = unlimited (MKCL- with seatLimit=0) or not applicable
         bool         withinLimit { true };
     };
-    ActivationResult tryActivate (const juce::String& enteredKey);
+    // Async activation (v0.9.1). The old blocking tryActivate() did network
+    // I/O on the message thread, freezing the host UI, every plugin editor,
+    // and the OSC bridge for 10-20 s when the activation server was slow or
+    // unreachable — and a venue with no internet is exactly where users
+    // activate. startActivation keeps local key validation synchronous
+    // (instant feedback for typos and SLVL- legacy keys, no network) and
+    // runs the MKCL- POST + token verification + license-file writes on a
+    // detached worker that captures everything by value and touches no
+    // processor state. The completion always fires on the message thread —
+    // synchronously for locally-resolved keys. The completion owns the
+    // commit: on result.ok it must call applyActivationResult (kept
+    // separate so the caller can guard with a Component::SafePointer —
+    // editor-alive implies processor-alive).
+    void startActivation (const juce::String& enteredKey,
+                          std::function<void (const ActivationResult&)> completion);
+    void applyActivationResult (const ActivationResult& result);
 
     // Live seat info for the header readout. -1/-1 if the current
     // license is SLVL- (no machine binding) or no activation has
@@ -130,6 +145,22 @@ public:
     static juce::File getActivationSeatsFile();   // sibling file storing seat count + limit (e.g. "1|2") so the header tag survives a fresh plugin launch without a network round-trip
 
 private:
+    // Local (no-network) stage of activation: legacy SLVL- keys, malformed
+    // keys, and machine-id failures resolve here. Returns true when result
+    // is complete; false when an MKCL- key needs the network stage, with
+    // the validated slug/nonce captured for the worker.
+    bool activateLocally (const juce::String& enteredKey,
+                          ActivationResult& result,
+                          juce::String& slugOut,
+                          juce::String& nonceOut);
+    // Network stage. STATIC on purpose: runs on a detached worker, so it
+    // must not touch processor members — everything arrives by value and
+    // the file paths it writes are static.
+    static ActivationResult performNetworkActivation (juce::String trimmedKey,
+                                                      juce::String machineId,
+                                                      juce::String localSlug,
+                                                      juce::String localNonce);
+
     void processInternal (juce::AudioBuffer<float>&, bool isBypassed);
     void processInternalChunk (juce::AudioBuffer<float>&, bool isBypassed);
     // Capture the latency-matched dry signal into dryScratch and advance the
@@ -203,9 +234,9 @@ private:
 
     // Read on the audio thread when audio passthrough is needed (rare); read
     // on the message thread by the editor for the header welcome line.
-    // Mutated only on the message thread inside tryActivate(). The string is
-    // never freed/reassigned during processBlock, so a snapshot read at the
-    // top of the editor's timerCallback is safe.
+    // Mutated only on the message thread inside applyActivationResult().
+    // The string is never freed/reassigned during processBlock, so a
+    // snapshot read at the top of the editor's timerCallback is safe.
     juce::String       testerName;
 
     // Slow-decay peak hold for the True Peak readout (audio thread only).

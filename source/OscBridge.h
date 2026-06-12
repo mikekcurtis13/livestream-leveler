@@ -25,7 +25,8 @@ namespace mkc {
 //     names: inTrim, target, range, pull, speed,
 //            dialogBias, floor, variComp, variSat, truePeak
 //
-// Inbound (UDP 9000):
+// Inbound (UDP 9000, 127.0.0.1 only — remote Companion machines need
+// an explicit opt-in that does not exist yet):
 //   /ll/1/bypass          int (0|1) or float (0.0..1.0)
 //   /ll/1/knob/<name>     float — real value in the param's range
 //                         (clamped to range internally). Same address
@@ -62,6 +63,10 @@ private:
     void timerCallback() override;
     void oscMessageReceived (const juce::OSCMessage& message) override;
 
+    // Loopback-bound listen socket. Declared BEFORE the receiver: the
+    // receiver's reader thread uses the socket non-owned until
+    // disconnect(), so the socket must outlive it.
+    juce::DatagramSocket listenSocket;
     juce::OSCReceiver receiver;
     juce::OSCSender   sender;
     bool senderConnected   { false };

@@ -30,14 +30,19 @@ public:
 
     void setExpirationDateText (const juce::String& dateStr);  // body line on Expired
 
-    // Override the default error text shown when onActivate returns
-    // false. Carries the specific server-side reason (network down,
-    // bad key, etc.) up from the processor's tryActivate path.
-    void setLastErrorMessage (const juce::String& msg);
+    // Busy state for the async activation round-trip: disables the
+    // input + submit button and shows a progress line so the operator
+    // knows the request is in flight (and can't double-submit).
+    void setBusy (bool b);
 
-    // Returns true if the key was accepted (overlay will hide itself),
-    // false to flash the error label and let the user retry.
-    std::function<bool (const juce::String&)> onActivate;
+    // Flash an error from the activation completion (bad key, network
+    // down, server-side rejection). Clears the busy state implicitly.
+    void showError (const juce::String& msg);
+
+    // Fire-and-forget: the editor kicks off async activation and later
+    // calls setBusy(false) + showError()/hides the overlay from the
+    // completion callback. Never blocks the message thread.
+    std::function<void (const juce::String&)> onActivate;
 
     // Fires when the user clicks Cancel during a dismissable Activate.
     // Editor handles the rest (clear invoked state, hide overlay).
@@ -59,6 +64,7 @@ private:
     juce::TextButton   cancelBtn { "Cancel" };
     juce::Label        errorLabel;
     bool               dismissable { false };
+    bool               busy        { false };
 
     void submit();
     void updateChildVisibility();

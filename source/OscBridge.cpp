@@ -87,7 +87,15 @@ OscBridge::OscBridge (juce::AudioProcessorValueTreeState& apvtsRef,
     // the listen port — that's expected for v0.8.0 (single-instance).
     // Outbound is independent: sender.connect just records the
     // destination; the OS picks an ephemeral source port per send.
-    receiverConnected = receiver.connect (kListenPort);
+    //
+    // The listen socket binds to 127.0.0.1 explicitly (v0.9.1). The old
+    // receiver.connect(port) bound INADDR_ANY, which let any machine on
+    // the venue LAN drive /ll/1/bypass and every knob on a live stream.
+    // The bind-success gate matters: OSCReceiver::connectToSocket returns
+    // true even on an unbound socket, which would falsely mark
+    // receiverConnected and break the second-instance bind-failure no-op.
+    receiverConnected = listenSocket.bindToPort (kListenPort, "127.0.0.1")
+                     && receiver.connectToSocket (listenSocket);
     if (receiverConnected)
         receiver.addListener (this);
 

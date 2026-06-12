@@ -115,11 +115,26 @@ void BetaOverlay::setExpirationDateText (const juce::String& dateStr)
         repaint();
 }
 
-void BetaOverlay::setLastErrorMessage (const juce::String& msg)
+void BetaOverlay::setBusy (bool b)
 {
-    if (msg.isNotEmpty())
-        errorLabel.setText (msg, juce::dontSendNotification);
-    // submit() flips visibility on; we just update the text.
+    busy = b;
+    keyInput .setEnabled (! b);
+    submitBtn.setEnabled (! b);
+    if (b)
+    {
+        errorLabel.setText ("Contacting activation server\u2026",
+                            juce::dontSendNotification);
+        errorLabel.setVisible (true);
+    }
+    repaint();
+}
+
+void BetaOverlay::showError (const juce::String& msg)
+{
+    setBusy (false);
+    errorLabel.setText (msg, juce::dontSendNotification);
+    errorLabel.setVisible (true);
+    repaint();
 }
 
 void BetaOverlay::updateChildVisibility()
@@ -143,21 +158,16 @@ juce::Rectangle<int> BetaOverlay::cardBounds() const
 
 void BetaOverlay::submit()
 {
-    if (onActivate == nullptr)
+    if (busy || onActivate == nullptr)
         return;
 
     const auto entered = keyInput.getText().trim();
     if (entered.isEmpty())
         return;
 
-    if (onActivate (entered))
-    {
-        // Caller will flip the overlay to Hidden; nothing to do here.
-        return;
-    }
-
-    errorLabel.setVisible (true);
-    repaint();
+    // Fire-and-forget: the editor's completion callback drives the busy
+    // state, the error label, and (on success) hides the overlay.
+    onActivate (entered);
 }
 
 void BetaOverlay::paint (juce::Graphics& g)

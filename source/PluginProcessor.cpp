@@ -254,14 +254,14 @@ juce::File LivestreamLevelerProcessor::getActivationSeatsFile()
     return getLicenseFile().getParentDirectory().getChildFile ("activation.seats");
 }
 
-LivestreamLevelerProcessor::ActivationResult
-LivestreamLevelerProcessor::tryActivate (const juce::String& enteredKey)
+bool LivestreamLevelerProcessor::activateLocally (const juce::String& enteredKey,
+                                                  ActivationResult& result,
+                                                  juce::String& slugOut,
+                                                  juce::String& nonceOut)
 {
-    ActivationResult result;
-
-    // First, local signature check. Catches typos / bad keys without
-    // a network round-trip and tells the user immediately whether the
-    // key string itself is well-formed.
+    // Local signature check. Catches typos / bad keys without a network
+    // round-trip and tells the user immediately whether the key string
+    // itself is well-formed.
     auto local = mkc::license::asymmetric::validate (enteredKey);
     if (! local)
     {
@@ -273,40 +273,92 @@ LivestreamLevelerProcessor::tryActivate (const juce::String& enteredKey)
             if (! f.replaceWithText (enteredKey.trim()))
             {
                 result.errorMessage = "Couldn't write license file.";
-                return result;
+                return true;
             }
             // Wipe any stale activation token from a previous paid
             // activation so we don't try to use it next time.
             getActivationTokenFile().deleteFile();
 
-            testerName = *legacySlug;
-            licensed.store (true, std::memory_order_relaxed);
-            seatCount.store (-1, std::memory_order_relaxed);
-            seatLimit.store (-1, std::memory_order_relaxed);
             result.ok   = true;
             result.slug = *legacySlug;
-            return result;
+            // seatCount/seatLimit stay -1: not applicable for SLVL-.
+            return true;
         }
 
         result.errorMessage = "That key isn't valid.";
-        return result;
+        return true;
     }
 
-    // Paid (MKCL-) key — POST to the keyserver to register this
-    // machine and receive a signed activation token. Blocks the
-    // calling thread until the response or timeout; called from the
-    // overlay's submit button, so blocking briefly is acceptable.
+    // Paid (MKCL-) key — needs the network stage. Resolve the machine id
+    // HERE, on the message thread: cachedMachineId is a non-atomic member
+    // the worker must never touch.
     if (cachedMachineId.isEmpty())
         cachedMachineId = mkc::activation::getMachineId();
     if (cachedMachineId.isEmpty())
     {
         result.errorMessage = "Couldn't read this machine's identifier.";
-        return result;
+        return true;
     }
 
+    slugOut  = local->slug;
+    nonceOut = local->nonce;
+    return false;
+}
+
+void LivestreamLevelerProcessor::applyActivationResult (const ActivationResult& result)
+{
+    if (! result.ok)
+        return;
+    testerName = result.slug;
+    licensed .store (true,             std::memory_order_relaxed);
+    seatCount.store (result.seatCount, std::memory_order_relaxed);
+    seatLimit.store (result.seatLimit, std::memory_order_relaxed);
+}
+
+void LivestreamLevelerProcessor::startActivation (
+        const juce::String& enteredKey,
+        std::function<void (const ActivationResult&)> completion)
+{
+    ActivationResult result;
+    juce::String slug, nonce;
+    if (activateLocally (enteredKey, result, slug, nonce))
+    {
+        if (completion != nullptr)
+            completion (result);
+        return;
+    }
+
+    // Network stage on a detached worker. Everything it needs travels by
+    // value; its only re-entry into program state is the callAsync hop,
+    // and the caller's completion is expected to be SafePointer-guarded.
+    const juce::String key       = enteredKey.trim();
+    const juce::String machineId = cachedMachineId;
+    juce::Thread::launch ([key, machineId, slug, nonce,
+                           completion = std::move (completion)]
+    {
+        const auto r = performNetworkActivation (key, machineId, slug, nonce);
+        juce::MessageManager::callAsync ([r, completion]
+        {
+            if (completion != nullptr)
+                completion (r);
+        });
+    });
+}
+
+LivestreamLevelerProcessor::ActivationResult
+LivestreamLevelerProcessor::performNetworkActivation (juce::String trimmedKey,
+                                                      juce::String machineId,
+                                                      juce::String localSlug,
+                                                      juce::String localNonce)
+{
+    ActivationResult result;
+
+    // POST to the keyserver to register this machine and receive a signed
+    // activation token. Blocks THIS worker thread until response or
+    // timeout (up to ~10 s per phase) — never the message thread.
     juce::DynamicObject::Ptr bodyObj = new juce::DynamicObject();
-    bodyObj->setProperty ("key",       enteredKey.trim());
-    bodyObj->setProperty ("machineId", cachedMachineId);
+    bodyObj->setProperty ("key",       trimmedKey);
+    bodyObj->setProperty ("machineId", machineId);
     const auto bodyJson = juce::JSON::toString (juce::var (bodyObj.get()), false);
 
     const juce::String url = juce::String (mkc::activation::kBaseUrl)
@@ -370,18 +422,20 @@ LivestreamLevelerProcessor::tryActivate (const juce::String& enteredKey)
     // we'd rather fail closed.
     auto verified = mkc::license::asymmetric::validateActivationToken (returnedToken);
     if (! verified
-     || verified->slug      != local->slug
-     || verified->nonce     != local->nonce
-     || verified->machineId != cachedMachineId)
+     || verified->slug      != localSlug
+     || verified->nonce     != localNonce
+     || verified->machineId != machineId)
     {
         result.errorMessage = "Activation token from server failed verification.";
         return result;
     }
 
     // Persist everything we need to skip the network call next launch.
+    // File writes are fine off the message thread — the paths are static
+    // and nothing else writes them.
     auto keyFile = getLicenseFile();
     keyFile.getParentDirectory().createDirectory();
-    if (! keyFile.replaceWithText (enteredKey.trim())
+    if (! keyFile.replaceWithText (trimmedKey)
      || ! getActivationTokenFile().replaceWithText (returnedToken))
     {
         result.errorMessage = "Couldn't write license / activation file.";
@@ -393,13 +447,11 @@ LivestreamLevelerProcessor::tryActivate (const juce::String& enteredKey)
     (void) getActivationSeatsFile().replaceWithText (
         juce::String (returnedSeatCount) + "|" + juce::String (returnedSeatLimit));
 
-    testerName      = local->slug;
-    licensed.store (true, std::memory_order_relaxed);
-    seatCount.store (returnedSeatCount, std::memory_order_relaxed);
-    seatLimit.store (returnedSeatLimit, std::memory_order_relaxed);
-
     result.ok          = true;
-    result.slug        = returnedSlug;
+    // Slug from the LOCAL validation (token-verified equal) — it feeds
+    // testerName in applyActivationResult; the raw JSON field is shown
+    // nowhere security-relevant but we still don't trust it.
+    result.slug        = localSlug;
     result.nonce       = returnedNonce;
     result.seatCount   = returnedSeatCount;
     result.seatLimit   = returnedSeatLimit;
@@ -648,8 +700,22 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     // Licensed users skip both branches; unlicensed users get the full
     // chain for the first 30 minutes after the plugin was inserted so
     // they can hear what it does on real program before activating.
-    if (betaExpired.load (std::memory_order_relaxed)
-     || (! licensed.load (std::memory_order_relaxed) && isDemoExpired()))
+    //
+    // The cheap memcpy passthrough is only taken once the bypass
+    // crossfade has fully landed on dry. The expiry edge fires mid-
+    // stream (wall clock), and the AGC can be holding double-digit dB
+    // of lift at that instant — a hard wet→dry switch is a one-sample
+    // level jump with a waveform discontinuity on a live feed. Riding
+    // the existing 50 ms bypassRamp instead makes demo expiry, beta
+    // expiry, and on-air activation all click-free: the chain output
+    // converges to exactly dryScratch at ramp 0 (seamless handoff to
+    // the memcpy branch), and re-activation naturally fades back in
+    // from ramp 0 through the same code path.
+    const bool passthrough =
+        betaExpired.load (std::memory_order_relaxed)
+        || (! licensed.load (std::memory_order_relaxed) && isDemoExpired());
+
+    if (passthrough && bypassRamp <= 0.0f)
     {
         captureDryDelay (buffer, numSamples);
 
@@ -668,6 +734,10 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
         outputPeakDb.store (-100.0f, std::memory_order_relaxed);
         return;
     }
+
+    // Expiry while the ramp is still up: run the chain as bypassed so the
+    // crossfade below walks the output to dry over 50 ms.
+    isBypassed = isBypassed || passthrough;
 
     // No reset on the bypass→active edge: the chain runs warm through bypass
     // (processBlockBypassed and the param-bypass branch both call this with
@@ -990,6 +1060,46 @@ void LivestreamLevelerProcessor::setStateInformation (const void* data, int size
 {
     if (data == nullptr || sizeInBytes <= 0)
         return;
+
+    // Hostile-project-file guards, applied BEFORE parsing because JUCE's
+    // XML parser recurses once per nesting level — a crafted chunk of
+    // deeply nested elements is a stack overflow, which is not catchable.
+    // (1) Size cap: a legitimate state blob is ~1-2 KB; 64 KB is ~32x
+    //     headroom and bounds the pre-scan below.
+    constexpr int kMaxStateBytes = 64 * 1024;
+    if (sizeInBytes > kMaxStateBytes)
+        return;
+    // (2) Nesting-depth pre-scan: byte size alone doesn't bound depth
+    //     (64 KB of "<a>" is ~20k levels — past a 1 MB Windows stack).
+    //     Count opening tags, skipping closers, comments/declarations,
+    //     and self-closing tags. 512 is far beyond any legitimate state
+    //     document and far below any stack limit.
+    {
+        const auto* bytes = static_cast<const unsigned char*> (data);
+        int depth = 0;
+        for (int i = 0; i < sizeInBytes; ++i)
+        {
+            if (bytes[i] != (unsigned char) '<')
+                continue;
+            const unsigned char next = (i + 1 < sizeInBytes) ? bytes[i + 1] : 0;
+            if (next == (unsigned char) '/')
+            {
+                if (depth > 0) --depth;
+                continue;
+            }
+            if (next == (unsigned char) '!' || next == (unsigned char) '?')
+                continue;
+            // find the tag end; self-closing ("/>") doesn't nest
+            int j = i + 1;
+            while (j < sizeInBytes && bytes[j] != (unsigned char) '>')
+                ++j;
+            const bool selfClosing = j < sizeInBytes && j > 0
+                                  && bytes[j - 1] == (unsigned char) '/';
+            if (! selfClosing && ++depth > 512)
+                return;
+            i = j;
+        }
+    }
 
     if (auto xml = std::unique_ptr<juce::XmlElement> (getXmlFromBinary (data, sizeInBytes)))
     {
