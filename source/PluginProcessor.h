@@ -153,13 +153,19 @@ private:
                           ActivationResult& result,
                           juce::String& slugOut,
                           juce::String& nonceOut);
-    // Network stage. STATIC on purpose: runs on a detached worker, so it
-    // must not touch processor members — everything arrives by value and
-    // the file paths it writes are static.
+    // Owned worker that runs the network stage off the message thread. Defined
+    // in the .cpp; the processor owns it so it can't outlive the plugin module.
+    class ActivationWorker;
+
+    // Network stage. STATIC on purpose: runs on the worker thread, so it must
+    // not touch processor members — everything arrives by value and the file
+    // paths it writes are static. `worker` is used only to publish the in-flight
+    // WebInputStream for cancellation and to poll threadShouldExit().
     static ActivationResult performNetworkActivation (juce::String trimmedKey,
                                                       juce::String machineId,
                                                       juce::String localSlug,
-                                                      juce::String localNonce);
+                                                      juce::String localNonce,
+                                                      ActivationWorker& worker);
 
     void processInternal (juce::AudioBuffer<float>&, bool isBypassed);
     void processInternalChunk (juce::AudioBuffer<float>&, bool isBypassed);
@@ -234,6 +240,11 @@ private:
     std::atomic<int>   seatLimit    { -1 };
     juce::String       cachedMachineId;
 
+    // Owns the in-flight activation worker (at most one). Cancelled + joined in
+    // startActivation before a replacement, and in the destructor, so the worker
+    // can never outlive this processor or the plugin module.
+    std::unique_ptr<ActivationWorker> activationWorker;
+
     // Monotonic-counter reading (getMillisecondCounterHiRes, ms) at the moment
     // this instance was constructed. Used to gate the demo timer. MUST be
     // monotonic, not wall-clock: an NTP/RTC correction mid-audition (common
@@ -261,5 +272,8 @@ private:
     juce::AudioBuffer<float> dryScratch;
     float bypassRamp {0.0f};
 
+    // The activation worker's message-thread completion holds a WeakReference to
+    // commit the license only while this processor is still alive.
+    JUCE_DECLARE_WEAK_REFERENCEABLE (LivestreamLevelerProcessor)
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LivestreamLevelerProcessor)
 };

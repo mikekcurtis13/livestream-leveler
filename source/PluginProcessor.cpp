@@ -129,6 +129,86 @@ namespace
     }
 }
 
+// Owned network-activation worker. The MKCL- POST, token verification, and
+// license-file writes run here, off the message thread. The processor OWNS it
+// (not juce::Thread::launch, which is detached and unjoinable): a detached
+// worker blocked in the request could resume executing in unmapped code after
+// the host unloaded the plugin binary, crashing the host. cancelAndJoin()
+// aborts the in-flight request via WebInputStream::cancel() so teardown waits
+// milliseconds, not the full 10 s connection timeout.
+class LivestreamLevelerProcessor::ActivationWorker final : public juce::Thread
+{
+public:
+    ActivationWorker (LivestreamLevelerProcessor& ownerIn,
+                      juce::String keyIn, juce::String machineIdIn,
+                      juce::String slugIn, juce::String nonceIn,
+                      std::function<void (const ActivationResult&)> uiCompletionIn)
+        : juce::Thread ("LL Activation"),
+          owner (ownerIn),
+          key (std::move (keyIn)), machineId (std::move (machineIdIn)),
+          slug (std::move (slugIn)), nonce (std::move (nonceIn)),
+          uiCompletion (std::move (uiCompletionIn))
+    {
+    }
+
+    ~ActivationWorker() override { cancelAndJoin(); }
+
+    // Abort any in-flight request and join the thread. Idempotent.
+    void cancelAndJoin()
+    {
+        signalThreadShouldExit();
+        {
+            const juce::ScopedLock sl (streamLock);
+            if (activeStream != nullptr)
+                activeStream->cancel();
+        }
+        stopThread (3000);
+    }
+
+    // performNetworkActivation publishes the stream it is about to block on so
+    // cancelAndJoin() can abort it from another thread; it clears it (under the
+    // same lock) before the stream leaves scope, so cancel() only ever runs on
+    // a live object.
+    void setActiveStream (juce::WebInputStream* s)
+    {
+        const juce::ScopedLock sl (streamLock);
+        activeStream = s;
+    }
+
+    void run() override
+    {
+        const auto result = performNetworkActivation (key, machineId, slug, nonce, *this);
+
+        if (threadShouldExit())
+            return;   // cancelled mid-request — drop the result
+
+        // Deliver on the message thread. The processor commit is guarded by a
+        // WeakReference (NOT the editor's SafePointer): a successful, disk-
+        // persisted activation must still license the running instance even if
+        // the editor was closed during the round-trip. The UI completion keeps
+        // its own SafePointer guard for the editor.
+        juce::WeakReference<LivestreamLevelerProcessor> ownerRef (&owner);
+        auto ui = uiCompletion;
+        juce::MessageManager::callAsync ([ownerRef, ui, result]
+        {
+            if (auto* p = ownerRef.get())
+                p->applyActivationResult (result);
+            if (ui != nullptr)
+                ui (result);
+        });
+    }
+
+private:
+    LivestreamLevelerProcessor& owner;
+    juce::String key, machineId, slug, nonce;
+    std::function<void (const ActivationResult&)> uiCompletion;
+
+    juce::CriticalSection streamLock;
+    juce::WebInputStream* activeStream = nullptr;   // guarded by streamLock
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ActivationWorker)
+};
+
 LivestreamLevelerProcessor::LivestreamLevelerProcessor()
     : AudioProcessor (BusesProperties()
         .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
@@ -219,7 +299,15 @@ LivestreamLevelerProcessor::LivestreamLevelerProcessor()
 
 }
 
-LivestreamLevelerProcessor::~LivestreamLevelerProcessor() = default;
+LivestreamLevelerProcessor::~LivestreamLevelerProcessor()
+{
+    // Join the activation worker before any member tears down. It may be blocked
+    // in the network request; cancelAndJoin() aborts it so the wait is bounded,
+    // and joining here guarantees the worker (and any code it runs) can't touch a
+    // half-destroyed processor or outlive the plugin module.
+    if (activationWorker != nullptr)
+        activationWorker->cancelAndJoin();
+}
 
 juce::File LivestreamLevelerProcessor::getLicenseFile()
 {
@@ -334,34 +422,29 @@ void LivestreamLevelerProcessor::startActivation (
         return;
     }
 
-    // Network stage on a detached worker. Everything it needs travels by
-    // value; its only re-entry into program state is the callAsync hop,
-    // and the caller's completion is expected to be SafePointer-guarded.
-    const juce::String key       = enteredKey.trim();
-    const juce::String machineId = cachedMachineId;
-    juce::Thread::launch ([key, machineId, slug, nonce,
-                           completion = std::move (completion)]
-    {
-        const auto r = performNetworkActivation (key, machineId, slug, nonce);
-        juce::MessageManager::callAsync ([r, completion]
-        {
-            if (completion != nullptr)
-                completion (r);
-        });
-    });
+    // Network stage on an OWNED worker (see ActivationWorker) so it can't
+    // outlive this processor / the plugin module. Replacing a prior worker
+    // cancels + joins it first, so at most one activation is ever in flight.
+    if (activationWorker != nullptr)
+        activationWorker->cancelAndJoin();
+
+    activationWorker = std::make_unique<ActivationWorker> (
+        *this, enteredKey.trim(), cachedMachineId, slug, nonce, std::move (completion));
+    activationWorker->startThread();
 }
 
 LivestreamLevelerProcessor::ActivationResult
 LivestreamLevelerProcessor::performNetworkActivation (juce::String trimmedKey,
                                                       juce::String machineId,
                                                       juce::String localSlug,
-                                                      juce::String localNonce)
+                                                      juce::String localNonce,
+                                                      ActivationWorker& worker)
 {
     ActivationResult result;
 
     // POST to the keyserver to register this machine and receive a signed
     // activation token. Blocks THIS worker thread until response or
-    // timeout (up to ~10 s per phase) — never the message thread.
+    // timeout (up to ~10 s) — never the message thread.
     juce::DynamicObject::Ptr bodyObj = new juce::DynamicObject();
     bodyObj->setProperty ("key",       trimmedKey);
     bodyObj->setProperty ("machineId", machineId);
@@ -371,25 +454,39 @@ LivestreamLevelerProcessor::performNetworkActivation (juce::String trimmedKey,
                            + "/activate/"
                            + mkc::activation::kProductKey;
 
-    juce::URL postUrl (url);
-    postUrl = postUrl.withPOSTData (bodyJson);
+    const juce::URL postUrl = juce::URL (url).withPOSTData (bodyJson);
 
-    juce::StringPairArray responseHeaders;
-    int statusCode = 0;
-    auto stream = postUrl.createInputStream (
-        juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inPostData)
-            .withConnectionTimeoutMs (mkc::activation::kActivationTimeoutMs)
-            .withResponseHeaders     (&responseHeaders)
-            .withStatusCode          (&statusCode)
-            .withExtraHeaders        ("Content-Type: application/json"));
+    // WebInputStream rather than URL::createInputStream so the blocking
+    // connect/read can be cancelled from the processor destructor. Publish it to
+    // the worker for the duration of the call, then clear it (under the same
+    // lock) before it leaves scope.
+    juce::WebInputStream stream (postUrl, true);
+    stream.withExtraHeaders ("Content-Type: application/json")
+          .withConnectionTimeout (mkc::activation::kActivationTimeoutMs);
 
-    if (stream == nullptr)
+    worker.setActiveStream (&stream);
+    const bool connected = stream.connect (nullptr);
+
+    if (worker.threadShouldExit())
     {
+        worker.setActiveStream (nullptr);
+        return result;   // cancelled during connect — run() drops the result
+    }
+
+    if (! connected)
+    {
+        worker.setActiveStream (nullptr);
         result.errorMessage = "Couldn't reach the activation server. Check your internet and try again.";
         return result;
     }
 
-    const auto responseBody = stream->readEntireStreamAsString();
+    const int  statusCode   = stream.getStatusCode();
+    const auto responseBody = stream.readEntireStreamAsString();
+    worker.setActiveStream (nullptr);
+
+    if (worker.threadShouldExit())
+        return result;   // cancelled during read
+
     if (statusCode < 200 || statusCode >= 300)
     {
         result.errorMessage = "Activation server returned an error ("
