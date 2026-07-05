@@ -55,7 +55,7 @@ public:
 
         osFactor = 4;
         configureLookaheadState();
-        startupSafetySamplesRemaining = computeStartupSafetySamples();
+        resetStartupSafety();
         updateReleaseCoef();
     }
 
@@ -75,7 +75,7 @@ public:
         smoothSum1 = smoothSum2 = (double) smoothLen;
         smoothPos1 = smoothPos2 = 0;
         envelope = 1.0f;
-        startupSafetySamplesRemaining = computeStartupSafetySamples();
+        resetStartupSafety();
     }
 
     void setParams (const Params& p)
@@ -240,29 +240,55 @@ private:
     float applyStartupSafetyTrim (juce::AudioBuffer<float>& buffer) noexcept
     {
         const int n = buffer.getNumSamples();
-        const int count = std::min (n, startupSafetySamplesRemaining);
-        if (count <= 0)
+        if (startupSafetySamplesRemaining <= 0)
             return 1.0f;
+
+        const int count = std::min (n, startupSafetySamplesRemaining);
+
+        // Latch the loud/quiet decision ONCE for the whole 0.5 s window. Deciding
+        // per block let program hovering around ceiling-6 dB toggle the 2 dB trim
+        // on and off at block rate — the exact broadband amplitude modulation the
+        // main gain path's attack-smoothing cascade exists to prevent.
+        if (! startupSafetyDecided)
+        {
+            float peak = 0.0f;
+            for (int ch = 0; ch < nch; ++ch)
+                for (int i = 0; i < count; ++i)
+                    peak = std::max (peak, std::abs (buffer.getSample (ch, i)));
+
+            const float loudStartupThreshold = std::exp (0.11512925465f * (params.ceilingDb - 6.0f));
+            startupSafetyActive  = (peak >= loudStartupThreshold);
+            startupSafetyDecided = true;
+        }
+
+        if (! startupSafetyActive)
+        {
+            // Quiet cold start — no cushion needed; just drain the window.
+            startupSafetySamplesRemaining -= count;
+            return 1.0f;
+        }
+
+        // Loud cold start: the first oversampled block starts from silence, so
+        // step-like transients can reconstruct above the steady-state post meter.
+        // Hold -2 dB through the risky window, then ramp smoothly back to unity
+        // over the final startupSafetyRampSamples so the trim RELEASES without an
+        // instantaneous +2 dB step mid-program when the window expires.
+        constexpr float kStartupSafetyGain = 0.79432823472f; // -2 dB
+        float minGain = 1.0f;
+        for (int i = 0; i < count; ++i)
+        {
+            const int fromEnd = startupSafetySamplesRemaining - i;   // window samples left, incl. this one
+            const float g = (fromEnd >= startupSafetyRampSamples)
+                ? kStartupSafetyGain
+                : 1.0f - (1.0f - kStartupSafetyGain)
+                         * ((float) fromEnd / (float) startupSafetyRampSamples);
+            for (int ch = 0; ch < nch; ++ch)
+                buffer.getWritePointer (ch)[i] *= g;
+            minGain = std::min (minGain, g);
+        }
 
         startupSafetySamplesRemaining -= count;
-
-        float peak = 0.0f;
-        for (int ch = 0; ch < nch; ++ch)
-            for (int i = 0; i < count; ++i)
-                peak = std::max (peak, std::abs (buffer.getSample (ch, i)));
-
-        const float loudStartupThreshold = std::exp (0.11512925465f * (params.ceilingDb - 6.0f));
-        if (peak < loudStartupThreshold)
-            return 1.0f;
-
-        // The first oversampled block starts from silence, so pathological
-        // step-like transients can reconstruct higher than the steady-state
-        // post meter predicts. Give only loud cold starts a short cushion.
-        constexpr float kStartupSafetyGain = 0.79432823472f; // -2 dB
-        for (int ch = 0; ch < nch; ++ch)
-            buffer.applyGain (ch, 0, count, kStartupSafetyGain);
-
-        return kStartupSafetyGain;
+        return minGain;   // deepest trim in the block, for the GR meter
     }
 
     float applyPostDownsampleSafetyTrim (juce::AudioBuffer<float>& buffer) noexcept
@@ -324,12 +350,30 @@ private:
 
     int computeLookaheadOsSamples() const noexcept
     {
-        return std::max (1, (int) std::ceil (getOversampledRate() * params.lookaheadMs * 1.0e-3));
+        const int raw = std::max (1, (int) std::ceil (getOversampledRate() * params.lookaheadMs * 1.0e-3));
+        // Round up to a whole number of base-rate samples so the actual wet
+        // delay (osLookahead os-samples), the dry-delay line, and the reported
+        // latency (baseLatency = osLookahead / osFactor) are all exactly equal.
+        // Otherwise the integer division truncates and the wet path lands
+        // 0.25-0.5 sample late vs the latency-matched dry copy at 44.1 kHz-family
+        // rates — a sub-sample HF comb on the bypass crossfade and a permanent
+        // fractional-sample PDC error. Returned value is what both
+        // configureLookaheadState() and setParams() compare against, so the
+        // reconfigure test stays stable.
+        return ((raw + osFactor - 1) / osFactor) * osFactor;
     }
 
     int computeStartupSafetySamples() const noexcept
     {
         return std::max (1, (int) std::ceil (sr * 0.5));
+    }
+
+    void resetStartupSafety() noexcept
+    {
+        startupSafetySamplesRemaining = computeStartupSafetySamples();
+        startupSafetyRampSamples      = std::max (1, (int) std::ceil (sr * 0.005));   // 5 ms tail ramp
+        startupSafetyDecided          = false;
+        startupSafetyActive           = false;
     }
 
     void updateReleaseCoef() noexcept
@@ -384,6 +428,9 @@ private:
     int    currentMinReqGainPos {0};
     int    baseLatency {0};
     int    startupSafetySamplesRemaining {0};
+    int    startupSafetyRampSamples {1};    // ~5 ms tail ramp back to unity
+    bool   startupSafetyDecided {false};    // loud/quiet latched once per window
+    bool   startupSafetyActive  {false};
 
     Params params;
     std::unique_ptr<juce::dsp::Oversampling<float>> os;
