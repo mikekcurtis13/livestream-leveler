@@ -115,7 +115,7 @@ public:
         constexpr float kCeilingSafetyMarginDb = 0.1f;
         const float ceiling = std::exp (0.11512925465f
                                         * (params.ceilingDb - kCeilingSafetyMarginDb));
-        float       maxGrDb = 0.0f;
+        float       minEnv  = 1.0f;   // smallest gain envelope across the block
 
         for (int i = 0; i < osN; ++i)
         {
@@ -192,7 +192,8 @@ public:
             if (ctrl < envelope) envelope = ctrl;
             else                 envelope = relCoef * envelope + (1.0f - relCoef) * ctrl;
 
-            const int readPos = (delayWritePos + 1) % (lookaheadOsSamples + 1);
+            int readPos = delayWritePos + 1;
+            if (readPos > lookaheadOsSamples) readPos = 0;
             for (int ch = 0; ch < nch; ++ch)
             {
                 float* d = osDelay.getWritePointer (ch);
@@ -201,15 +202,21 @@ public:
                 osBlock.setSample (ch, i, delayed * envelope);
             }
 
-            delayWritePos = (delayWritePos + 1) % (lookaheadOsSamples + 1);
-            gainWritePos  = (gainWritePos  + 1) % (lookaheadOsSamples + 1);
+            // Ring wraps are all +1 with a fixed modulus — a compare-and-reset
+            // is bit-identical to `% (lookaheadOsSamples + 1)` here (both indices
+            // stay in [0, lookaheadOsSamples]) and avoids an integer divide per
+            // oversampled sample.
+            if (++delayWritePos > lookaheadOsSamples) delayWritePos = 0;
+            if (++gainWritePos  > lookaheadOsSamples) gainWritePos  = 0;
 
-            if (envelope < 1.0f)
-            {
-                const float grDb = -20.0f * std::log10 (std::max (envelope, 1.0e-6f));
-                if (grDb > maxGrDb) maxGrDb = grDb;
-            }
+            if (envelope < minEnv) minEnv = envelope;
         }
+
+        // -20·log10 is monotonic decreasing, so the block's peak gain reduction
+        // is the single conversion of the smallest envelope — one log10 for the
+        // whole block instead of one per oversampled sample, bit-identical result.
+        float maxGrDb = (minEnv < 1.0f) ? -20.0f * std::log10 (std::max (minEnv, 1.0e-6f))
+                                        : 0.0f;
 
         os->processSamplesDown (bbBlock);
         const float postGain = applyPostDownsampleSafetyTrim (buffer);

@@ -269,6 +269,8 @@ public:
         gateEnvMs    = 1.0e-12f;
         gainDb       = 0.0f;
         gainDbStage1 = 0.0f;
+        cachedGainDbForExp = 0.0f;   // matches gainDb=0 → cachedGainLin=1
+        cachedGainLin      = 1.0f;
         transBoostSamps = 0;
         prevBandOnset   = false;
         lastBiasDb   = 0.0f;
@@ -439,9 +441,11 @@ public:
                 {
                     envMs = envMsBefore;
                     gateEnvMs = gateEnvMsBefore;
+                    // envMs was moved back — refresh lufs from it. In the common
+                    // path envMs is untouched here, so detectorFrame.lufs (already
+                    // lufsFromMeanSquare(envMs)) stands and the recompute is skipped.
+                    lufs = lufsFromMeanSquare (envMs);
                 }
-
-                lufs = lufsFromMeanSquare (envMs);
                 const bool inSectionGap = updateDialogSectionState (dialogScoreFrame.speechFrac, lufs);
                 const float effTarget = updateEffectiveTarget (lufs, inSectionGap);
                 updateGainRide (lufs, effTarget, inSectionGap, dialogScoreFrame.centerGate);
@@ -510,7 +514,15 @@ private:
 
     float applyCurrentGain (float* const* io, int sampleIndex) noexcept
     {
-        const float gainLin = std::exp (kLn10Over20 * gainDb);
+        // Cache the dB→linear conversion: gainDb is bit-identical from sample
+        // to sample through every gate / section-gap / spectral-collapse freeze,
+        // so recompute the exp only when gainDb actually moves.
+        if (! juce::exactlyEqual (gainDb, cachedGainDbForExp))
+        {
+            cachedGainDbForExp = gainDb;
+            cachedGainLin      = std::exp (kLn10Over20 * gainDb);
+        }
+        const float gainLin = cachedGainLin;
         for (int ch = 0; ch < nch; ++ch)
         {
             const float x = sanitizeAudioSample (io[ch][sampleIndex]);
@@ -1574,6 +1586,8 @@ private:
     float rel2CoefFast {0};
     float gainDb     {0};
     float gainDbStage1 {0};  // first pole of the gainDb S-curve cascade
+    float cachedGainDbForExp {0}; // memo for exp(kLn10Over20·gainDb); 0 → 1.0f
+    float cachedGainLin      {1};
     // Adaptive transition ballistics: band-onset arms transBoostSamps to the
     // window length; updateGainRide decays it and lerps the cascade faster.
     int   transBoostSamps {0};
