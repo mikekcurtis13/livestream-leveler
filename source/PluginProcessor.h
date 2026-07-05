@@ -234,11 +234,13 @@ private:
     std::atomic<int>   seatLimit    { -1 };
     juce::String       cachedMachineId;
 
-    // Wall-clock moment this plugin instance was constructed. Used to
-    // gate the demo timer. juce::Time::currentTimeMillis() is a fast
-    // gettimeofday() on macOS so we can re-read it per audio block
-    // without measurable cost.
-    juce::int64 instanceStartMs { 0 };
+    // Monotonic-counter reading (getMillisecondCounterHiRes, ms) at the moment
+    // this instance was constructed. Used to gate the demo timer. MUST be
+    // monotonic, not wall-clock: an NTP/RTC correction mid-audition (common
+    // right after boot or wake) would otherwise expire the demo early — or, if
+    // it steps backward, extend it past 30 min. The hi-res counter is a cheap
+    // read so it can still be sampled per audio block without measurable cost.
+    double instanceStartMs { 0.0 };
 
     // Read on the audio thread when audio passthrough is needed (rare); read
     // on the message thread by the editor for the header welcome line.

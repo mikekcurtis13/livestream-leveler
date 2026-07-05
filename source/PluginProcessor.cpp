@@ -135,7 +135,7 @@ LivestreamLevelerProcessor::LivestreamLevelerProcessor()
         .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "params", createLayout())
 {
-    instanceStartMs = juce::Time::currentTimeMillis();
+    instanceStartMs = juce::Time::getMillisecondCounterHiRes();
     refreshBetaExpiration();
 
     cachedMachineId = mkc::activation::getMachineId();
@@ -240,14 +240,14 @@ juce::String LivestreamLevelerProcessor::getTesterName() const
 
 juce::int64 LivestreamLevelerProcessor::getDemoRemainingMs() const noexcept
 {
-    const auto elapsed = juce::Time::currentTimeMillis() - instanceStartMs;
-    if (elapsed >= kDemoDurationMs) return 0;
-    return kDemoDurationMs - elapsed;
+    const auto elapsed = juce::Time::getMillisecondCounterHiRes() - instanceStartMs;
+    if (elapsed >= (double) kDemoDurationMs) return 0;
+    return (juce::int64) ((double) kDemoDurationMs - elapsed);
 }
 
 bool LivestreamLevelerProcessor::isDemoExpired() const noexcept
 {
-    return (juce::Time::currentTimeMillis() - instanceStartMs) >= kDemoDurationMs;
+    return (juce::Time::getMillisecondCounterHiRes() - instanceStartMs) >= (double) kDemoDurationMs;
 }
 
 juce::File LivestreamLevelerProcessor::getActivationTokenFile()
