@@ -206,7 +206,13 @@ LivestreamLevelerProcessor::LivestreamLevelerProcessor()
             [this] (bool on)
             {
                 if (auto* p = apvts.getParameter ("bypass"))
+                {
+                    // Gesture-bracket so touch/latch automation registers the
+                    // Companion bypass toggle instead of reverting it.
+                    p->beginChangeGesture();
                     p->setValueNotifyingHost (on ? 1.0f : 0.0f);
+                    p->endChangeGesture();
+                }
             });
     }
    #endif
@@ -984,8 +990,9 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     if (std::abs (outTrim) > 1.0e-6f)
         buffer.applyGain (std::exp (ln10over20 * outTrim));
 
-    // True-peak brickwall.
-    sanitizeUnsafeSamples (buffer, numSamples);
+    // True-peak brickwall. The limiter's own sanitizeBuffer() (its first
+    // statement) is the input-contract guard for this stage over the same
+    // samples, so a separate pass here is pure redundant buffer traffic.
     const float limGr = limiter.process (buffer);
     limiterGrDb.store (limGr, std::memory_order_relaxed);
 
@@ -998,20 +1005,32 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
             : 0.001f;
         const float wetTarget = isBypassed ? 0.0f : 1.0f;
 
-        for (int n = 0; n < numSamples; ++n)
+        if (juce::exactlyEqual (bypassRamp, wetTarget))
         {
-            const float delta = wetTarget - bypassRamp;
-            if      (delta >  bypassRampStep) bypassRamp += bypassRampStep;
-            else if (delta < -bypassRampStep) bypassRamp -= bypassRampStep;
-            else                              bypassRamp  = wetTarget;
-
-            const float w = bypassRamp;
-            const float d = 1.0f - w;
-            for (int ch = 0; ch < 2; ++ch)
+            // Ramp already landed on its target (>99% of runtime) — skip the
+            // per-sample mix. Fully active (wet==1) leaves the wet buffer as-is;
+            // fully bypassed (wet==0) collapses to the latency-matched dry copy.
+            if (juce::exactlyEqual (wetTarget, 0.0f))
+                for (int ch = 0; ch < 2; ++ch)
+                    buffer.copyFrom (ch, 0, dryScratch, ch, 0, numSamples);
+        }
+        else
+        {
+            for (int n = 0; n < numSamples; ++n)
             {
-                const float wet = buffer.getReadPointer (ch)[n];
-                const float dry = dryScratch.getReadPointer (ch)[n];
-                buffer.getWritePointer (ch)[n] = wet * w + dry * d;
+                const float delta = wetTarget - bypassRamp;
+                if      (delta >  bypassRampStep) bypassRamp += bypassRampStep;
+                else if (delta < -bypassRampStep) bypassRamp -= bypassRampStep;
+                else                              bypassRamp  = wetTarget;
+
+                const float w = bypassRamp;
+                const float d = 1.0f - w;
+                for (int ch = 0; ch < 2; ++ch)
+                {
+                    const float wet = buffer.getReadPointer (ch)[n];
+                    const float dry = dryScratch.getReadPointer (ch)[n];
+                    buffer.getWritePointer (ch)[n] = wet * w + dry * d;
+                }
             }
         }
     }

@@ -228,10 +228,31 @@ void OscBridge::oscMessageReceived (const juce::OSCMessage& message)
             if (auto* p = apvts.getParameter (kKnobs[i].paramId))
             {
                 const float norm = p->getNormalisableRange().convertTo0to1 (*value);
+                // Bracket the write in a change gesture so touch/latch automation
+                // hosts (Logic AU touch, Cubase/Nuendo VST3 write, Live) register
+                // the parameter as touched and let the Companion move win over an
+                // existing lane instead of ignoring or instantly reverting it.
+                p->beginChangeGesture();
                 p->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, norm));
+                p->endChangeGesture();
             }
             return;
         }
+    }
+}
+
+void OscBridge::oscBundleReceived (const juce::OSCBundle& bundle)
+{
+    // TouchOSC (and several OSC libraries in timed/batched send modes) wrap
+    // every send in a #bundle. JUCE hands plain listeners the bundle whole and
+    // does NOT unpack it, so recurse into each element and route messages
+    // through the same path a bare message would take.
+    for (const auto& element : bundle)
+    {
+        if (element.isMessage())
+            oscMessageReceived (element.getMessage());
+        else if (element.isBundle())
+            oscBundleReceived (element.getBundle());
     }
 }
 

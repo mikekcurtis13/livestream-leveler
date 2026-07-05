@@ -62,6 +62,7 @@ public:
 private:
     void timerCallback() override;
     void oscMessageReceived (const juce::OSCMessage& message) override;
+    void oscBundleReceived  (const juce::OSCBundle&  bundle)  override;
 
     // Loopback-bound listen socket. Declared BEFORE the receiver: the
     // receiver's reader thread uses the socket non-owned until
