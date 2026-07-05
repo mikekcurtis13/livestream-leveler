@@ -216,23 +216,88 @@ say "Building component .pkg files..."
 rm -rf "$COMPONENTS_DIR"
 mkdir -p "$COMPONENTS_DIR"
 
-pkgbuild --component       "$AU_BUNDLE" \
-         --install-location "/Library/Audio/Plug-Ins/Components" \
-         --identifier       "$BUNDLE_ID.au" \
-         --version          "$VERSION" \
-         "$COMPONENTS_DIR/au.pkg"
+PKG_WORK="$DIST_DIR/pkg-work"
+rm -rf "$PKG_WORK"
+mkdir -p "$PKG_WORK"
 
-pkgbuild --component       "$VST3_BUNDLE" \
-         --install-location "/Library/Audio/Plug-Ins/VST3" \
-         --identifier       "$BUNDLE_ID.vst3" \
-         --version          "$VERSION" \
-         "$COMPONENTS_DIR/vst3.pkg"
+LEGACY_NAME="Stream Leveler"   # bundle name shipped through v0.7.3 (pre-rename)
 
-pkgbuild --component       "$APP_BUNDLE" \
-         --install-location "/Applications" \
-         --identifier       "$BUNDLE_ID.standalone" \
-         --version          "$VERSION" \
-         "$COMPONENTS_DIR/standalone.pkg"
+# Build one component .pkg with:
+#   • a non-relocatable / non-version-checked component plist, so the install
+#     always lands at --install-location (never follows a Spotlight-indexed
+#     stray copy of the same bundle id) and a DOWNGRADE actually installs
+#     instead of silently no-opping while the UI still says "successful" — the
+#     latter breaks beta bisects that reinstall an older build. pkgbuild only
+#     honours --component-plist on a --root build, so the bundle is staged into
+#     a clean payload root of its own.
+#   • a preinstall that removes the pre-rename "Stream Leveler" bundle, so an
+#     upgrade from ≤ v0.7.3 can't leave two bundles registering the same AU
+#     manufacturer/subtype and CFBundleIdentifier (mirrors the Windows
+#     installer's [InstallDelete]).
+# args: <bundle> <install-loc> <identifier> <bundle-basename> <legacy-abs-path> <out.pkg>
+build_component_pkg() {
+    local bundle="$1" install_loc="$2" identifier="$3" base="$4" legacy="$5" out="$6"
+    local stem; stem="$(basename "$out" .pkg)"
+    local root="$PKG_WORK/root-$stem"
+    local plist="$PKG_WORK/$stem-component.plist"
+    local scripts="$PKG_WORK/scripts-$stem"
+
+    mkdir -p "$root" "$scripts"
+    cp -R "$bundle" "$root/"
+
+    cat > "$plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<array>
+	<dict>
+		<key>BundleHasStrictIdentifier</key>
+		<true/>
+		<key>BundleIsRelocatable</key>
+		<false/>
+		<key>BundleIsVersionChecked</key>
+		<false/>
+		<key>BundleOverwriteAction</key>
+		<string>upgrade</string>
+		<key>RootRelativeBundlePath</key>
+		<string>$base</string>
+	</dict>
+</array>
+</plist>
+PLIST
+
+    cat > "$scripts/preinstall" <<SCRIPT
+#!/bin/sh
+# Remove the pre-rename "$LEGACY_NAME" bundle (shipped through v0.7.3). macOS pkg
+# upgrades never delete files at old paths, so without this the legacy bundle
+# lingers beside the renamed one and both register the same plugin codes. \$3 is
+# the target volume the installer is writing to.
+VOL="\${3:-/}"
+rm -rf "\${VOL%/}$legacy"
+exit 0
+SCRIPT
+    chmod +x "$scripts/preinstall"
+
+    pkgbuild --root             "$root" \
+             --component-plist  "$plist" \
+             --scripts          "$scripts" \
+             --install-location "$install_loc" \
+             --identifier       "$identifier" \
+             --version          "$VERSION" \
+             "$out"
+}
+
+build_component_pkg "$AU_BUNDLE"   "/Library/Audio/Plug-Ins/Components" "$BUNDLE_ID.au" \
+    "$PRODUCT_NAME.component" "/Library/Audio/Plug-Ins/Components/$LEGACY_NAME.component" \
+    "$COMPONENTS_DIR/au.pkg"
+
+build_component_pkg "$VST3_BUNDLE" "/Library/Audio/Plug-Ins/VST3" "$BUNDLE_ID.vst3" \
+    "$PRODUCT_NAME.vst3" "/Library/Audio/Plug-Ins/VST3/$LEGACY_NAME.vst3" \
+    "$COMPONENTS_DIR/vst3.pkg"
+
+build_component_pkg "$APP_BUNDLE"  "/Applications" "$BUNDLE_ID.standalone" \
+    "$PRODUCT_NAME.app" "/Applications/$LEGACY_NAME.app" \
+    "$COMPONENTS_DIR/standalone.pkg"
 
 # ── Distribution .pkg (productbuild combines components + adds GUI) ───────
 say "Building distribution .pkg..."

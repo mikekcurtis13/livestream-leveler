@@ -27,6 +27,12 @@ jobs:
           $cmake = Get-Content CMakeLists.txt -Raw
           if ($cmake -match 'project\(StreamLeveler VERSION ([\d\.]+)') {
             $v = $matches[1]
+            # On a tag push the git tag drives the release while the CMake
+            # version drives every asset filename — they must agree or the
+            # release ships assets labeled with a different version.
+            if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$v") {
+              throw "Tag $env:GITHUB_REF_NAME does not match CMakeLists version v$v"
+            }
             "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
             Write-Host "Version: $v"
           } else {

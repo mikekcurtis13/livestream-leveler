@@ -30,6 +30,13 @@ jobs:
         run: |
           v=$(grep -E '^project\(StreamLeveler VERSION' CMakeLists.txt | sed -E 's/.*VERSION ([0-9.]+).*/\1/')
           if [ -z "$v" ]; then echo "Could not parse version from CMakeLists.txt"; exit 1; fi
+          # On a tag push the git tag drives the release name and download URLs
+          # while the CMake version drives every asset filename and the binary's
+          # self-reported version. They must agree, or the release ships assets
+          # labeled with a different version than the release itself.
+          if [ "${GITHUB_REF_TYPE:-}" = "tag" ] && [ "${GITHUB_REF_NAME}" != "v$v" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match CMakeLists version v$v"; exit 1
+          fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "Version: $v"
 
@@ -122,12 +129,21 @@ jobs:
           NOTARY_PROFILE:          stream-leveler-notary
         run: ./scripts/package-mac.sh
 
-      - name: Verify the .pkg exists
+      - name: Verify the .pkg is present, signed, notarized, and stapled
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
           pkg="dist/LivestreamLeveler-${{ steps.version.outputs.version }}.pkg"
           if [ ! -f "$pkg" ]; then echo "Expected installer not found: $pkg"; ls -la dist || true; exit 1; fi
           shasum -a 256 "$pkg"
+          # package-mac.sh keeps ad-hoc/unsigned fallbacks for LOCAL builds and
+          # only warns (exit 0) when the Developer ID secrets are empty — which
+          # they have been before (CERT_P12_BASE64/RELEASES_REPO_TOKEN since
+          # v0.9.1). A tag build must never publish a Gatekeeper-blocked pkg, so
+          # gate on the artifact itself: any of these failing fails the job
+          # before the publish step.
+          pkgutil --check-signature "$pkg"
+          spctl -a -vvv -t install "$pkg"
+          xcrun stapler validate "$pkg"
 
       - name: Publish to public download repo
         if: startsWith(github.ref, 'refs/tags/v')

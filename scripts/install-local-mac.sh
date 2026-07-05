@@ -126,6 +126,26 @@ if [[ "$INSTALL_STANDALONE" == "1" ]]; then
     verify_bundle "$APP_BUNDLE" "$APP_DEST" "Standalone"
 fi
 
+# The release .pkg installs the SAME bundle id to the system /Library. If a copy
+# is there, DAWs scan both folders and which binary loads is host-dependent — the
+# ~/Library build just verified above can be silently shadowed by an older
+# /Library one, so a debugging session gets spent auditioning the wrong build.
+check_system_shadow() {
+    local sys="$1" label="$2"
+    [[ -e "$sys" ]] || return 0
+    local ver="unknown"
+    if [[ -f "$sys/Contents/Info.plist" ]]; then
+        ver="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' \
+                 "$sys/Contents/Info.plist" 2>/dev/null || echo unknown)"
+    fi
+    warn "SYSTEM $label copy shadows this install: $sys (version $ver)"
+    warn "  DAWs may load it instead of the ~/Library build just installed."
+    warn "  Remove it with:  sudo rm -rf \"$sys\""
+}
+
+check_system_shadow "/Library/Audio/Plug-Ins/Components/$PRODUCT_NAME.component" "AU"
+check_system_shadow "/Library/Audio/Plug-Ins/VST3/$PRODUCT_NAME.vst3" "VST3"
+
 if pgrep -x "REAPER" >/dev/null 2>&1 || pgrep -x "Logic Pro" >/dev/null 2>&1; then
     warn "A DAW appears to be running. Quit/reopen or rescan plugins before judging this build."
 else

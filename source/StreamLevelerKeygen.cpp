@@ -77,6 +77,19 @@ int main (int argc, char** argv)
     }
 
     // --paid path
+
+    // MKCL-<SLUG>-<NONCE>-<SIG> is split on dashes at validation time, so a
+    // nonce carrying any character outside A–Z0–9 (e.g. a date-style "2024-01")
+    // shifts the field boundaries: the plugin parses a truncated nonce and a
+    // dash-prefixed signature, and verification always fails. Reject it here
+    // rather than print a well-formed-looking key that can never activate.
+    if (nonce.isEmpty() || ! nonce.containsOnly ("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"))
+    {
+        std::cerr << "error: --nonce must be non-empty and contain only A-Z and 0-9 (got \""
+                  << nonce << "\")\n";
+        return 2;
+    }
+
     if (privateFile == juce::File())
         privateFile = defaultPrivate;
 
