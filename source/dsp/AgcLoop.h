@@ -46,6 +46,21 @@ class AgcLoop
         return coef * current + (1.0f - coef) * target;
     }
 
+    // EMA step parameterized by (1−coef) instead of coef. For multi-second time
+    // constants at high sample rates, coef sits so close to 1.0 that float can't
+    // resolve it — at 384 kHz timeCoef(·,30) and timeCoef(·,45) round to the
+    // SAME float, collapsing distinct dwell times. (1−coef) is ~1e-7 there and
+    // keeps full float precision. Algebraically identical to smoothToward.
+    static float smoothTowardOM (float current, float oneMinusCoef, float target) noexcept
+    {
+        return current + oneMinusCoef * (target - current);
+    }
+
+    static float oneMinusTimeCoef (double sampleRate, double seconds) noexcept
+    {
+        return (float) (1.0 - std::exp (-1.0 / (sampleRate * seconds)));
+    }
+
     static float lufsFromMeanSquare (float meanSquare) noexcept
     {
         return kLufsOffset + 10.0f * std::log10 (std::max (meanSquare, kMinMeanSquare));
@@ -225,7 +240,7 @@ public:
         // breathy prayer pause doesn't drag baseline down. Drives the v0.5
         // sparseness signal: sparseness = (baseline − current) gated by
         // HF-presence so music drops don't read as sparse intimate dialog.
-        baselineLufsCoef = timeCoef (sampleRate, 45.0);
+        baselineLufsOneMinusCoef = oneMinusTimeCoef (sampleRate, 45.0);
         // Slow smoother on subFrac so brief bass hits don't trip the
         // spectral-collapse freeze; a real lowpass effect lasts seconds.
         subFracSlowCoef = timeCoef (sampleRate, 1.5);
@@ -245,7 +260,7 @@ public:
         // frozen while the gate is active, so a quiet gap holds the last
         // music-context value rather than relaxing it. Used to scale the
         // engage-hold dwell so song drops don't trip DBIAS.
-        musicCtxCoef = timeCoef (sampleRate, 30.0);
+        musicCtxOneMinusCoef = oneMinusTimeCoef (sampleRate, 30.0);
 
         // Harmonicity gate (v0.8.5). hfEnvFast reuses the 20 ms speech-band
         // envelope coefficient; the consonant-burst crest follows it with an
@@ -556,7 +571,7 @@ private:
         // sparse" forever — that's intentional. Sparseness reflects
         // *recent* contrast, not absolute level.
         if (! inSectionGap && ! applauseCandidateActive && lufs > -50.0f)
-            baselineLufs = smoothToward (baselineLufs, baselineLufsCoef, lufs);
+            baselineLufs = smoothTowardOM (baselineLufs, baselineLufsOneMinusCoef, lufs);
 
         // Sparseness signal: how far below recent baseline the
         // current loudness sits, gated by HF-presence so music
@@ -931,7 +946,7 @@ private:
         // (above silence gate) AND mod sits at music levels (< 0.20).
         // EMA grows during music, decays during voice or silence.
         const bool looksLikeMusic = (! gated) && (modAvg < 0.20f);
-        musicCtx = smoothToward (musicCtx, musicCtxCoef, looksLikeMusic ? 1.0f : 0.0f);
+        musicCtx = smoothTowardOM (musicCtx, musicCtxOneMinusCoef, looksLikeMusic ? 1.0f : 0.0f);
 
         // Modulation hysteresis with context-scaled engage hold.
         // Engage threshold 0.35, release 0.28. Once mod crosses the
@@ -1527,7 +1542,7 @@ private:
     // a 5–10 s pad-only pause inside a prayer doesn't drag baseline down.
     // Initialised to a reasonable program loudness in reset() to avoid a
     // sparseness-spike on first load.
-    float baselineLufsCoef {0};
+    float baselineLufsOneMinusCoef {0};   // stores (1−coef); see smoothTowardOM
     float baselineLufs     {-23.0f};
     float lastSparseness   {0.0f};
 
@@ -1558,7 +1573,7 @@ private:
     // a longer dwell before engaging — so a song drop with solo vocal does
     // not flip DBIAS on for the few seconds before the band returns. After
     // sustained sermon (or silence), this decays and engagement is fast.
-    float musicCtxCoef {0};
+    float musicCtxOneMinusCoef {0};   // stores (1−coef); see smoothTowardOM
     float musicCtx     {0.0f};
     int   modAboveSamples {0};
     // Mod-cascade warmup (v0.9.1): blocks NEW modActive latching for ~1 s
