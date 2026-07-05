@@ -929,9 +929,11 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     overlay.onActivate = [this] (const juce::String& key)
     {
         overlay.setBusy (true);
-        // The completion may arrive from a worker via callAsync after this
-        // editor (and with it the processor) is gone — SafePointer guards
-        // the whole re-entry. Editor-alive implies processor-alive.
+        // This completion is UI ONLY. The processor commits the license itself
+        // (applyActivationResult), on the message thread and guarded by its own
+        // lifetime, before this runs — so closing the editor mid-activation no
+        // longer drops a successful, disk-persisted activation. The SafePointer
+        // guards the editor-side UI updates against a closed editor.
         juce::Component::SafePointer<LivestreamLevelerEditor> safe (this);
         proc.startActivation (key,
             [safe] (const LivestreamLevelerProcessor::ActivationResult& result)
@@ -944,7 +946,6 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
                     return;
                 }
                 safe->overlay.setBusy (false);
-                safe->proc.applyActivationResult (result);
                 safe->userInvokedActivation = false;
                 safe->syncOverlayState();
                 safe->repaint();
@@ -990,6 +991,14 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
 
 LivestreamLevelerEditor::~LivestreamLevelerEditor()
 {
+    // If the editor is torn down mid-drag (project/tab switch, host UI rebuild,
+    // window closed while the button is held), no mouseUp is synthesized — close
+    // any open TRGT gesture so the host isn't left with an unbalanced
+    // begin/endChangeGesture (a stuck touch/latch lane, and a jassert in debug).
+    if (activeDrag == Drag::Target)
+        if (auto* param = proc.apvts.getParameter ("target"))
+            param->endChangeGesture();
+
     setLookAndFeel (nullptr);
 }
 
