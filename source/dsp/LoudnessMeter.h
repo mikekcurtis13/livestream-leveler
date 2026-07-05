@@ -31,8 +31,9 @@ public:
 
         const int windowSamples = std::max (1, (int) std::round (sr * safeWindowSeconds));
         buffer.assign ((size_t) windowSamples, 0.0f);
-        writeIdx = 0;
-        sumSq    = 0.0;
+        writeIdx    = 0;
+        sumSq       = 0.0;
+        samplesSeen = 0;
         currentLufs.store (-100.0f, std::memory_order_relaxed);
     }
 
@@ -55,9 +56,13 @@ public:
             buffer[(size_t) writeIdx] = msSample;
             sumSq += msSample;
             writeIdx = (writeIdx + 1) % windowSamples;
+            if (samplesSeen < windowSamples) ++samplesSeen;
         }
 
-        const double mean = sumSq / (double) windowSamples;
+        // Divide by what has actually been written, not the full window, so the
+        // reading is correct from the first sample instead of biased quiet until
+        // the ring fills (~3 s for the short-term meter after every prepare).
+        const double mean = sumSq / (double) std::max (1, std::min (samplesSeen, windowSamples));
         const double lufs = -0.691 + 10.0 * std::log10 (std::max (mean, 1.0e-12));
         currentLufs.store ((float) lufs, std::memory_order_relaxed);
     }
@@ -80,9 +85,10 @@ public:
             buffer[(size_t) writeIdx] = msSample;
             sumSq += msSample;
             writeIdx = (writeIdx + 1) % windowSamples;
+            if (samplesSeen < windowSamples) ++samplesSeen;
         }
 
-        const double mean = sumSq / (double) windowSamples;
+        const double mean = sumSq / (double) std::max (1, std::min (samplesSeen, windowSamples));
         const double lufs = -0.691 + 10.0 * std::log10 (std::max (mean, 1.0e-12));
         currentLufs.store ((float) lufs, std::memory_order_relaxed);
     }
@@ -96,8 +102,9 @@ private:
     int    nch {2};
     KWeighting kw;
     std::vector<float> buffer;
-    int    writeIdx {0};
-    double sumSq    {0.0};
+    int    writeIdx    {0};
+    int    samplesSeen {0};   // ramps to windowSamples so a half-filled ring isn't divided by the full window
+    double sumSq       {0.0};
     std::atomic<float> currentLufs {-100.0f};
 };
 
@@ -115,7 +122,23 @@ class IntegratedLoudnessMeter
 public:
     void prepare (double sampleRate, int numChannels)
     {
-        sampleRateHz = sanitizeSampleRate (sampleRate);
+        const double newRate = sanitizeSampleRate (sampleRate);
+
+        // Preserve the accumulated integration across a re-prepare (device
+        // restart, buffer-size change): the 0.1 LU histogram is sample-rate
+        // independent, and the contract is "integrated loudness since
+        // instantiation or the last reset" — only requestReset() clears it.
+        // prepareToPlay() must not silently zero a 2-hour service reading just
+        // because the interface restarted. Rescale the elapsed-sample count by
+        // the rate ratio so wall-clock elapsed stays correct across a genuine
+        // rate change; rebuild only the rate-dependent window/hop (the in-flight
+        // <=400 ms block is dropped, which is negligible). On first prepare the
+        // preserved values are already the cleared defaults.
+        if (sampleRateHz > 0.0)
+            samplesSinceReset = (std::int64_t) std::llround (
+                (double) samplesSinceReset * (newRate / sampleRateHz));
+
+        sampleRateHz = newRate;
         nch = std::clamp (numChannels, 0, 64);
         kw.prepare (sampleRateHz, nch);
 
@@ -126,10 +149,9 @@ public:
         samplesSeen = 0;
         hopSamples  = std::max (1, (int) std::round (sampleRateHz * 0.1));
         hopCounter  = 0;
-        samplesSinceReset = 0;
-        clearHistogram();
-        integratedLufs.store (-100.0f, std::memory_order_relaxed);
-        elapsedSeconds.store (0, std::memory_order_relaxed);
+        // binCount / binPower / integratedLufs preserved — cleared only on reset.
+        elapsedSeconds.store ((int) (samplesSinceReset / (std::int64_t) sampleRateHz),
+                              std::memory_order_relaxed);
     }
 
     void process (const float* const* in, int numSamples) noexcept
