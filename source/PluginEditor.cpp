@@ -978,6 +978,11 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     overlay.setBounds (0, 0, kWinW, kWinH);
     overlay.toFront (false);
 
+    // Device-removed cover: added invisible, shown + brought to front by the
+    // timer when the standalone lock reports the pinned device gone.
+    addChildComponent (deviceRemovedOverlay);
+    deviceRemovedOverlay.setBounds (0, 0, kWinW, kWinH);
+
     // setSize() at the top of the ctor fires resized() before any of
     // the late-constructed children (overlay, activatePillBtn, etc)
     // existed — re-run it now so they get real bounds.
@@ -2013,32 +2018,30 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
         }
     }
 
-    // Standalone I/O lock: when the operator's pinned audio device has been
-    // removed, the leveler holds silent rather than following a fallback — cover
-    // the surface with a SOLID (fully opaque) red field so none of the live UI
-    // bleeds through, and centre a clean two-line message on it. Flat fill + text
-    // (no gradient/glow), painted last so it sits over everything. deviceLock is
-    // null in plugin builds, so audioDeviceRemoved never latches true when hosted.
-    if (audioDeviceRemoved)
-    {
-        auto b = getLocalBounds();
-        g.setColour (juce::Colour::fromRGB (0x86, 0x14, 0x16));
-        g.fillRect (b);
+}
 
-        const auto centre = b.getCentre();
+// Standalone I/O lock cover — painted by the child overlay component so it sits
+// ABOVE the knobs/buttons (which JUCE paints after the parent). Solid opaque red
+// so nothing bleeds through; flat fill + centred text (no gradient/glow).
+void LivestreamLevelerEditor::DeviceRemovedOverlay::paint (juce::Graphics& g)
+{
+    auto b = getLocalBounds();
+    g.setColour (juce::Colour::fromRGB (0x86, 0x14, 0x16));
+    g.fillRect (b);
 
-        g.setColour (juce::Colours::white);
-        g.setFont (sansFontMedium (25.0f));
-        g.drawText ("The audio device has been removed.",
-                    juce::Rectangle<int> (b.getWidth(), 34).withCentre (centre.translated (0, -15)),
-                    juce::Justification::centred, false);
+    const auto centre = b.getCentre();
 
-        g.setColour (juce::Colours::white.withAlpha (0.65f));
-        g.setFont (sansFontMedium (14.0f));
-        g.drawText ("Audio resumes automatically when it returns.",
-                    juce::Rectangle<int> (b.getWidth(), 22).withCentre (centre.translated (0, 18)),
-                    juce::Justification::centred, false);
-    }
+    g.setColour (juce::Colours::white);
+    g.setFont (sansFontMedium (25.0f));
+    g.drawText ("The audio device has been removed.",
+                juce::Rectangle<int> (b.getWidth(), 34).withCentre (centre.translated (0, -15)),
+                juce::Justification::centred, false);
+
+    g.setColour (juce::Colours::white.withAlpha (0.65f));
+    g.setFont (sansFontMedium (14.0f));
+    g.drawText ("Audio resumes automatically when it returns.",
+                juce::Rectangle<int> (b.getWidth(), 22).withCentre (centre.translated (0, 18)),
+                juce::Justification::centred, false);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2161,6 +2164,7 @@ void LivestreamLevelerEditor::resized()
 
     // Overlay (licensing gate) covers the whole window.
     overlay.setBounds (0, 0, getWidth(), getHeight());
+    deviceRemovedOverlay.setBounds (0, 0, getWidth(), getHeight());
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2358,7 +2362,9 @@ void LivestreamLevelerEditor::timerCallback()
         if (removed != audioDeviceRemoved)
         {
             audioDeviceRemoved = removed;
-            repaint();
+            deviceRemovedOverlay.setVisible (removed);
+            if (removed)
+                deviceRemovedOverlay.toFront (false);
         }
     }
 

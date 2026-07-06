@@ -34,9 +34,19 @@ private:
     // can't silently reroute the leveler onto the system default device.
     // Null in plugin builds — there is no standalone holder when hosted.
     std::unique_ptr<StandaloneDeviceLock> deviceLock;
-    // Mirrors deviceLock->isDeviceRemoved(), polled in timerCallback; drives the
-    // red "device removed" overlay in paint(). Always false in plugin builds.
+    // Mirrors deviceLock->isDeviceRemoved(), polled in timerCallback. Always
+    // false in plugin builds.
     bool audioDeviceRemoved { false };
+
+    // The red "device removed" cover. It is a real top-most child component (not
+    // drawn in paint()) because JUCE paints child components AFTER the parent,
+    // so a paint()-drawn fill sits BELOW the knobs/buttons and they bleed
+    // through it. As a child brought toFront it covers everything.
+    struct DeviceRemovedOverlay : juce::Component
+    {
+        void paint (juce::Graphics&) override;
+    };
+    DeviceRemovedOverlay deviceRemovedOverlay;
 
     // v0.9: the visible surface is three knobs — Input Trim, Target
     // LUFS, Dialog Bias. Every other parameter still exists in the
