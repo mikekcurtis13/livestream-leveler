@@ -34,8 +34,11 @@ jobs:
           # while the CMake version drives every asset filename and the binary's
           # self-reported version. They must agree, or the release ships assets
           # labeled with a different version than the release itself.
-          if [ "${GITHUB_REF_TYPE:-}" = "tag" ] && [ "${GITHUB_REF_NAME}" != "v$v" ]; then
-            echo "::error::Tag ${GITHUB_REF_NAME} does not match CMakeLists version v$v"; exit 1
+          if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+            case "${GITHUB_REF_NAME}" in
+              "v$v"|"v$v-"*) : ;;   # v0.9.2 or a prerelease like v0.9.2-rc1
+              *) echo "::error::Tag ${GITHUB_REF_NAME} does not match CMakeLists version v$v"; exit 1 ;;
+            esac
           fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "Version: $v"
