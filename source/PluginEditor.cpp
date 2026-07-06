@@ -2014,25 +2014,30 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
     }
 
     // Standalone I/O lock: when the operator's pinned audio device has been
-    // removed, the leveler holds silent rather than following a fallback — wash
-    // the surface red and say so. Flat fill + text (no gradient/glow), painted
-    // last so it sits over everything. deviceLock is null in plugin builds, so
-    // audioDeviceRemoved never latches true when hosted.
+    // removed, the leveler holds silent rather than following a fallback — cover
+    // the surface with a SOLID (fully opaque) red field so none of the live UI
+    // bleeds through, and centre a clean two-line message on it. Flat fill + text
+    // (no gradient/glow), painted last so it sits over everything. deviceLock is
+    // null in plugin builds, so audioDeviceRemoved never latches true when hosted.
     if (audioDeviceRemoved)
     {
         auto b = getLocalBounds();
-        g.setColour (juce::Colour::fromRGB (0x8a, 0x12, 0x12).withAlpha (0.92f));
+        g.setColour (juce::Colour::fromRGB (0x86, 0x14, 0x16));
         g.fillRect (b);
 
-        g.setColour (juce::Colours::white);
-        g.setFont (sansFontMedium (22.0f));
-        g.drawText ("The audio device has been removed.",
-                    b.withTrimmedBottom (28), juce::Justification::centred, true);
+        const auto centre = b.getCentre();
 
-        g.setColour (juce::Colours::white.withAlpha (0.72f));
-        g.setFont (sansFontMedium (13.0f));
+        g.setColour (juce::Colours::white);
+        g.setFont (sansFontMedium (25.0f));
+        g.drawText ("The audio device has been removed.",
+                    juce::Rectangle<int> (b.getWidth(), 34).withCentre (centre.translated (0, -15)),
+                    juce::Justification::centred, false);
+
+        g.setColour (juce::Colours::white.withAlpha (0.65f));
+        g.setFont (sansFontMedium (14.0f));
         g.drawText ("Audio resumes automatically when it returns.",
-                    b.withTrimmedTop (b.getHeight() / 2 + 16), juce::Justification::centredTop, true);
+                    juce::Rectangle<int> (b.getWidth(), 22).withCentre (centre.translated (0, 18)),
+                    juce::Justification::centred, false);
     }
 }
 
