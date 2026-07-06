@@ -147,6 +147,9 @@ jobs:
           pkgutil --check-signature "$pkg"
           spctl -a -vvv -t install "$pkg"
           xcrun stapler validate "$pkg"
+          # Stable-named copy so the license page can link a fixed
+          # /releases/latest/download/ URL that never needs updating per release.
+          cp "$pkg" "dist/LivestreamLeveler-macOS.pkg"
 
       - name: Publish to public download repo
         if: startsWith(github.ref, 'refs/tags/v')
@@ -161,7 +164,11 @@ jobs:
           tag_name: ${{ github.ref_name }}
           name: Livestream Leveler ${{ github.ref_name }}
           body: "Livestream Leveler ${{ github.ref_name }} — macOS and Windows installers."
-          files: dist/LivestreamLeveler-${{ steps.version.outputs.version }}.pkg
+          files: |
+            dist/LivestreamLeveler-${{ steps.version.outputs.version }}.pkg
+            dist/LivestreamLeveler-macOS.pkg
           draft: false
-          prerelease: true
+          # rc/beta tags (v1.0.0-rc1) stay prereleases; a plain vX.Y.Z tag ships as
+          # the "latest" release so /releases/latest/download/ resolves for buyers.
+          prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: false
