@@ -7,6 +7,8 @@
 #include "BetaOverlay.h"
 #include "PluginProcessor.h"
 
+class StandaloneDeviceLock;
+
 class LivestreamLevelerEditor final : public juce::AudioProcessorEditor,
                                    private juce::Timer
 {
@@ -27,6 +29,14 @@ private:
     LivestreamLevelerProcessor& proc;
     std::unique_ptr<juce::LookAndFeel> brandLnF;
     juce::Image logoImage;
+
+    // Standalone only: pins the operator's chosen audio I/O so a hot-plug
+    // can't silently reroute the leveler onto the system default device.
+    // Null in plugin builds — there is no standalone holder when hosted.
+    std::unique_ptr<StandaloneDeviceLock> deviceLock;
+    // Mirrors deviceLock->isDeviceRemoved(), polled in timerCallback; drives the
+    // red "device removed" overlay in paint(). Always false in plugin builds.
+    bool audioDeviceRemoved { false };
 
     // v0.9: the visible surface is three knobs — Input Trim, Target
     // LUFS, Dialog Bias. Every other parameter still exists in the

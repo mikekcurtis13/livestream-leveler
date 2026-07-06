@@ -6,6 +6,7 @@
 #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
 
 #include "BetaConfig.h"
+#include "StandaloneDeviceLock.h"
 
 #include <cmath>
 
@@ -987,6 +988,18 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     // 30 Hz tick runs on every other callback — see the two-clock note
     // at the top of timerCallback().
     startTimerHz (60);
+
+    // Standalone only: pin the operator's chosen I/O. A USB interface
+    // re-enumerating, or Dante Virtual Soundcard starting because QLab or
+    // Smaart opened, makes CoreAudio drop the device from the list; stock
+    // JUCE then falls back to the system default and the leveler silently
+    // moves onto the wrong interface. The lock holds the chosen device,
+    // going briefly silent and re-acquiring it rather than following the
+    // default. getInstance() is null when hosted, so this is a no-op in
+    // the VST3/AU builds.
+    if (proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone)
+        if (auto* holder = juce::StandalonePluginHolder::getInstance())
+            deviceLock = std::make_unique<StandaloneDeviceLock> (holder->deviceManager);
 }
 
 LivestreamLevelerEditor::~LivestreamLevelerEditor()
@@ -1999,6 +2012,28 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
                         juce::Justification::bottomRight);
         }
     }
+
+    // Standalone I/O lock: when the operator's pinned audio device has been
+    // removed, the leveler holds silent rather than following a fallback — wash
+    // the surface red and say so. Flat fill + text (no gradient/glow), painted
+    // last so it sits over everything. deviceLock is null in plugin builds, so
+    // audioDeviceRemoved never latches true when hosted.
+    if (audioDeviceRemoved)
+    {
+        auto b = getLocalBounds();
+        g.setColour (juce::Colour::fromRGB (0x8a, 0x12, 0x12).withAlpha (0.92f));
+        g.fillRect (b);
+
+        g.setColour (juce::Colours::white);
+        g.setFont (sansFontMedium (22.0f));
+        g.drawText ("The audio device has been removed.",
+                    b.withTrimmedBottom (28), juce::Justification::centred, true);
+
+        g.setColour (juce::Colours::white.withAlpha (0.72f));
+        g.setFont (sansFontMedium (13.0f));
+        g.drawText ("Audio resumes automatically when it returns.",
+                    b.withTrimmedTop (b.getHeight() / 2 + 16), juce::Justification::centredTop, true);
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2309,6 +2344,18 @@ void LivestreamLevelerEditor::timerCallback()
     // untouched.
     meterDataTick = ! meterDataTick;
     const bool dataTick = meterDataTick;
+
+    // Standalone I/O lock — reflect a removed pinned device as the red overlay.
+    // deviceLock is only constructed in the standalone build; null when hosted.
+    if (deviceLock != nullptr)
+    {
+        const bool removed = deviceLock->isDeviceRemoved();
+        if (removed != audioDeviceRemoved)
+        {
+            audioDeviceRemoved = removed;
+            repaint();
+        }
+    }
 
     // Real elapsed time for the display ballistics — robust against
     // timer jitter and hosts that throttle background editors.
