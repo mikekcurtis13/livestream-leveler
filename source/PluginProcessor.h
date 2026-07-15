@@ -96,7 +96,26 @@ public:
         int          seatCount   { -1 };   // -1 = not applicable (e.g. SLVL- key)
         int          seatLimit   { -1 };   // -1 = unlimited (MKCL- with seatLimit=0) or not applicable
         bool         withinLimit { true };
+        // Verified ACTV- token from the server (set only when ok). Carried
+        // here so the persistence stage doesn't re-touch the raw JSON.
+        juce::String activationToken;
     };
+
+    // Pure parse + validation stage of the /activate response, factored
+    // out of performNetworkActivation so tests can drive it with hostile
+    // bodies (malformed JSON, HTML error pages, forged tokens, absurd
+    // seat values). statusCode/responseBody come from the size-capped
+    // network read; localSlug/localNonce/machineId are what the returned
+    // token must verify against. Never exposes the raw body to the user.
+    static ActivationResult parseActivationResponse (int statusCode,
+                                                     const juce::String& responseBody,
+                                                     const juce::String& localSlug,
+                                                     const juce::String& localNonce,
+                                                     const juce::String& machineId);
+
+    // Range/type guard for a seat field from the (untrusted) server JSON:
+    // finite number in [0, 10000] or the fallback.
+    static int sanitizeSeatField (const juce::var& value, int fallback) noexcept;
     // Async activation (v0.9.1). The old blocking tryActivate() did network
     // I/O on the message thread, freezing the host UI, every plugin editor,
     // and the OSC bridge for 10-20 s when the activation server was slow or

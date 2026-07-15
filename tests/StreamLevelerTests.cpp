@@ -526,6 +526,70 @@ namespace
             CHECK (mkc::activation::matchesThisMachine (legacyId));
     }
 
+    // parseActivationResponse is the pure stage between the size-capped
+    // network read and the license-file writes. Feed it what a hostile or
+    // broken network actually produces: proxy HTML, truncated JSON,
+    // server rejections, forged tokens, absurd seat values.
+    void testActivationResponseParsing()
+    {
+        using Proc = LivestreamLevelerProcessor;
+        const juce::String slug = "TESTER", nonce = "01", machine = "AABBCCDD";
+
+        // Non-2xx must produce a stable message that never echoes the body.
+        {
+            const auto r = Proc::parseActivationResponse (
+                503, "<html><body>Bad gateway</body></html>", slug, nonce, machine);
+            CHECK (! r.ok);
+            CHECK (r.errorMessage.contains ("503"));
+            CHECK (! r.errorMessage.containsIgnoreCase ("html"));
+            CHECK (! r.errorMessage.containsIgnoreCase ("gateway"));
+        }
+
+        // Non-JSON / truncated / wrong-shaped 200 bodies all fail closed.
+        CHECK (! Proc::parseActivationResponse (200, "<html>sign in</html>", slug, nonce, machine).ok);
+        CHECK (! Proc::parseActivationResponse (200, "{\"ok\":true,",         slug, nonce, machine).ok);
+        CHECK (! Proc::parseActivationResponse (200, "",                       slug, nonce, machine).ok);
+        CHECK (! Proc::parseActivationResponse (200, "42",                     slug, nonce, machine).ok);
+
+        // Server-side rejection: the short error string surfaces...
+        {
+            const auto r = Proc::parseActivationResponse (
+                200, "{\"ok\":false,\"error\":\"Seat limit reached\"}", slug, nonce, machine);
+            CHECK (! r.ok);
+            CHECK (r.errorMessage.contains ("Seat limit reached"));
+        }
+        // ...but an oversized one (someone else answering on that URL) is replaced.
+        {
+            juce::String longError;
+            for (int i = 0; i < 50; ++i) longError << "very long ";
+            const auto r = Proc::parseActivationResponse (
+                200, "{\"ok\":false,\"error\":\"" + longError + "\"}", slug, nonce, machine);
+            CHECK (! r.ok);
+            CHECK (! r.errorMessage.contains ("very long"));
+        }
+
+        // ok:true with a forged token fails verification even when the
+        // seat fields try to smuggle garbage through.
+        {
+            const auto r = Proc::parseActivationResponse (200,
+                "{\"ok\":true,\"activationToken\":\"ACTV-TESTER-01-AABBCCDD-Zm9yZ2Vk\","
+                "\"seatCount\":999999999,\"seatLimit\":-3,\"withinLimit\":\"yes\"}",
+                slug, nonce, machine);
+            CHECK (! r.ok);
+            CHECK (r.errorMessage.contains ("verification"));
+        }
+
+        // Seat-field sanitizer: finite numbers in [0, 10000] pass through,
+        // everything else falls back.
+        CHECK (Proc::sanitizeSeatField (juce::var (3),      -1) == 3);
+        CHECK (Proc::sanitizeSeatField (juce::var (0),      -1) == 0);
+        CHECK (Proc::sanitizeSeatField (juce::var (10000),  -1) == 10000);
+        CHECK (Proc::sanitizeSeatField (juce::var (10001),  -1) == -1);
+        CHECK (Proc::sanitizeSeatField (juce::var (-5),     -1) == -1);
+        CHECK (Proc::sanitizeSeatField (juce::var ("lots"), -1) == -1);
+        CHECK (Proc::sanitizeSeatField (juce::var(),        -1) == -1);
+    }
+
     void testKWeightingProducesFiniteOutput()
     {
         mkc::dsp::KWeighting kw;
@@ -3541,6 +3605,7 @@ int main()
 {
     testLegacyLicenseRoundTrip();
     testMachineIdHelpers();
+    testActivationResponseParsing();
     testKWeightingProducesFiniteOutput();
     testKWeightingRejectsInvalidSamples();
     testLoudnessMeterSanity();

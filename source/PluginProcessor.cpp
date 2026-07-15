@@ -485,17 +485,94 @@ LivestreamLevelerProcessor::performNetworkActivation (juce::String trimmedKey,
         return result;
     }
 
-    const int  statusCode   = stream.getStatusCode();
-    const auto responseBody = stream.readEntireStreamAsString();
+    const int statusCode = stream.getStatusCode();
+
+    // Size-capped read. The keyserver's response is <2 KB of JSON;
+    // anything past 64 KB is a proxy error page, a misconfigured
+    // endpoint, or something hostile — refuse rather than buffer it.
+    constexpr int kMaxResponseBytes = 64 * 1024;
+    juce::MemoryBlock bodyBlock;
+    stream.readIntoMemoryBlock (bodyBlock, kMaxResponseBytes + 1);
     worker.setActiveStream (nullptr);
 
     if (worker.threadShouldExit())
         return result;   // cancelled during read
 
+    if ((int) bodyBlock.getSize() > kMaxResponseBytes)
+    {
+        result.errorMessage = "Activation server returned an invalid response.";
+        return result;
+    }
+
+    const auto responseBody = juce::String::fromUTF8 (
+        static_cast<const char*> (bodyBlock.getData()), (int) bodyBlock.getSize());
+
+    result = parseActivationResponse (statusCode, responseBody,
+                                      localSlug, localNonce, machineId);
+    if (! result.ok)
+        return result;
+
+    // Persist everything we need to skip the network call next launch.
+    // File writes are fine off the message thread — the paths are static
+    // and nothing else writes them. Order matters: the startup path
+    // treats the KEY file as the licensed marker (and requires a valid
+    // token beside it), so the token is written first and the key last —
+    // a failure in between leaves no half-licensed state, and a stray
+    // token without a key is inert.
+    auto keyFile = getLicenseFile();
+    keyFile.getParentDirectory().createDirectory();
+    const auto tokenFile = getActivationTokenFile();
+
+    if (! tokenFile.replaceWithText (result.activationToken))
+    {
+        result = {};
+        result.errorMessage = "Couldn't write the activation file. Check disk space and permissions.";
+        return result;
+    }
+    if (! keyFile.replaceWithText (trimmedKey))
+    {
+        tokenFile.deleteFile();   // don't leave a token from a failed commit
+        result = {};
+        result.errorMessage = "Couldn't write the license file. Check disk space and permissions.";
+        return result;
+    }
+    // Best-effort seat snapshot — failure to write is non-fatal (the
+    // plugin still runs licensed; the header just won't show seat info
+    // on next launch). Format: "cnt|lim".
+    (void) getActivationSeatsFile().replaceWithText (
+        juce::String (result.seatCount) + "|" + juce::String (result.seatLimit));
+
+    return result;
+}
+
+int LivestreamLevelerProcessor::sanitizeSeatField (const juce::var& value, int fallback) noexcept
+{
+    if (value.isInt() || value.isInt64() || value.isDouble())
+    {
+        const double d = (double) value;
+        if (std::isfinite (d) && d >= 0.0 && d <= 10000.0)
+            return (int) d;
+    }
+    return fallback;
+}
+
+LivestreamLevelerProcessor::ActivationResult
+LivestreamLevelerProcessor::parseActivationResponse (int statusCode,
+                                                     const juce::String& responseBody,
+                                                     const juce::String& localSlug,
+                                                     const juce::String& localNonce,
+                                                     const juce::String& machineId)
+{
+    ActivationResult result;
+
     if (statusCode < 200 || statusCode >= 300)
     {
+        // Never echo the raw body — a proxy/CDN error page is HTML noise
+        // at best. The status code is enough for a support email.
         result.errorMessage = "Activation server returned an error ("
-                            + juce::String (statusCode) + "). " + responseBody;
+                            + juce::String (statusCode)
+                            + "). Try again in a minute; if it persists, email "
+                              "michael@producedbymkc.com.";
         return result;
     }
 
@@ -509,20 +586,22 @@ LivestreamLevelerProcessor::performNetworkActivation (juce::String trimmedKey,
 
     if (! obj->hasProperty ("ok") || ! (bool) obj->getProperty ("ok"))
     {
-        const auto error = obj->hasProperty ("error")
-            ? obj->getProperty ("error").toString()
-            : juce::String ("Unknown activation error.");
-        result.errorMessage = "Activation server response: "
-                            + error;
+        // Server-side rejection (bad key, revoked, ...). The error field
+        // is our own keyserver's stable copy, but cap it in case something
+        // else answered on that URL.
+        auto error = obj->getProperty ("error").toString();
+        if (error.isEmpty() || error.length() > 200)
+            error = "Unknown activation error.";
+        result.errorMessage = "Activation server response: " + error;
         return result;
     }
 
-    const auto returnedToken = obj->getProperty ("activationToken").toString();
-    const auto returnedSlug  = obj->getProperty ("slug").toString();
-    const auto returnedNonce = obj->getProperty ("nonce").toString();
-    const auto returnedSeatCount = (int) obj->getProperty ("seatCount");
-    const auto returnedSeatLimit = (int) obj->getProperty ("seatLimit");
-    const auto returnedWithinLimit = (bool) obj->getProperty ("withinLimit");
+    const auto returnedToken       = obj->getProperty ("activationToken").toString();
+    const auto returnedSeatCount   = sanitizeSeatField (obj->getProperty ("seatCount"), -1);
+    const auto returnedSeatLimit   = sanitizeSeatField (obj->getProperty ("seatLimit"), -1);
+    const auto returnedWithinLimit = obj->getProperty ("withinLimit").isBool()
+                                       ? (bool) obj->getProperty ("withinLimit")
+                                       : true;
 
     // Independently verify the token before trusting it — defense in
     // depth against a compromised/man-in-the-middle response. We're
@@ -538,32 +617,16 @@ LivestreamLevelerProcessor::performNetworkActivation (juce::String trimmedKey,
         return result;
     }
 
-    // Persist everything we need to skip the network call next launch.
-    // File writes are fine off the message thread — the paths are static
-    // and nothing else writes them.
-    auto keyFile = getLicenseFile();
-    keyFile.getParentDirectory().createDirectory();
-    if (! keyFile.replaceWithText (trimmedKey)
-     || ! getActivationTokenFile().replaceWithText (returnedToken))
-    {
-        result.errorMessage = "Couldn't write license / activation file.";
-        return result;
-    }
-    // Best-effort seat snapshot — failure to write is non-fatal (the
-    // plugin still runs licensed; the header just won't show seat info
-    // on next launch). Format: "cnt|lim".
-    (void) getActivationSeatsFile().replaceWithText (
-        juce::String (returnedSeatCount) + "|" + juce::String (returnedSeatLimit));
-
-    result.ok          = true;
-    // Slug from the LOCAL validation (token-verified equal) — it feeds
-    // testerName in applyActivationResult; the raw JSON field is shown
-    // nowhere security-relevant but we still don't trust it.
-    result.slug        = localSlug;
-    result.nonce       = returnedNonce;
-    result.seatCount   = returnedSeatCount;
-    result.seatLimit   = returnedSeatLimit;
-    result.withinLimit = returnedWithinLimit;
+    result.ok              = true;
+    // Slug/nonce from the LOCAL validation (token-verified equal) — they
+    // feed testerName in applyActivationResult; the raw JSON fields are
+    // never trusted for anything.
+    result.slug            = localSlug;
+    result.nonce           = localNonce;
+    result.seatCount       = returnedSeatCount;
+    result.seatLimit       = returnedSeatLimit;
+    result.withinLimit     = returnedWithinLimit;
+    result.activationToken = returnedToken;
     return result;
 }
 
