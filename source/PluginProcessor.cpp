@@ -262,8 +262,11 @@ LivestreamLevelerProcessor::LivestreamLevelerProcessor()
         }
         else if (auto slug = mkc::license::validate (stored))
         {
-            // Legacy SLVL- beta key — no machine binding required;
-            // beta expiration in BetaConfig.h is the only time gate.
+            // Legacy SLVL- beta key — no machine binding required; beta
+            // expiration in BetaConfig.h is the only time gate. In builds
+            // with STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS=0 (paid
+            // releases) validate() refuses SLVL- keys, so a stored beta
+            // key falls through to unlicensed/demo here.
             testerName = *slug;
             licensed.store (true, std::memory_order_relaxed);
         }
@@ -359,6 +362,7 @@ bool LivestreamLevelerProcessor::activateLocally (const juce::String& enteredKey
     auto local = mkc::license::asymmetric::validate (enteredKey);
     if (! local)
     {
+       #if STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS
         if (auto legacySlug = mkc::license::symmetric::validate (enteredKey))
         {
             // SLVL- beta path — no machine binding, no /activate POST.
@@ -378,6 +382,7 @@ bool LivestreamLevelerProcessor::activateLocally (const juce::String& enteredKey
             // seatCount/seatLimit stay -1: not applicable for SLVL-.
             return true;
         }
+       #endif
 
         result.errorMessage = "That key isn't valid.";
         return true;

@@ -27,6 +27,11 @@
 #   STREAM_LEVELER_ENABLE_BETA_EXPIRY
 #                           OFF for normal release packages. Set ON only for
 #                           time-limited beta packages. Default: OFF.
+#   STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS
+#                           Whether the build accepts legacy SLVL- tester keys.
+#                           Default: follows BETA_EXPIRY — paid packages
+#                           (expiry OFF) must reject beta keys or they become
+#                           permanent licenses.
 #   STREAM_LEVELER_LOAD_ENV "0" skips loading .env. Useful for ad-hoc dry runs.
 #                           Default: 1.
 #
@@ -69,6 +74,7 @@ DIST_DIR="${DIST_DIR:-dist}"
 CONFIG="${CONFIG:-Release}"
 MAKE_DMG="${MAKE_DMG:-0}"
 STREAM_LEVELER_ENABLE_BETA_EXPIRY="${STREAM_LEVELER_ENABLE_BETA_EXPIRY:-OFF}"
+STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS="${STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS:-$STREAM_LEVELER_ENABLE_BETA_EXPIRY}"
 
 DEVELOPER_ID_APP="${DEVELOPER_ID_APP:-}"
 DEVELOPER_ID_INSTALLER="${DEVELOPER_ID_INSTALLER:-}"
@@ -125,11 +131,12 @@ if [[ -z "$NOTARY_PROFILE" ]]; then
 fi
 
 # ── Build ─────────────────────────────────────────────────────────────────
-say "Configuring $CONFIG (beta expiry: $STREAM_LEVELER_ENABLE_BETA_EXPIRY)..."
+say "Configuring $CONFIG (beta expiry: $STREAM_LEVELER_ENABLE_BETA_EXPIRY, legacy beta keys: $STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS)..."
 cmake -S "$REPO_DIR" -B "$BUILD_DIR" \
       -DCMAKE_BUILD_TYPE="$CONFIG" \
       -DSTREAM_LEVELER_COPY_AFTER_BUILD=OFF \
-      -DSTREAM_LEVELER_ENABLE_BETA_EXPIRY="$STREAM_LEVELER_ENABLE_BETA_EXPIRY"
+      -DSTREAM_LEVELER_ENABLE_BETA_EXPIRY="$STREAM_LEVELER_ENABLE_BETA_EXPIRY" \
+      -DSTREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS="$STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS"
 
 say "Building $CONFIG plugin bundles..."
 cmake --build "$BUILD_DIR" --config "$CONFIG" --target StreamLeveler_All --parallel

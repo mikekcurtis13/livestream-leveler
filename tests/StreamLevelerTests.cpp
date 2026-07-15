@@ -493,9 +493,21 @@ namespace
         const auto key = mkc::license::makeKey ("Michael Curtis");
         CHECK (key.startsWith ("SLVL-MICHAELCURTIS-"));
 
+        // The symmetric layer itself always round-trips — the keygen CLI
+        // depends on it regardless of build flavour.
+        CHECK (mkc::license::symmetric::validate (key).has_value());
+
+       #if STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS
         const auto slug = mkc::license::validate (key);
         CHECK (slug.has_value());
         CHECK (*slug == "MICHAELCURTIS");
+       #else
+        // Paid/release configuration: a well-formed legacy beta key must
+        // NOT license the plugin. The beta expiry is compiled out in this
+        // configuration, so accepting SLVL- here would grant a permanent
+        // license to anyone with a beta key (or the embedded secret).
+        CHECK (! mkc::license::validate (key).has_value());
+       #endif
 
         CHECK (! mkc::license::validate ("SLVL-MICHAELCURTIS-000000000000").has_value());
         CHECK (! mkc::license::validate ("not-a-real-key").has_value());

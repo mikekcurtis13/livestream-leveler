@@ -45,6 +45,20 @@ else()
     set(STREAM_LEVELER_ENABLE_BETA_EXPIRY_VALUE 0)
 endif()
 
+# Legacy SLVL- beta keys are symmetric — anyone with the binary can forge
+# one — and their only time gate is the beta expiry above. A paid build
+# (expiry OFF) must therefore refuse them entirely, or a beta key becomes
+# a permanent license. Defaults to the expiry setting so "beta build"
+# stays a single switch; CI release builds also pass OFF explicitly.
+if(NOT DEFINED STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS)
+    set(STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS ${STREAM_LEVELER_ENABLE_BETA_EXPIRY})
+endif()
+if(STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS)
+    set(STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS_VALUE 1)
+else()
+    set(STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS_VALUE 0)
+endif()
+
 juce_add_plugin(StreamLeveler
     COMPANY_NAME            "Michael Curtis"
     COMPANY_WEBSITE         "https://producedbymkc.com"
@@ -87,6 +101,7 @@ target_compile_definitions(StreamLeveler PRIVATE
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0
     STREAM_LEVELER_ENABLE_BETA_EXPIRY=${STREAM_LEVELER_ENABLE_BETA_EXPIRY_VALUE}
+    STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS=${STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS_VALUE}
     _USE_MATH_DEFINES   # MSVC needs this for M_PI in <cmath>
 )
 
@@ -233,6 +248,7 @@ target_compile_definitions(StreamLevelerTests PRIVATE
     JUCE_USE_CURL=0
     JUCE_WEB_BROWSER=0
     STREAM_LEVELER_ENABLE_BETA_EXPIRY=${STREAM_LEVELER_ENABLE_BETA_EXPIRY_VALUE}
+    STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS=${STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS_VALUE}
     STREAM_LEVELER_PROCESSOR_TEST=1
     JucePlugin_Name="Livestream Leveler"
     _USE_MATH_DEFINES
@@ -272,6 +288,7 @@ target_compile_definitions(StreamLevelerRender PRIVATE
     JUCE_USE_CURL=0
     JUCE_WEB_BROWSER=0
     STREAM_LEVELER_ENABLE_BETA_EXPIRY=${STREAM_LEVELER_ENABLE_BETA_EXPIRY_VALUE}
+    STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS=${STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS_VALUE}
     STREAM_LEVELER_PROCESSOR_TEST=1
     JucePlugin_Name="Livestream Leveler"
     _USE_MATH_DEFINES

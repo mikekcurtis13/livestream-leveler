@@ -53,6 +53,7 @@ jobs:
           -DCMAKE_BUILD_TYPE=Release
           -DSTREAM_LEVELER_COPY_AFTER_BUILD=OFF
           -DSTREAM_LEVELER_ENABLE_BETA_EXPIRY=OFF
+          -DSTREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS=OFF
 
       - name: Build
         run: cmake --build build --config Release --target StreamLeveler_All StreamLevelerTests --parallel

@@ -16,14 +16,27 @@
 //    to 12 hex chars. Distributed only to known testers; the embedded
 //    secret means anyone with the binary can forge keys, which is
 //    acceptable for a closed beta. Subject to a hard expiration date
-//    in BetaConfig.h.
+//    in BetaConfig.h — and because that expiry is the ONLY time gate,
+//    builds that compile the expiry out (paid releases) must also refuse
+//    SLVL- keys entirely. STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS controls
+//    that: when 0, validate() below never falls through to the symmetric
+//    scheme. The symmetric namespace itself stays compiled so the keygen
+//    CLI and tests can still exercise it.
 //
 //  - **MKCL-** (paid v1.0+): asymmetric. RSA-2048 over a PKCS#1 v1.5-
 //    style padded SHA-256 of the slug. Plugin holds only the public key
-//    (modulus + e=65537), the server holds the private exponent. Never
-//    expires.
+//    (modulus + exponent — e=5, see RsaPublicKey.h; do NOT "correct" it
+//    to 65537, every issued key is signed against e=5), the server holds
+//    the private exponent. Never expires.
 //
 // validate() tries both; the first that recognises the prefix wins.
+
+// Default ON so targets that don't set the flag (keygen, init-keys CLIs)
+// keep legacy behaviour; the plugin/tests/render targets always receive
+// an explicit 0/1 from CMake.
+#ifndef STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS
+ #define STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS 1
+#endif
 namespace mkc::license
 {
     // Symmetric secret kept ONLY for SLVL- (beta). Rotated independently
@@ -376,7 +389,9 @@ namespace mkc::license
     inline std::optional<juce::String> validate (const juce::String& keyText)
     {
         if (auto r = asymmetric::validate (keyText))  return r->slug;
+       #if STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS
         if (auto s = symmetric ::validate (keyText))  return s;
+       #endif
         return {};
     }
 
