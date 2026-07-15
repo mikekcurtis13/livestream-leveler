@@ -1,69 +1,38 @@
 ---
 title: Livestream Leveler — Manual
-version: v0.8.7
+version: v1.0.1
 description: Bumper-bowling for live stream feeds. Holds the loudness target without mangling tone.
 ---
-# Livestream Leveler · v0.8.7
+# Livestream Leveler · v1.0.1
 
-*Get consistent audio for your livestream listeners no matter what's happening in the room without squashing the life out of your mix - with one knob.*
+*Get consistent audio for your livestream listeners no matter what's happening in the room — without squashing the life out of your mix.*
 
 While you mix FOH, Livestream Leveler helps you wrangle:
 - Get Turnt Church Music --> quiet pastoral prayer
 - Corporate Keynote pin-drop moment --> Enter Sandman Walk-On Stinger
 - WAY TOO EXCITED ANNOUNCEMENT GIRL --> way too many charts guy
 
-**Five stages, one signal chain.**
-- Input Trim gets your levels in the ballpark and sets the plugin up to succeed.
-- Automatic Gain Control guides your audio levels towards your loudness target while optimizing for *perceived level* (hence the Dialog Bias knob, explanation below).
-- Vari Comp adapts parameters on the fly to retain punch while smoothing out your mix in vari-mu style.
-- Vari Sat blends in subtle tube saturation to help low end pop on small speakers.
-- True-peak limiter = black knight at the end - no clips shall pass. 
+**Three knobs, one job.** Input Trim lands the source, Target LUFS says where the feed should sit, and Dialog Bias keeps a presenter from perceptually shouting over the band. Everything else — the adaptive compressor, the saturation stage, the true-peak limiter — is tuned under the hood and just works.
 
 ---
 ## Contents
 
 - [Install & activate](#install--activate)
 - [Quick start](#quick-start)
-  - [One Knob mode](#one-knob-mode)
-  - [Live preflight](#live-preflight)
-  - [Two anchors](#two-anchors)
-- [The interface](#the-interface)
-- [Automatic Gain Control](#automatic-gain-control)
+- [The three knobs](#the-three-knobs)
   - [Input Trim](#input-trim)
   - [Target LUFS](#target-lufs)
-  - [Range](#range)
-  - [Pull](#pull)
-  - [Speed](#speed)
-  - [Floor](#floor)
   - [Dialog Bias](#dialog-bias)
-- [Vari Vibe & Limiter](#vari-vibe--limiter)
-  - [Vari Mode pill](#vari-mode-pill)
-  - [Vari Comp](#vari-comp)
-  - [Vari Sat](#vari-sat)
-  - [True Peak](#true-peak)
+- [Under the hood](#under-the-hood)
 - [Reading the meters](#reading-the-meters)
-- [Header buttons](#header-buttons)
-- [Presets](#presets)
+- [Learn](#learn)
+- [Bypass & Show-mode Lock](#bypass--show-mode-lock)
+- [Demo & activation](#demo--activation)
+- [Standalone notes](#standalone-notes)
+- [OSC / Bitfocus Companion](#osc--bitfocus-companion)
 - [Specifications](#specifications)
-- [Licensing & activation](#licensing--activation)
-- [Support](#support)
+- [Troubleshooting & support](#troubleshooting--support)
 - [Acknowledgments](#acknowledgments)
-
----
-
-> **Signal flow.**
->
-> ```
-> Input Trim → AGC → Vari Comp → Vari Sat → True Peak Limiter
-> ```
->
-> **Input Trim is a static landing gain.** Set the plugin up to succeed by getting inputs levels in the ballpark. Use the target (coral) section for music, video rolls, and walk on tracks. Use the dialog (sage) section for dialog.
-> 
->**AGC drives long-term loudness, but also absorb erratic changes like a champ.** The detector circuit can distinguish between dialog and music content and pairs with the Dialog Bias control to offset dialog vs music levels so they are the same perceived level (which means dialog usually sits ~7LU *below* a full band on a chorus or a big video roll).
-> 
-> **Vari Comp does the dynamics side of the vari-mu story; Vari Sat does the harmonic side.** The same dialog-bias signal drives *both* Vari Comp and Vari Sat — the comp's detector parameters blend between music and dialog tunings, and the saturator's input spectrum tilts toward the upper mids on dialog so the harmonics it generates fall in the vocal-presence band.
-> 
-> **The True Peak limiter is the brickwall.** Loud snare hits, presenters clapping into their lavs, dropped mics. Nothing will make your livestream clip.
 
 ---
 
@@ -71,174 +40,79 @@ While you mix FOH, Livestream Leveler helps you wrangle:
 
 1. Run the installer from the `.dmg` (macOS) or the Windows setup `.exe`. The macOS installer puts AU/VST3 in the standard system locations and the Standalone app in `/Applications`; the Windows installer puts the app in Program Files and the VST3 in the common VST3 folder.
 2. Restart your DAW or rescan plugins. Livestream Leveler shows up under **Michael Curtis**.
-3. On first launch, an activation overlay appears. Paste the license key from your purchase email (`MKCL-…`) and hit Enter. Activation sticks per machine across every plugin instance and project.
-4. The plugin boots in **One Knob mode** — only Input Trim is shown, every other knob is parked at factory defaults under the hood, and the right side is a big Gain Activity spark trace so you can see what the AGC is doing. Toggle the **ONE KNOB** pill in the header any time to reveal the full control set.
+3. Have your license key handy — it's the `MKCL-…` code in your purchase email. Click the **ACTIVATE** pill in the plugin, paste the key, and hit Enter. Activation contacts the activation server once, then sticks per machine across every plugin instance and project. You need a brief internet connection at activation; audio processing never does.
 
-> Don't have a key yet? Open the plugin without one and it runs the full chain for 30 minutes per session in **Demo mode**. After the timer expires, audio passes through unprocessed until you activate — live feeds never go silent. Click the pulsing **ACTIVATE** pill in the AGC banner any time to jump to the overlay.
+> Don't have a key yet? Insert the plugin without one and it runs fully featured for **30 minutes per insert** in Demo mode. After the timer expires, audio passes through unprocessed until you activate — live feeds never go silent. See [Demo & activation](#demo--activation).
 
-> **Standalone first launch:** JUCE starts the standalone app with audio input muted to prevent accidental speaker feedback. Pick your input/output device from **Options → Audio/MIDI Settings**, then click **Unmute Input** in the safety banner when your routing is safe.
-
----
-
-## Quick Start
-
-Most users won't need to leave One Knob mode. The defaults are tuned to sound great on most live program; for the majority of broadcasts the only adjustment that matters is landing Input Trim so the AGC has the right range to work in.
-
-### One Knob mode
-
-The plugin boots with the **ONE KNOB** pill engaged in the header — every parameter except Input Trim is parked at the factory defaults and hidden, and the right side of the editor becomes a single large *Gain Activity* spark trace showing what the AGC has been doing over the last 8 seconds.
-
-This is the recommended starting place. The defaults are tuned to sound great on most live program; for the majority of broadcasts the only adjustment that matters is the one anchor — landing Input Trim so the AGC has the right range to work in. Watch the Gain Activity panel: short coral excursions = the AGC catching loud moments, brief sage excursions = the AGC lifting quiet ones, a long flat line = the trim is right and the chain is happy.
-
-Toggle the **ONE KNOB** pill off to reveal the full editor. Toggling it back on prompts before resetting every parameter to factory defaults, because the promise of One Knob mode is "the defaults are what's under the hood."
-
-> **What's still adjustable in One Knob mode:** Input Trim (the one knob), Bypass, and the Show-mode Lock. The Target and Floor markers on the LUFS bar are locked down so the underlying defaults stay defaults.
-
-![Livestream Leveler in One Knob mode](screenshots/one-knob-ui.jpg)
-
-### Live preflight
-
-Before the stream goes live:
-
-1. Run Livestream Leveler as the standalone app for the lowest-variable live path, or host the AU/VST3 in the DAW/live-plugin rig you already trust.
-2. In standalone, open **Options → Audio/MIDI Settings**, select the show interface, confirm the intended input/output channels, and unmute input only after routing is safe.
-3. Play the loudest sustained program at show level — a chorus, walk-on track, video roll, or keynote stinger — and set **Input Trim** so the IN half of the LUFS bar sits on the coral TRGT line.
-4. Have the presenter speak at show level. For board mixes with a separate stream send, place dialog around the sage DBIAS line; for muxed board+nats feeds, get the source close and let the AGC handle the last mile.
-5. Turn on **LOCK** once the show is set. It keeps casual clicks from moving controls mid-stream while leaving the audio path running.
-
-### Two anchors
-
-Livestream Leveler is bumper bowling — it keeps things from going off the edges, but it's not a fix-everything. The engineer's job is to deliver a stream-ready feed; the plugin's job is to catch the edges. Two anchors get you there:
-
-1. **Anchor on the loudest sustained content at show level.** While the program is playing its loudest, most spectrally complete moment — a full-energy chorus, a hyped crowd swell, the climax of a keynote video, a peak musical cue — adjust **Input Trim** until the **IN half of the LUFS bar** sits on the coral TRGT line. The same value lights up at higher resolution on the Input Trim ring: land the cream fill in the **coral wash at 1:30** (the ±1.5 LU TRGT zone). If that's where it lands, the AGC has almost no work to do — the OUT half of the bar should agree with TRGT and the right side of the chain rides easy.
-2. **Place dialog with the desk's variable mix send.** When the presenter speaks, use the variable send that drives their mic into the stream bus to land dialog at the sage **DBIAS** line on the LUFS meter (sitting `Target − Dialog Bias` LU below Target — at the defaults that's `−21 LUFS`). On the Input Trim ring this is the **sage wash at 10:30** — the cream fill walks CCW from TRGT through that zone as dialog drops in. This is the stream listener's perceptual home for spoken word.
-
-> **Why two anchors instead of one knob.** The loud anchor pins the ceiling; the dialog placement pins the conversational floor. Between them the AGC has a sane working range and dialog vs program sits where listeners expect on a stream feed. A common practice that helps: send the presenter's mic ~+10 dB hotter to the stream bus than to the house. Stream listeners don't have the room context that fills out perception live, so dialog has to carry harder — that pre-boost at the desk is the kind of macro perceptual placement an experienced engineer does anyway. The leveler then picks up the micro: catching deviations, applying the dialog floor on soft passages, smoothing through sparse cadence.
+> **Standalone first launch:** the app starts with audio input muted to prevent accidental speaker feedback. Pick your input/output device from **Options → Audio/MIDI Settings**, then click **Unmute Input** when your routing is safe. See [Standalone notes](#standalone-notes).
 
 ---
 
-## The Interface (Full Editor)
+## Quick start
 
-The full editor reads left to right: the meter panel (IN/OUT LUFS bar plus the AGC, DBIAS, LIM, and PEAK columns), the AGC knob rows, and the Vari Vibe & Limiter panel. Every control is detailed in the sections below.
+The defaults are tuned to sound great on most live program. Setup is three moves:
+
+1. **Insert it on the stream bus** (or open the standalone app in the stream path).
+2. **Click Learn and play real program** — a full-energy chorus, a keynote intro, whatever the show actually sounds like. Learn listens for about 10 seconds and sets Input Trim for you. Keep your hands off the trim knob while it listens.
+3. **Set Target LUFS** for your destination — `−14 LUFS` is a common streaming target, and it's the default. Drag the coral **TRGT** line on the meter or turn the knob.
+
+That's the whole setup. If it's a talk-only stream, turn **Dialog Bias** to 0; otherwise leave it at the default 7 and the leveler will seat spoken word under the music bed automatically.
+
+Before the show goes live:
+
+- Watch the **Gain Activity** panel while the loudest cue plays at show level. Short coral excursions = the AGC catching loud moments, brief sage excursions = it lifting quiet ones, a long flat line = the trim is right and the chain is happy.
+- Turn on **LOCK** once the show is set. It keeps casual clicks from moving controls mid-stream while leaving the audio path running.
+
+Livestream Leveler is bumper bowling — it keeps the feed off the edges, but it's not a fix-everything. The engineer's job is to deliver a stream-ready feed; the plugin's job is to catch the edges.
 
 ---
 
-## Automatic Gain Control
-
-Everything that shapes how the AGC behaves: where to land it, how far it's allowed to swing, how fast it chases, when it should stop chasing, and how voice-aware it gets.
+## The three knobs
 
 ### Input Trim
 
 *Range: −24 to +24 dB · default 0*
 
-Static gain at the front of the chain. Lands the program in the AGC's working range before fine-tuning takes over.
+Static gain at the front of the chain. Sets how hot the source hits the AGC — land the program in the leveler's working range and everything downstream has an easy night. The **Learn** pill under this knob will set it for you from real program (see [Learn](#learn)).
 
-**Inner-ring meter.** Mirrors the LUFS bar's TRGT and DBIAS lines at higher resolution — fill starts empty at the CCW endpoint and sweeps clockwise as IN-side LUFS rises. Coral wash at **1:30** is the TRGT zone (±1.5 LU); sage wash at **10:30** (at default DBIAS) is the dialog landing zone. Land the fill in coral while music plays; the dialog send should bring the fill to sage when the presenter speaks. Asymmetric scale — 90° per 7 LU on both sides, with TRGT anchored at 1:30 so the low side gets twice the arc of the high side. Sage **LOW** pulses below −14 LU off target, coral **HOT** above +7 LU.
+**Inner-ring meter.** The ring around the knob mirrors the LUFS bar at higher resolution — the cream fill sweeps clockwise as IN-side loudness rises. Aim the fill at the **coral wash** (the TRGT zone) while music plays at show level, and the **sage wash** (the dialog zone) while someone speaks. A sage **LOW** pulse means the input is far under target and needs more level; a coral **HOT** pulse means the fill is pegged and the chain is being asked to cut hard.
+
+**Anchoring by hand.** If you'd rather set it manually: while the program plays its loudest, most spectrally complete moment — a full-energy chorus, the climax of a keynote video, a peak musical cue — adjust Input Trim until the **IN half of the LUFS bar** sits on the coral TRGT line. If that's where it lands, the AGC has almost no work to do.
 
 ### Target LUFS
 
 *Range: −32 to −8 LUFS · default −14*
 
-The loudness the AGC drives toward — the "where I want this to land" knob. The coral **TRGT** line on the LUFS meter shows where it sits. `−14 LUFS` is a common streaming target.
+The loudness the AGC drives toward — the "where I want this to land" knob. The coral **TRGT** line on the LUFS meter shows where it sits, and you can drag that line directly on the meter for a faster set. `−14 LUFS` is a common streaming target; traditional broadcast delivery often wants `−24`.
 
-Drag the TRGT line directly on the meter for a faster setup.
-
-### Range
-
-*Range: 0 to 10 · default 10*
-
-How far the AGC is allowed to move. Single magnitude knob that scales boost authority and cut authority together — boost tops out at +15 dB, cut at −24 dB. Cut is given more depth on purpose: amplifying a noise floor while chasing target is worse than ducking a loud one.
-
-The inner ring is a bidirectional live-GR meter — sage clockwise = boost, coral counter-clockwise = cut. White ticks mark the user's current cap (Range × the AGC's full authority); fill rises to meet the tick when the AGC is using everything Range allows. Faint ghost arcs underneath the solid fill show what the AGC *would have* applied if Pull were 10 — the visible gap is the throttle Pull is currently holding back.
-
-**10** (default) is full broadcast authority — what most program wants. **5** halves it (+6 / −12). **0** freezes the AGC entirely, useful for A/B-ing the rest of the chain.
-
-### Pull
-
-*Range: 0 to 10 · default 7*
-
-How forcefully the AGC pulls toward the target. Range is *how far* it can move; Pull is *how hard*. **0** floats freely; **10** locks tight. Default 7 (70%) handles most material — pull it down on dynamic music, push it up on conference / podcast feeds.
-
-**Activity glow.** The inner disc lights up with a soft radial gradient proportional to `|GR|` — bright when the AGC is applying a meaningful correction, dim when the gain is steady. The colour is sign-aware: coral while the AGC is cutting, sage while boosting, so you can read "which direction is the leveler leaning right now" from across the room.
-
-### Speed
-
-*Range: 0 to 10 · default 5*
-
-Maps to the AGC's attack and release.
-
-- **0** — program-brick: 5 s attack, 8 s release.
-- **10** — responsive: 200 ms attack, 700 ms release.
-
-Higher chases faster, lower is smoother. 5 is a good neutral.
-
-**Motion glow.** The inner disc brightens as the AGC's gain is changing fast — a coral / sage radial gradient driven by `|d(GR)/dt|`. Same sign-aware colouring as Pull. Speed shows *rate* of correction; Pull shows *depth*. Together the two glows give you a live read on the AGC's activity at a glance.
-
-**VOX pill.** Below the Speed knob's value text. Click `VOX` and the processor swaps Speed's mapping for a fixed fast pair (80 ms attack, 250 ms release — meaningfully quicker than Speed = 10) and forces Vari Comp into Dialog mode regardless of the AUTO / MUSIC / DIALOG selector. The Speed outer arc dims to show its value isn't currently driving anything; your knob position and Vari Mode setting are non-destructively overridden and snap back when you click off. Use it for vocal-up moments where the AGC needs to ride a phrase tightly without committing the whole session to fast speeds.
-
-### Floor
-
-*Range: −60 to −20 LUFS · default −55*
-
-LUFS level below which the AGC stops chasing. Prevents the leveler from boosting silence and noise floors. The sage tint in the LUFS bar shows when the floor is active; drag the **FLOOR** marker to set it directly on the meter.
-
-*This is a safety net for silence, not a noise gate in the dynamics sense.* On most live program the input never gets quiet enough to trip it, so the floor sits idle by design. It only fires during dead silence between sets, comms drops, or pre-show — when you don't want the AGC pulling +15 dB on a noise floor.
+The knob's inner ring maps the LUFS scale around the dial: a coral tick marks your target, a teal tick marks the effective dialog target (target − Dialog Bias), and the fill tracks the live program against both.
 
 ### Dialog Bias
 
 *Range: 0 to 10 LU · default 7*
 
-When the detector hears spoken dialog, this lowers the effective LUFS target by up to N LU. Keeps a presenter from perceptually punching over the music or crowd bed at the same measured loudness. The same signal drives Vari Comp's detector lerp and Vari Sat's spectrum tilt — when this engages, the whole vari section shifts toward dialog tuning together.
+When the leveler's detector hears spoken dialog, this lowers the effective LUFS target by up to the knob value in LU. Same measured loudness reads perceptually louder on a lone voice than on a full mix — without this, a presenter punches over the music or crowd bed. At the default 7, dialog is steered about 7 LU below the music target, which is where stream listeners expect spoken word to sit.
 
-The dashed sage **DBIAS** line on the LUFS meter shows where dialog is being steered. The **DBIAS** column meter shows the live amount of bias actually being applied.
+**Set it to 0 for talk-only streams** — podcasts, sermons on a dialog-only bus, conference feeds with no music. With nothing to contrast against, there's nothing to bias.
+
+The dashed sage **SPEECH** line on the LUFS meter shows the live effective target while dialog is detected; the **DBIAS** column meter shows how much bias is actually being applied right now (0 on music, rising into dialog). The knob's inner disc fills as the bias engages — full means your knob's full value is in play.
 
 ---
 
-## Vari Vibe & Limiter
+## Under the hood
 
-The vari pair handles final compression and subtle low-end translation. The Vari Mode pill, sitting between Vari Comp and Vari Sat, controls both knobs in lockstep so dialog and music get coherent treatment instead of one piece of the chain dragging behind.
+The chain is fixed and tuned — nothing here needs (or takes) adjustment, but it helps to know what's working for you:
 
-### Vari Mode pill
+```
+Input Trim → Loudness AGC → Adaptive Compressor → Saturation → True-Peak Limiter
+```
 
-> **AUTO · DIALOG · MUSIC.** Click to cycle. **AUTO** (bicolour A/U coral, T/O sage) lets the leveler's voice detector decide how much to bias toward dialog. **DIALOG** (sage) forces the dialog endpoint. **MUSIC** (coral) forces the music endpoint regardless of detection. The VOX pill engages DIALOG automatically while it's on. The pill colour-codes the GR meter on Vari Comp and the saturation glow on Vari Sat — both flip together as the system shifts.
+- **The AGC** drives long-term loudness toward your target and absorbs erratic swings. Its detector distinguishes dialog from music (that's what Dialog Bias rides on), and a harmonicity gate keeps solo tonal instruments — a flute line, a sustained synth — from being mistaken for speech. It also stops chasing during dead silence, so it never pulls a noise floor up to target between sets.
+- **The adaptive compressor** handles short-term dynamics, vari-mu style — its detector tuning shifts between a music character and a dialog character based on what the leveler hears, so it keeps punch on the chorus and presence on the voice.
+- **The saturation stage** blends in subtle harmonics so the low end still reads on phones, laptops, and car dashboards that can't reproduce the fundamental.
+- **The true-peak limiter** is the brickwall at the end — 4× oversampled with about a millisecond of lookahead, catching inter-sample peaks per ITU-R BS.1770-4 Annex 2. Loud snare hits, presenters clapping into their lavs, dropped mics: no clip shall pass.
 
-### Vari Comp
-
-*Range: 0 to 10 · default 5.0*
-
-A single dual-detector compressor with a target-relative threshold. Inside, a peak detector and an RMS detector run in parallel on a sidechain HPF'd at 60 Hz (music) or 250 Hz (dialog); their envelopes blend based on the program's running crest factor (sparse → peak-led, dense → RMS-led). The result feeds a soft-knee gain computer with GR-tracking auto-makeup, so the comp holds output loudness steady instead of pushing it up.
-
-What the leveler's voice detector controls isn't a crossfade between two comps — it's a coordinated modulation of the single comp's detector parameters. As dialog confidence rises, the HPF corner climbs from 60 → 250 Hz, peak attack tightens from 6 → 1 ms, RMS release shortens from 400 → 180 ms, and the blend gets pulled RMS-ward. The transition is smooth — there's no audio-level crossfade artifact.
-
-The threshold scales with Target LUFS, so the comp's engagement character stays consistent regardless of which loudness target you've picked. A low-frequency surge detector (kick / sub above −15 dBFS, LF / wideband peak ratio > 0.35) snaps the comp back to music character in 10 ms — so a presenter intro followed immediately by a hard-hitting walk-on track lands on music tuning regardless of bias state.
-
-**Peak-hold trail.** The inner-ring GR meter leaves a Kotelnikov-style lighter trail above the live fill: instant attack on a higher GR, 0.5 s hold, 1.5 dB/s decay. The fill itself shows live GR; the trail shows where it just was.
-
-The knob's outer arc stays tan; the inner ring's colour lerps coral → sage tracking how much dialog modulation is currently active.
-
-**0** is effectively bypass. **5** (default) is moderate program-dependent leveling. **10** is aggressive broadcast squish.
-
-### Vari Sat
-
-*Range: 0 to 10 · default 3.0*
-
-Asymmetric saturator after Vari Comp. Adds 2nd harmonic so the perceived bass survives translation to phones, laptops, and car dashboards that can't reproduce the fundamental — same psychoacoustic mechanism behind RBass, Maxx Bass, and Renaissance Bass. The downstream limiter catches anything that overshoots, so this stage doesn't need its own peak ceiling.
-
-**Dialog spectrum tilt.** The same dialog-bias signal that retunes Vari Comp also tilts the saturator's input spectrum. As the system leans toward dialog, a low-shelf cut (up to −6 dB below ~1.5 kHz) is applied to the shaper's input — drive itself stays at full strength either way, but the harmonics get weighted toward the upper mids. Net: the low-end harmonic assist backs off on voice content, vocal presence comes up. On music passages the cut returns to zero and the saturator runs as before.
-
-The inner-disc saturation glow is sign-aware: coral while the system is in music tuning, sage while in dialog. Brightness scales with the residue magnitude — bright on heavy program, near-dark on transparent settings.
-
-**0** is fully bypassed. **3** (default) is a gentle 2nd-harmonic add that's transparent on voice. **10** is the maximum asymmetric shape.
-
-*Vari Sat is a subtle translation helper, not a color box.* The 2nd harmonic of a 60–80 Hz fundamental lands at 120–160 Hz, which can mask the natural low-mid character of dense instruments. If you hear the low mids feel weaker than expected, drop Vari Sat to 1–2 or 0 — the rest of the chain is unchanged.
-
-Saturation drive scales inversely with Target LUFS, so the relative shaping stays consistent regardless of where you've set the loudness target.
-
-### True Peak
-
-*Range: −6 to −0.5 dB · default −1*
-
-Brickwall ceiling. Output never exceeds this — measured in true-peak (per ITU-R BS.1770-4 Annex 2 inter-sample peak detection), not just sample peak. `−1.0 dBTP` is a safe default for most streaming destinations.
+Because of the limiter's lookahead and oversampling, the plugin reports a few milliseconds of latency to the host, which your DAW compensates automatically.
 
 ---
 
@@ -246,111 +120,101 @@ Brickwall ceiling. Output never exceeds this — measured in true-peak (per ITU-
 
 ### LUFS bar
 
-*Cream fill, −60 to 0, split IN | OUT*
+*Cream fill, split IN | OUT*
 
 Short-term loudness (3 s integration), split into two halves on the same scale:
 
 - **IN** (left half) — post-Input-Trim, pre-AGC. What you're feeding the chain. Adjust Input Trim to land this on TRGT.
-- **OUT** (right half) — post-chain. What's leaving the plugin. With Input Trim set right and DBIAS doing its job, OUT sits near TRGT regardless of what IN is doing.
+- **OUT** (right half) — post-chain. What's leaving the plugin. With Input Trim set right, OUT sits near TRGT regardless of what IN is doing.
 
-Three markers span both halves so the eye can trace each line across:
+Three markers span both halves:
 
 - **TRGT** (coral) — where you want the loudness to land. Drag to set.
-- **FLOOR** (sage) — floor level; brightens when active. Drag to set.
-- **DBIAS** (dashed sage) — where dialog is steered (target − Dialog Bias).
+- **SPEECH** (dashed sage) — the live effective target while dialog is detected (target − Dialog Bias). It appears when the detector engages and fades out when the program returns to music.
+- **FLOOR** (sage) — the level below which the AGC stops chasing, so silence and noise floors don't get boosted. Read-only; it brightens when active.
 
-### Input Trim ring
+### SHORT TERM / INTEGRATED readouts
 
-*Cream fill on tan knob*
+The two big numbers below the meters. **SHORT TERM** (sage, 3 s) is the operator's live reference — the same value driving the OUT half of the bar. **INTEGRATED** (coral) is gated integrated loudness per BS.1770-4 — the number streaming platforms actually normalize on. **Click the INTEGRATED half to reset it** at stream start; the clock in its corner shows how much program the number represents. At the end of the night it's your proof of delivery.
 
-A higher-resolution mirror of the LUFS bar's TRGT and DBIAS lines, mapped onto the Input Trim knob's inner ring. Cream fill walks clockwise from the CCW endpoint as IN-side LUFS rises.
+### Column meters
 
-- **Coral wash at 1:30** — TRGT zone (±1.5 LU). Land the fill here while music plays at show level.
-- **Sage wash at 10:30** (at default DBIAS) — DBIAS zone (±1.5 LU). The wash moves with the DBIAS knob; at DBIAS=7 it sits 90° CCW of TRGT.
-- **LOW** (sage glow + pulse) — fires when IN is more than 14 LU below TRGT. The fill is empty and you need more level.
-- **HOT** (coral glow + pulse) — fires when IN is more than 7 LU above TRGT. The fill is pegged and the chain is being asked to cut hard.
+- **AGC** — live leveler gain. Sage up = boosting, coral down = cutting.
+- **DBIAS** — dialog bias currently applied, 0–10 LU. Stays at 0 on music.
+- **LIM** — true-peak limiter gain reduction. Occasional flickers are normal; if it's constantly active, the AGC target is asking more than the ceiling allows — lower Target LUFS.
+- **PEAK** — output peak with hold, plus the read-only **true-peak ceiling** readout the limiter is enforcing.
 
-Asymmetric on purpose: the low side has twice the angular resolution of the high side, because that's where the work happens.
+### Gain Activity panel
 
-### AGC
-
-*Sage up / coral down*
-
-Live loudness gain. Boost zone (above target) and cut zone (below target) are outlined; fill grows toward the actual amount being applied.
-
-### DBIAS
-
-*0 to 10 LU*
-
-Current dialog-bias amount. Stays at 0 on music, rises into dialog content.
-
-### LIM
-
-*0 to 12 dB*
-
-True-peak limiter gain reduction. If this is constantly active, lower Target LUFS, pull Vari Comp down, or raise the True Peak ceiling — whichever fits the source.
-
-### PEAK
-
-*−24 to 0 dBFS*
-
-Output sample peak with hold. Coral if it crosses 0 dBFS — should never happen since the limiter sits in front, but worth watching.
-
-### M / S readouts
-
-*−inf to 0 LUFS*
-
-The two big numbers below the meters. **MOMENTARY** is 400 ms — fast, for catching how loud a moment feels. **SHORT TERM** is 3 s — operator reference, what the LUFS bar is showing.
-
-### AGC sparkline
-
-*8 s of history*
-
-The horizontal chart in the AGC panel's empty area shows the last 8 s of leveler GR — coral columns descending below the centre line for cut moments, sage columns rising above for boost. End caps frame the full GR range. Quick visual answer to "what has the AGC been doing for the last few seconds."
+The right-hand panel shows the last 8 seconds of gain decomposed by stage: the leveling unit on top (AGC boost/cut, with the compressor's gain reduction banded under its cut curve), the limiter alone below. It's the quick visual answer to "what has the chain been doing?" — and the banner above it carries the ceiling readout and, in demo, the ACTIVATE pill.
 
 ---
 
-## Header buttons
+## Learn
+
+The pill under the Input Trim knob. Click it, play real program — music or speech, whatever the show actually is — and it listens for about **10 seconds**, then sets Input Trim so the measured input lands where the AGC will settle for that content. A spoken soundcheck calibrates against the SPEECH line; music calibrates against TRGT — so it does the right thing either way.
+
+- Keep your hands off the trim knob while it listens — moving it cancels the pass (your gesture wins).
+- Click the pill again to cancel.
+- If there was no usable signal in the window, Learn aborts without changing anything.
+
+Learn is the fast path for the whole setup: insert, Learn on real program, confirm Target, done.
+
+---
+
+## Bypass & Show-mode Lock
 
 ### BYPASS
 
-Toggles processing. The chain keeps running internally so detectors stay warm and the bypass crossfade doesn't pop on toggle. Output is bit-perfect dry when bypassed.
+Passes audio through untouched. The chain keeps running internally so the detectors stay warm, and the output is bit-perfect dry (latency-matched) — the crossfade on toggle won't pop.
 
-### LOCK / Show Mode
+### LOCK (Show-mode Lock)
 
-Click to lock every interactive control on the panel — knobs, both pills, Bypass, the preset selector. Engaged state shows a teal-filled `LOCKED` pill; controls dim to ~55% alpha and stop responding to mouse. Marker drags on the LUFS meter (TRGT, FLOOR) are gated too.
+Click to lock every interactive control — knobs, pills, Bypass, the TRGT drag on the meter. Engaged state shows a filled `LOCKED` pill; controls dim and stop responding to the mouse.
 
-Use it during a live show to prevent accidental bumps. Click again to release. State is editor-local and resets when you reopen the plugin — start each session unlocked, re-engage when the show goes live.
-
-### Preset selector
-
-Dropdown anchored just left of the mkc logo in the header. The factory bank ships with `Start Here`, `Andy's Dialog Bus`, `Broadcast -24 Dialnorm`, `Safe Corporate Records`, and `LOUD AND PROUD`. The menu also exposes **Save As…**, **Rename…**, and **Delete** for user presets, plus a *Reveal User Presets Folder* shortcut. User presets live at `~/Library/Audio/Presets/Michael Curtis/Livestream Leveler/` as plain `.preset` XML files — share them by attaching the file to an email.
-
-In One Knob mode the bar is visible but greyed out and reads `Start Here` to confirm you're on factory defaults. Toggle One Knob off to switch presets.
+Use it during a live show to prevent accidental bumps. Click again to release. The lock is editor-local and resets when you reopen the plugin — start each session unlocked, re-engage when the show goes live.
 
 ---
 
-## Presets
+## Demo & activation
 
-### Start Here
+**Demo mode.** Insert the plugin without a key and it runs **fully featured for 30 minutes per insert** — a `DEMO MM:SS` readout counts down in the header. When the timer expires, audio passes through unprocessed until you activate; live feeds never go silent. Reinserting the plugin restarts the demo. The activation overlay only appears when you ask for it (click the **ACTIVATE** pill in the Gain Activity banner, or the DEMO badge) or when the demo runs out — it stays out of your way otherwise.
 
-The factory default. The "land Input Trim and walk away" preset — tuned to sound great on most live program. Target −14 LUFS, full Range, Pull 7, Speed 5. This is what One Knob mode uses.
+**Activating.** Your license key is the `MKCL-…` code in your purchase email. Paste it into the activation overlay and hit Enter. The plugin contacts the activation server once, receives a per-machine activation token, and stores both locally — after that, every instance and every project on that machine picks the license up automatically, with no further network access. **Internet is required at activation only, never for audio processing.** There is no offline activation path — if the machine can't reach the internet at all, activate it somewhere with a connection first or email support.
 
-### Broadcast −24 Dialnorm
+**Seats.** Your license covers a set number of machines; the seat status shows in the header tag after activation (e.g. *2 of 2*). If you've used all your seats and need to move one to a new machine, email [michael@producedbymkc.com](mailto:michael@producedbymkc.com).
 
-For traditional broadcast workflows. Target −24 LUFS to hit ATSC A/85 dialnorm. Conservative on Vari Sat so the recording stays clean for downstream processing.
+License files live at `~/Library/Application Support/StreamLeveler/` on macOS and `%APPDATA%\StreamLeveler\` on Windows.
 
-### Safe Corporate Records
+---
 
-Archival capture for corporate shows nobody's riding live. Range and Pull pulled back so the AGC stays gentle. Good when the recording is the deliverable.
+## Standalone notes
 
-### LOUD AND PROUD
+The standalone app is the lowest-variable live path — no DAW between the interface and the leveler.
 
-Modern streaming loudness with character. Higher Vari Comp and Vari Sat, faster Speed. Use it on music-forward content — concert streams, walk-ons, festival feeds.
+- **First launch: input is muted** to prevent accidental speaker feedback. Open **Options → Audio/MIDI Settings**, select the show interface, confirm the intended input/output channels, then click **Unmute Input** when routing is safe.
+- **Your device selection is pinned.** The stock behavior of most audio apps is to silently fall back to the system default device when an interface re-enumerates or a virtual driver appears — which on a live stream means the leveler quietly ends up on the built-in mic. The standalone app refuses to do that: it holds the device you chose, and changing devices in the Audio/MIDI Settings dialog is the only thing that changes the pin.
+- **If the pinned device disappears** (USB unplugged, interface power-cycled), the app goes silent and shows a red device-removed cover instead of following the OS fallback. Plug the device back in and it re-acquires it and resumes automatically.
+- Device-lock events are logged to `~/Library/Logs/Livestream Leveler/io-lock.log` (macOS) so a field incident can be diagnosed after the fact.
 
-### Andy's Dialog Bus
+---
 
-Built around a podcast / keynote / sermon dialog bus. Vari Mode DIALOG, Dialog Bias engaged, comp leaning RMS. Drop it on a vocal subgroup and ride the desk.
+## OSC / Bitfocus Companion
+
+The plugin listens for OSC on **UDP port 9000** and sends feedback to **port 9001**, both on `127.0.0.1` — localhost only, so Companion (or any OSC sender) must run on the same machine. One plugin instance owns the port; a second instance's OSC surface stays inactive.
+
+Inbound (control):
+
+| Address | Value |
+|---|---|
+| `/ll/1/bypass` | 0 / 1 |
+| `/ll/1/knob/inTrim` | dB, −24 to +24 |
+| `/ll/1/knob/target` | LUFS, −32 to −8 |
+| `/ll/1/knob/dialogBias` | LU, 0 to 10 |
+
+Outbound (feedback, 10 Hz): `/ll/1/agc/gr` (AGC gain, dB, positive = cutting), `/ll/1/meter/lufsS` (short-term LUFS), `/ll/1/meter/limGr` (limiter GR, dB), `/ll/1/alarm/agc` (0/1 — engages when the limiter has been working hard over the last 10 s), and `/ll/1/license/state` (`demo` / `licensed` / `expired`). Knob values echo back on change to the same `/ll/1/knob/…` addresses.
+
+Values are plain floats (int accepted inbound) in real units, not normalized.
 
 ---
 
@@ -358,29 +222,32 @@ Built around a podcast / keynote / sermon dialog bus. Vari Mode DIALOG, Dialog B
 
 | | |
 |---|---|
-| Formats | AU, VST3 (macOS & Windows), Standalone |
-| Channel configs | Stereo |
-| Sample rates | 44.1 / 48 / 88.2 / 96 / 176.4 / 192 kHz |
-| Bit depth | 64-bit internal, host-controlled output |
-| Latency | True-peak limiter lookahead only — sub-2 ms at 48 kHz |
-| Loudness measurement | ITU-R BS.1770-4 (K-weighted), momentary & short-term |
-| True-peak detection | ITU-R BS.1770-4 Annex 2 inter-sample peak |
-| System requirements | macOS 11+ (Apple Silicon & Intel), Windows 10+ (x64) |
-| Activation | Per-machine license, offline activation supported |
+| Formats | macOS: AU, VST3, Standalone · Windows: VST3, Standalone |
+| Channel configs | Stereo in / stereo out |
+| Sample rates | 44.1 – 192 kHz (runs at the host rate) |
+| Internal processing | 32-bit float |
+| Loudness measurement | ITU-R BS.1770-4 (K-weighted): short-term, gated integrated |
+| True-peak limiting | 4× oversampled, inter-sample peaks per BS.1770-4 Annex 2 |
+| Latency | A few milliseconds (limiter lookahead + oversampling), reported to the host and compensated automatically |
+| System requirements | macOS 10.15+ (Apple Silicon & Intel, universal) · Windows 10+ (x64) |
+| Activation | Per-machine license (`MKCL-` key); brief internet connection at activation only — never for audio |
+| Demo | Fully featured, 30 minutes per insert; passes audio through unprocessed after expiry |
 
 ---
 
-## Licensing & activation
+## Troubleshooting & support
 
-**Activation is per machine.** Enter your key once and every plugin instance and project picks it up automatically — stored at `~/Library/Application Support/StreamLeveler/license.key` on macOS, `%APPDATA%\StreamLeveler\license.key` on Windows.
+**The OUT meter won't reach my target.** The input is probably landing too low — run **Learn** on real program, or raise Input Trim until the IN half of the LUFS bar sits on TRGT during the loudest sustained content.
 
-**Demo mode.** Open the plugin without a key and it runs the full chain for 30 minutes per session — a coral `DEMO / MM:SS REMAINING` readout appears under the title. When the timer expires, audio passes through unprocessed until activated; live feeds never go silent. Click the pulsing **ACTIVATE** pill in the AGC banner any time to open the activation overlay early.
+**Dialog sounds quiet compared to the music.** That's Dialog Bias doing its job — spoken word at the same measured loudness reads perceptually louder, so it's seated below the music target on purpose. If you genuinely want dialog at the full target (talk-only stream), set Dialog Bias to 0.
 
-**Seat count.** Each license includes multiple machine seats (shown in the LICENSED tag in the header, e.g. *3 of 5*). Deactivate a machine from your account page at [producedbymkc.com](https://producedbymkc.com) to free up a seat.
+**The LIM meter is always working.** Your target is asking for more level than the true-peak ceiling allows on this material. Lower Target LUFS.
 
----
+**Standalone shows a red screen.** The pinned audio device disappeared. Reconnect it and the app resumes automatically, or pick a different device in Options → Audio/MIDI Settings.
 
-## Support
+**Standalone is silent on first launch.** Input starts muted by design — click **Unmute Input** after confirming your routing.
+
+**Activation fails.** Check the key is the complete `MKCL-…` string from your purchase email and that the machine has an internet connection for the moment of activation. Still stuck? Email support.
 
 Found something weird, have a workflow question, or want to request a feature? Email [michael@producedbymkc.com](mailto:michael@producedbymkc.com). For bug reports, include:
 
@@ -394,7 +261,7 @@ Updates are pushed through the same installer — check [producedbymkc.com](http
 
 ## Acknowledgments
 
-Portions of the Vari Comp and Vari Sat DSP are adapted from the excellent work of Chris Johnson (see [airwindows.com](https://www.airwindows.com/)), who has licensed and released his source code under the following MIT License:
+Portions of the compressor and saturation DSP are adapted from the excellent work of Chris Johnson (see [airwindows.com](https://www.airwindows.com/)), who has licensed and released his source code under the following MIT License:
 
 ```
 MIT License
@@ -424,5 +291,5 @@ If you mix audio for a living and you've benefited from Chris's code or videos, 
 
 ---
 
-*Livestream Leveler · v0.8.7*
+*Livestream Leveler · v1.0.1*
 *© 2026 Michael Curtis · [producedbymkc.com](https://producedbymkc.com)*
