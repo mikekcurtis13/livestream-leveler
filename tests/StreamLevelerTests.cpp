@@ -2733,6 +2733,143 @@ namespace
         CHECK_GT (finalBiasDb, videoBiasDb + 1.5f);
     }
 
+    // Demo expires while the AGC holds a large correction, the program
+    // changes during the expired-passthrough window, then the user
+    // activates mid-session. The wet chain must come back from a fresh
+    // reset (pre-rolled on the CURRENT program), not from the stale gain
+    // it held at expiry — a stale double-digit boost against now-loud
+    // material would slam the limiter on air; a stale cut would duck a
+    // now-quiet feed even further.
+    void runExpiredDemoActivationScenario (float demoLevelDb, float postAmp,
+                                           bool expectBoostBeforeExpiry)
+    {
+        LivestreamLevelerProcessor processor;
+        processor.setLicensedForTest (false);
+        processor.setRateAndBufferSizeDetails (kSampleRate, 512);
+        processor.prepareToPlay (kSampleRate, 512);
+
+        CHECK (setProcessorParameter (processor, "bypass", 0.0f));
+        // Vocal Rider = fixed fast ballistics (80/250 ms) so the AGC
+        // converges on each program phase within test-friendly time.
+        CHECK (setProcessorParameter (processor, "vocalRider", 1.0f));
+        // Dialog bias off so the speech fixture is levelled against the
+        // full Target LUFS — the point here is gain magnitude, not bias.
+        CHECK (setProcessorParameter (processor, "dialogBias", 0.0f));
+
+        juce::MidiBuffer midi;
+        double phase = 0.0, speechPhase = 0.0;
+
+        // Demo-phase program: the speech fixture (earns real AGC boost —
+        // a bare sine or the synthetic chorus is held back by the
+        // harmonicity gate / noise-floor guard and builds little lift).
+        // Post-expiry program: a sine with a known peak so the dry-
+        // passthrough amplitude check has an exact reference.
+        auto runSecondsMusic = [&] (double seconds, float levelDb)
+        {
+            const int total = (int) (seconds * kSampleRate);
+            for (int done = 0; done < total;)
+            {
+                const int n = std::min (512, total - done);
+                juce::AudioBuffer<float> buffer (2, n);
+                fillSpeechLike (buffer, speechPhase, dbToGain (levelDb));
+                processor.processBlock (buffer, midi);
+                CHECK (allSamplesFinite (buffer));
+                done += n;
+            }
+        };
+        auto runSecondsSine = [&] (double seconds, float amp, auto&& perBlock)
+        {
+            const int total = (int) (seconds * kSampleRate);
+            for (int done = 0; done < total;)
+            {
+                const int n = std::min (512, total - done);
+                juce::AudioBuffer<float> buffer (2, n);
+                fillSine (buffer, phase, 997.0, amp);
+                processor.processBlock (buffer, midi);
+                CHECK (allSamplesFinite (buffer));
+                perBlock (buffer);
+                done += n;
+            }
+        };
+
+        // 1) Demo running: let the AGC converge on the demo-phase program
+        //    and confirm it is actually holding a meaningful correction.
+        runSecondsMusic (20.0, demoLevelDb);
+        if (std::getenv ("STREAM_LEVELER_PRINT_AUDIO_METRICS") != nullptr)
+            std::cout << "expiry-scenario demo settled gr=" << processor.getLevelerGrDb()
+                      << " inLufs=" << processor.getInputShortTermLufs()
+                      << " outLufs=" << processor.getShortTermLufs()
+                      << '\n';
+        if (expectBoostBeforeExpiry)
+            CHECK (processor.getLevelerGrDb() <= -4.0f);
+        else
+            CHECK (processor.getLevelerGrDb() >=  4.0f);
+
+        // 2) Demo expires; run past the 50 ms fade so the passthrough
+        //    branch settles and the wet chain stops being processed.
+        processor.forceDemoExpiredForTest();
+        CHECK (processor.isDemoExpired());
+        runSecondsMusic (1.0, demoLevelDb);
+
+        // 3) Program changes while expired — the chain never hears this.
+        runSecondsSine (2.0, postAmp, [] (juce::AudioBuffer<float>&) {});
+
+        // 4) Activation mid-session (same commit path the async worker's
+        //    completion uses).
+        LivestreamLevelerProcessor::ActivationResult ok;
+        ok.ok   = true;
+        ok.slug = "TEST";
+        processor.applyActivationResult (ok);
+        CHECK (processor.isLicensed());
+
+        // The stale gain direction must never reappear after activation:
+        // the chain was reset, so any correction rebuilds from unity
+        // toward the CURRENT program. (The opposite direction is the
+        // correct response to the new material and is unconstrained.)
+        auto checkNoStaleGain = [&]
+        {
+            if (expectBoostBeforeExpiry)
+                CHECK (processor.getLevelerGrDb() >= -2.0f);   // stale boost gone
+            else
+                CHECK (processor.getLevelerGrDb() <=  2.0f);   // stale cut gone
+        };
+
+        // Pre-roll window: output must stay on the dry passthrough while
+        // the freshly reset detectors converge.
+        float maxAbsPreroll = 0.0f;
+        runSecondsSine (0.4, postAmp, [&] (juce::AudioBuffer<float>& b)
+        {
+            maxAbsPreroll = std::max (maxAbsPreroll, maxAbsSample (b));
+            checkNoStaleGain();
+        });
+        CHECK_LE (maxAbsPreroll, postAmp * 1.25f + 1.0e-3f);
+
+        // Through the fade-in and well past it.
+        float maxAbsPostFade = 0.0f;
+        runSecondsSine (3.0, postAmp, [&] (juce::AudioBuffer<float>& b)
+        {
+            maxAbsPostFade = std::max (maxAbsPostFade, maxAbsSample (b));
+            checkNoStaleGain();
+        });
+
+        if (expectBoostBeforeExpiry)
+        {
+            // Loud program after a stale-boost history: with the reset in
+            // place the AGC only ever cuts here, so the output can't run
+            // meaningfully hotter than the input. The stale +12 dB boost
+            // would pin this at the limiter ceiling (~0.89) instead.
+            CHECK_LE (maxAbsPostFade, postAmp * 2.0f);
+        }
+    }
+
+    void testProcessorActivationAfterDemoExpiryResetsChain()
+    {
+        // Quiet demo (AGC builds a real boost) → loud program at activation.
+        runExpiredDemoActivationScenario (-18.0f, 0.25f, true);
+        // Hot demo (AGC builds a real cut) → quiet program at activation.
+        runExpiredDemoActivationScenario (2.0f, 0.03f, false);
+    }
+
     void testProcessorHandlesHostilePrepareBlockSizes()
     {
         const int prepareBlockSizes[] { -1024, -1, 0, 1, 7, 64 };
@@ -3353,6 +3490,7 @@ int main()
     testDspHandlesVariableBlockSizes();
     testProcessorHandlesHostileBlocks();
     testProcessorGeneratedShowTorture();
+    testProcessorActivationAfterDemoExpiryResetsChain();
     testProcessorHandlesHostilePrepareBlockSizes();
     testProcessorReleaseClearsRuntimeReadouts();
     testProcessorRejectsMalformedState();

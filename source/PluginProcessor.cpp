@@ -705,6 +705,9 @@ void LivestreamLevelerProcessor::prepareToPlay (double sampleRate, int blockSize
     dryScratch.clear();
     bypassRamp = 0.0f;   // start in dry/passthrough until the chain settles
 
+    wetChainStale         = false;
+    wetPrerollSamplesLeft = 0;
+
     setLatencySamples (limiter.getLatencySamples());
 
     refreshBetaExpiration();
@@ -828,6 +831,12 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
 
     if (passthrough && bypassRamp <= 0.0f)
     {
+        // The wet chain is skipped from here on — its state freezes at
+        // whatever was playing when the fade-out landed. Mark it stale so
+        // a later activation resets + pre-rolls instead of fading back in
+        // over gain built against different program material.
+        wetChainStale = true;
+
         captureDryDelay (buffer, numSamples);
 
         for (int ch = 0; ch < 2; ++ch)
@@ -846,9 +855,43 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
         return;
     }
 
+    if (! passthrough && wetChainStale)
+    {
+        // Activation after a settled expiry. Unlike host bypass (where the
+        // chain runs warm — see the comment below), the expired memcpy
+        // branch skipped the wet chain entirely, so the AGC could resume
+        // holding double-digit gain converged on whatever played before
+        // expiry. Reset to fresh-insert state and pre-roll the detectors
+        // against the current program with the output held dry; the 50 ms
+        // fade-in below only starts once the pre-roll ends. All reset()
+        // methods are allocation-free (RT-safe).
+        leveler.reset();
+        flatness.reset();
+        vari.reset();
+        variSat.reset();
+        limiter.reset();
+        variDialogMixState   = 0.0f;
+        variCompLfState1     = 0.0f;
+        variCompLfState2     = 0.0f;
+        variCompLfBaselineDb = -50.0f;
+
+        const double srNow = getSampleRate();
+        wetPrerollSamplesLeft = srNow > 0.0 ? (int) (srNow * 0.5) : 24000;
+        wetChainStale = false;
+    }
+
     // Expiry while the ramp is still up: run the chain as bypassed so the
     // crossfade below walks the output to dry over 50 ms.
     isBypassed = isBypassed || passthrough;
+
+    if (wetPrerollSamplesLeft > 0)
+    {
+        // Post-activation pre-roll: run the whole chain on live audio but
+        // keep the output on the dry passthrough until the freshly reset
+        // detectors have real program history to work from.
+        wetPrerollSamplesLeft = std::max (0, wetPrerollSamplesLeft - numSamples);
+        isBypassed = true;
+    }
 
     // No reset on the bypass→active edge: the chain runs warm through bypass
     // (processBlockBypassed and the param-bypass branch both call this with

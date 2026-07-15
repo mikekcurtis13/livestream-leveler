@@ -140,6 +140,15 @@ public:
         return isBetaExpired() || (! isLicensed() && isDemoExpired());
     }
 
+   #if STREAM_LEVELER_PROCESSOR_TEST
+    // Test-only hooks. The demo window is wall-clock (30 min), so the
+    // expired-demo tests rewind the instance start instead of waiting;
+    // license state must be controllable regardless of any license.key
+    // sitting on the dev machine that built the tests.
+    void setLicensedForTest (bool b) noexcept { licensed.store (b, std::memory_order_relaxed); }
+    void forceDemoExpiredForTest()   noexcept { instanceStartMs -= 2.0 * (double) kDemoDurationMs; }
+   #endif
+
     static juce::File getLicenseFile();
     static juce::File getActivationTokenFile();   // sibling file in the same dir, holds the ACTV- token
     static juce::File getActivationSeatsFile();   // sibling file storing seat count + limit (e.g. "1|2") so the header tag survives a fresh plugin launch without a network round-trip
@@ -271,6 +280,16 @@ private:
     int   dryDelayLength {0};
     juce::AudioBuffer<float> dryScratch;
     float bypassRamp {0.0f};
+
+    // Expired-passthrough bookkeeping (audio thread only). While the demo/
+    // beta expiry memcpy branch is active the wet chain is skipped entirely,
+    // so its AGC/detector state stays frozen at whatever was playing when
+    // the fade-out landed. wetChainStale marks that; the first block after
+    // activation resets the chain and holds the output dry for
+    // wetPrerollSamplesLeft so the detectors re-converge on the CURRENT
+    // program before the 50 ms fade-in starts.
+    bool wetChainStale { false };
+    int  wetPrerollSamplesLeft { 0 };
 
     // The activation worker's message-thread completion holds a WeakReference to
     // commit the license only while this processor is still alive.
