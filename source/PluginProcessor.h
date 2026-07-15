@@ -316,6 +316,12 @@ private:
     float lastInTrimGain  { 1.0f };
     float lastOutTrimGain { 1.0f };
 
+    // Speed→ballistics mapping cache. The log10/pow map only depends on
+    // the Speed knob, so recompute it on change instead of every block.
+    float cachedSpeedNorm { -1.0f };
+    float cachedAttMs     { 0.0f };
+    float cachedRelMs     { 0.0f };
+
     // The activation worker's message-thread completion holds a WeakReference to
     // commit the license only while this processor is still alive.
     JUCE_DECLARE_WEAK_REFERENCEABLE (LivestreamLevelerProcessor)

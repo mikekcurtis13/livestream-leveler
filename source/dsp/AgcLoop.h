@@ -3,6 +3,11 @@
 #include "DspSafety.h"
 #include "KWeighting.h"
 
+// For juce::exactlyEqual — keeps this header self-contained for targets
+// that include it before any JUCE header (StreamLevelerBench did, and
+// broke the moment exactlyEqual arrived here).
+#include <juce_core/juce_core.h>
+
 #include <algorithm>
 #include <cmath>
 

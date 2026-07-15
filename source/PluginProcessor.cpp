@@ -1017,9 +1017,15 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     // Release tightened relative to attack so a quiet dialog passage right
     // after a loud one climbs back up quickly without losing the smooth
     // pull-down on transients. Attack untouched.
-    const float spd   = juce::jlimit (0.0f, 1.0f, speed * 0.1f);
-    const float attMs = std::pow (10.0f, juce::jmap (spd, std::log10 (5000.0f), std::log10 (200.0f)));
-    const float relMs = std::pow (10.0f, juce::jmap (spd, std::log10 (8000.0f), std::log10 (700.0f)));
+    const float spd = juce::jlimit (0.0f, 1.0f, speed * 0.1f);
+    if (! juce::exactlyEqual (spd, cachedSpeedNorm))
+    {
+        cachedSpeedNorm = spd;
+        cachedAttMs = std::pow (10.0f, juce::jmap (spd, std::log10 (5000.0f), std::log10 (200.0f)));
+        cachedRelMs = std::pow (10.0f, juce::jmap (spd, std::log10 (8000.0f), std::log10 (700.0f)));
+    }
+    const float attMs = cachedAttMs;
+    const float relMs = cachedRelMs;
 
     // Vocal Rider override: fixed fast attack/release, meaningfully
     // quicker than Speed=10 (200 ms / 700 ms). Sized for tracking a
