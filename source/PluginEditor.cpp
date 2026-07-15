@@ -870,9 +870,10 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
                                "line on the meter for a faster set.")));
     dialogBiasKnob.setTooltip (juce::String (juce::CharPointer_UTF8 (
                                "Dialog Bias — when the detector hears spoken dialog, "
-                               "lowers the effective LUFS target by up to N LU so a "
-                               "presenter doesn't punch over the music or crowd bed. "
-                               "Set it to 0 for talk-only streams.")));
+                               "lowers the effective LUFS target by up to the knob "
+                               "value in LU (0–10) so a presenter doesn't punch "
+                               "over the music or crowd bed. Set it to 0 for "
+                               "talk-only streams.")));
 
     bypassButton  .setTooltip (juce::String (juce::CharPointer_UTF8 (
                                "Bypass — passes audio through untouched.")));
