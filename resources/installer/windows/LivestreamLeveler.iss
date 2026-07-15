@@ -37,6 +37,13 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=admin
 UninstallDisplayIcon={app}\Livestream Leveler.exe
+; Authenticode: CI defines EnableSigning + a SignCmd sign tool
+; (/DEnableSigning "/SSignCmd=signtool sign ... $f") when the cert
+; secrets are configured. Signs the setup EXE and the uninstaller.
+#ifdef EnableSigning
+SignTool=SignCmd
+SignedUninstaller=yes
+#endif
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
