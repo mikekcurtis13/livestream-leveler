@@ -291,6 +291,12 @@ private:
     bool wetChainStale { false };
     int  wetPrerollSamplesLeft { 0 };
 
+    // Trim gains applied to the previous block (linear). Both trims are
+    // host-automatable, so a moving value is ramped across the block from
+    // these instead of stepping at the block boundary (zipper noise).
+    float lastInTrimGain  { 1.0f };
+    float lastOutTrimGain { 1.0f };
+
     // The activation worker's message-thread completion holds a WeakReference to
     // commit the license only while this processor is still alive.
     JUCE_DECLARE_WEAK_REFERENCEABLE (LivestreamLevelerProcessor)

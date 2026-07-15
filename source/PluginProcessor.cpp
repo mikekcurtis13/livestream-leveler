@@ -708,6 +708,12 @@ void LivestreamLevelerProcessor::prepareToPlay (double sampleRate, int blockSize
     wetChainStale         = false;
     wetPrerollSamplesLeft = 0;
 
+    // Seed the trim ramps from the current parameter values so the first
+    // block doesn't fade in from unity.
+    constexpr float ln10over20 = 0.11512925465f;
+    lastInTrimGain  = std::exp (ln10over20 * readParamValue (apvts, pInTrim,  0.0f, -24.0f, 24.0f));
+    lastOutTrimGain = std::exp (ln10over20 * readParamValue (apvts, pOutTrim, 0.0f, -12.0f, 12.0f));
+
     setLatencySamples (limiter.getLatencySamples());
 
     refreshBetaExpiration();
@@ -922,9 +928,16 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
 
     // Input trim — a static gain to land the program in target's neighbourhood
     // before the AGC takes over fine-tuning. Applied to the live (wet) path
-    // only; the dry passthrough is captured pre-trim above.
-    if (std::abs (inTrim) > 1.0e-6f)
-        buffer.applyGain (std::exp (ln10over20 * inTrim));
+    // only; the dry passthrough is captured pre-trim above. Ramped across
+    // the block when the (automatable) value moved since the last block.
+    {
+        const float inGain = std::exp (ln10over20 * inTrim);
+        if (! juce::exactlyEqual (inGain, lastInTrimGain))
+            buffer.applyGainRamp (0, numSamples, lastInTrimGain, inGain);
+        else if (std::abs (inTrim) > 1.0e-6f)
+            buffer.applyGain (inGain);
+        lastInTrimGain = inGain;
+    }
 
     // Input LUFS tap — post-trim, pre-AGC. Same point the AGC sees the
     // signal, so the IN half of the LUFS bar moves directly with the
@@ -1132,8 +1145,15 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     variSatLevel.store (variSat.getSatLevel(), std::memory_order_relaxed);
 
     // Output trim before the brickwall so the user can pull headroom.
-    if (std::abs (outTrim) > 1.0e-6f)
-        buffer.applyGain (std::exp (ln10over20 * outTrim));
+    // Ramped like input trim — automatable, so no block-boundary steps.
+    {
+        const float outGain = std::exp (ln10over20 * outTrim);
+        if (! juce::exactlyEqual (outGain, lastOutTrimGain))
+            buffer.applyGainRamp (0, numSamples, lastOutTrimGain, outGain);
+        else if (std::abs (outTrim) > 1.0e-6f)
+            buffer.applyGain (outGain);
+        lastOutTrimGain = outGain;
+    }
 
     // True-peak brickwall. The limiter's own sanitizeBuffer() (its first
     // statement) is the input-contract guard for this stage over the same

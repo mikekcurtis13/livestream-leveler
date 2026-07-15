@@ -2927,6 +2927,89 @@ namespace
         CHECK (std::isfinite (processor.getLevelerGrDb()));
     }
 
+    // The limiter always runs 1 ms of oversampled lookahead plus the
+    // oversampler's own FIR latency, so the processor must report a
+    // strictly positive latency to the host after every prepare. (A
+    // pluginval run once printed "Reported latency: 0" — that is only
+    // legitimate for a query made BEFORE prepareToPlay.)
+    void testProcessorReportsLimiterLatencyAfterPrepare()
+    {
+        int latencyAt48k = 0;
+
+        for (const double sr : { 44100.0, 48000.0, 96000.0 })
+        {
+            LivestreamLevelerProcessor processor;
+            processor.setRateAndBufferSizeDetails (sr, 512);
+            processor.prepareToPlay (sr, 512);
+
+            const int lat = processor.getLatencySamples();
+            CHECK_GT (lat, 0);
+            CHECK_LT (lat, (int) (0.020 * sr));   // sane bound: well under 20 ms
+
+            if (sr == 48000.0) latencyAt48k = lat;
+            if (sr == 96000.0) CHECK_GT (lat, latencyAt48k);   // scales with rate
+
+            // Re-preparing at the same spec must keep the report stable.
+            processor.prepareToPlay (sr, 512);
+            CHECK (processor.getLatencySamples() == lat);
+        }
+    }
+
+    // Input/output trim are host-automatable and were applied as single
+    // block-wide gains — a parameter jump produced a hard step at the
+    // block boundary. Both are now ramped across the block; this feeds a
+    // steady sine through a neutralized chain (AGC frozen, comp/sat off),
+    // jumps each trim by +12 dB, and asserts no sample-to-sample step
+    // anywhere near the un-ramped discontinuity size.
+    void testProcessorRampsTrimJumps()
+    {
+        for (const char* trimId : { "inTrim", "outTrim" })
+        {
+            LivestreamLevelerProcessor processor;
+            processor.setRateAndBufferSizeDetails (kSampleRate, 512);
+            processor.prepareToPlay (kSampleRate, 512);
+
+            CHECK (setProcessorParameter (processor, "bypass",   0.0f));
+            CHECK (setProcessorParameter (processor, "agcRange", 0.0f));
+            CHECK (setProcessorParameter (processor, "variComp", 0.0f));
+            CHECK (setProcessorParameter (processor, "variSat",  0.0f));
+            CHECK (setProcessorParameter (processor, trimId,     0.0f));
+
+            juce::MidiBuffer midi;
+            double phase = 0.0;
+            constexpr float amp = 0.05f;
+
+            // Settle: bypass crossfade lands fully wet, limiter startup
+            // safety decides, meters converge.
+            float prevLast = 0.0f;
+            for (int i = 0; i < (int) (kSampleRate * 2.0 / 512.0); ++i)
+            {
+                juce::AudioBuffer<float> buffer (2, 512);
+                fillSine (buffer, phase, 997.0, amp);
+                processor.processBlock (buffer, midi);
+                prevLast = buffer.getSample (0, 511);
+            }
+
+            // Jump the trim +12 dB and inspect the very next block,
+            // including the boundary against the previous block's last
+            // sample. An un-ramped step would be ~amp * (10^(12/20)-1)
+            // ≈ 0.15; the sine's own slope plus the ramp stays under
+            // ~0.01 per sample.
+            CHECK (setProcessorParameter (processor, trimId, 12.0f));
+
+            juce::AudioBuffer<float> buffer (2, 512);
+            fillSine (buffer, phase, 997.0, amp);
+            processor.processBlock (buffer, midi);
+
+            float maxDelta = std::abs (buffer.getSample (0, 0) - prevLast);
+            for (int n = 1; n < 512; ++n)
+                maxDelta = std::max (maxDelta,
+                    std::abs (buffer.getSample (0, n) - buffer.getSample (0, n - 1)));
+
+            CHECK_LT (maxDelta, 0.05f);
+        }
+    }
+
     void testProcessorRejectsMalformedState()
     {
         LivestreamLevelerProcessor processor;
@@ -3493,6 +3576,8 @@ int main()
     testProcessorActivationAfterDemoExpiryResetsChain();
     testProcessorHandlesHostilePrepareBlockSizes();
     testProcessorReleaseClearsRuntimeReadouts();
+    testProcessorReportsLimiterLatencyAfterPrepare();
+    testProcessorRampsTrimJumps();
     testProcessorRejectsMalformedState();
     testProcessorClampsRestoredParameterState();
     testProcessorParameterIdsAreCurrent();
