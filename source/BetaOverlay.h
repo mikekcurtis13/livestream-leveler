@@ -5,11 +5,13 @@
 #include <functional>
 
 // Full-window overlay for two states the plugin can land in:
-//   - Activate: pre-license, asks the tester for their key.
-//   - Expired: time-bombed beta, audio is in passthrough.
-// In either state the chain underneath is bypassed; this component sits on
-// top of the editor and intercepts mouse/keyboard so the user can't fiddle
-// with the controls behind it.
+//   - Activate: pre-license, asks for a key (tester key in beta builds,
+//     purchase license key in paid builds).
+//   - Expired: time-bombed beta, audio is in passthrough (beta builds only).
+// This component sits on top of the editor and intercepts mouse/keyboard
+// so the user can't fiddle with the controls behind it. The chain under-
+// neath is bypassed except during a dismissable (user-invoked) Activate,
+// where the demo is still running.
 class BetaOverlay final : public juce::Component
 {
 public:

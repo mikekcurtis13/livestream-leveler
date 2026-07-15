@@ -181,8 +181,18 @@ void BetaOverlay::paint (juce::Graphics& g)
 
     const auto card    = cardBounds().toFloat();
     const auto accent  = mode == Mode::Expired ? kCol_brandCoral : kCol_brandSage;
+
+    // Beta builds ask for a tester key; paid builds ask for the purchase
+    // license key. The Expired branch is beta-only — release builds
+    // compile the expiry gate out, so isBetaExpired() is always false
+    // and that mode is unreachable.
+   #if STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS
+    const auto activateHeadline = juce::String ("ACTIVATE STREAM LEVELER BETA");
+   #else
+    const auto activateHeadline = juce::String ("ACTIVATE LIVESTREAM LEVELER");
+   #endif
     const auto headline = mode == Mode::Expired ? juce::String ("BETA EXPIRED")
-                                                : juce::String ("ACTIVATE STREAM LEVELER BETA");
+                                                : activateHeadline;
 
     g.setColour (kCol_well);
     g.fillRoundedRectangle (card, 6.0f);
@@ -227,15 +237,25 @@ void BetaOverlay::paint (juce::Graphics& g)
     {
         g.setColour (kCol_midText);
         g.setFont (juce::Font (juce::FontOptions (14.0f)));
+       #if STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS
         g.drawText ("Enter the tester key from your beta invite.",
+       #else
+        g.drawText ("Enter the license key from your purchase email.",
+       #endif
                     card.withTrimmedTop (74.0f).withHeight (22.0f).toNearestInt(),
                     juce::Justification::centred);
 
-        g.setColour (kCol_dimText);
-        g.setFont (juce::Font (juce::FontOptions (12.0f)));
-        g.drawText ("Audio is passing through unprocessed until activation.",
-                    card.withBottom (card.getBottom() - 16.0f).withTop (card.getBottom() - 36.0f).toNearestInt(),
-                    juce::Justification::centred);
+        // Only accurate once the overlay is mandatory (demo expired).
+        // A user who opens it early via the pill (dismissable) is still
+        // hearing the processed chain.
+        if (! dismissable)
+        {
+            g.setColour (kCol_dimText);
+            g.setFont (juce::Font (juce::FontOptions (12.0f)));
+            g.drawText ("Audio is passing through unprocessed until activation.",
+                        card.withBottom (card.getBottom() - 16.0f).withTop (card.getBottom() - 36.0f).toNearestInt(),
+                        juce::Justification::centred);
+        }
     }
 }
 
