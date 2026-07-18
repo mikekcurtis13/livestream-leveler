@@ -3144,7 +3144,7 @@ namespace
         const char* currentIds[] {
             "inTrim", "target", "speed", "floor", "agcRange",
             "pull", "dialogBias", "truePeak", "outTrim", "variComp",
-            "variSat", "bypass", "oneKnobMode", "vocalRider", "variMode"
+            "variSat", "bypass", "vocalRider", "variMode"
         };
 
         for (const auto* id : currentIds)

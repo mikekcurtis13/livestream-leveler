@@ -66,7 +66,7 @@ namespace
     constexpr int kKnobAreaB    = 14;     // bottom margin
     constexpr int kHeaderBarH   = 28;
 
-    // v0.9 right side: one knob panel (Input Trim · Target LUFS ·
+    // v1.0 right side: three-knob panel (Input Trim · Target LUFS ·
     // Dialog Bias) over one Gain Activity panel that decomposes the
     // chain's gain over time — leveling-unit lane on top, limiter lane
     // below. Knob block = 132 px slider + 4 gap + 22 label = 158, plus
@@ -879,7 +879,8 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
                                "Bypass — passes audio through untouched.")));
     showModeButton.setTooltip (juce::String (juce::CharPointer_UTF8 (
                                "Show-mode Lock — locks every interactive control so a "
-                               "tester or operator can't bump a setting mid-show.")));
+                               "tester or operator can't bump a setting mid-show. "
+                               "Mouse only: OSC / Companion still works while locked.")));
     learnButton   .setTooltip (juce::String (juce::CharPointer_UTF8 (
                                "Learn — listens for 10 seconds and sets Input Trim so "
                                "your program lands in the AGC's working range. Run it "

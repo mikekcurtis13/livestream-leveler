@@ -55,7 +55,11 @@ FinishedLabel=Setup has finished installing [name] on your computer.%n%nStandalo
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [InstallDelete]
+; Current product name, plus the pre-rename beta bundle so upgrades do not
+; leave a ghost "Stream Leveler.vst3" beside the new install (mac pkg does
+; the same cleanup in its preinstall script).
 Type: filesandordirs; Name: "{commoncf}\VST3\Livestream Leveler.vst3"
+Type: filesandordirs; Name: "{commoncf}\VST3\Stream Leveler.vst3"
 
 [Files]
 Source: "{#SourceStandaloneExe}"; DestDir: "{app}"; DestName: "Livestream Leveler.exe"; Flags: ignoreversion

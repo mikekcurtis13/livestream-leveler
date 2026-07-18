@@ -174,6 +174,8 @@ Click to lock every interactive control — knobs, pills, Bypass, the TRGT drag 
 
 Use it during a live show to prevent accidental bumps. Click again to release. The lock is editor-local and resets when you reopen the plugin — start each session unlocked, re-engage when the show goes live.
 
+**Lock blocks mouse only.** OSC / Bitfocus Companion can still move knobs and Bypass while Lock is engaged — that's intentional so a Stream Deck stays usable with the UI locked.
+
 ---
 
 ## Demo & activation

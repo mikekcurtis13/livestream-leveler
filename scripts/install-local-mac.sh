@@ -11,6 +11,13 @@
 #   CONFIG                       Default: Release
 #   STREAM_LEVELER_ENABLE_BETA_EXPIRY
 #                               Default: OFF
+#   STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS
+#                               Whether the build accepts legacy SLVL- tester
+#                               keys. Default: follows BETA_EXPIRY — paid local
+#                               installs (expiry OFF) must reject beta keys or
+#                               they become permanent licenses. Pass explicitly
+#                               so a stale CMake cache cannot leave LEGACY=ON
+#                               after flipping expiry OFF.
 #   SKIP_CONFIGURE=1             Do not run cmake configure
 #   SKIP_BUILD=1                 Do not invoke cmake --build
 #   INSTALL_STANDALONE=1         Also copy the standalone app
@@ -27,6 +34,7 @@ PRODUCT_NAME="Livestream Leveler"
 BUILD_DIR="${BUILD_DIR:-build}"
 CONFIG="${CONFIG:-Release}"
 STREAM_LEVELER_ENABLE_BETA_EXPIRY="${STREAM_LEVELER_ENABLE_BETA_EXPIRY:-OFF}"
+STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS="${STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS:-$STREAM_LEVELER_ENABLE_BETA_EXPIRY}"
 SKIP_CONFIGURE="${SKIP_CONFIGURE:-0}"
 SKIP_BUILD="${SKIP_BUILD:-0}"
 INSTALL_STANDALONE="${INSTALL_STANDALONE:-0}"
@@ -99,11 +107,12 @@ require_cmd awk
 say "Installing local Livestream Leveler macOS bundles"
 
 if [[ "$SKIP_CONFIGURE" != "1" ]]; then
-    say "Configuring $CONFIG (beta expiry: $STREAM_LEVELER_ENABLE_BETA_EXPIRY)..."
+    say "Configuring $CONFIG (beta expiry: $STREAM_LEVELER_ENABLE_BETA_EXPIRY, legacy beta keys: $STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS)..."
     cmake -S "$REPO_DIR" -B "$BUILD_DIR" \
           -DCMAKE_BUILD_TYPE="$CONFIG" \
           -DSTREAM_LEVELER_COPY_AFTER_BUILD=OFF \
-          -DSTREAM_LEVELER_ENABLE_BETA_EXPIRY="$STREAM_LEVELER_ENABLE_BETA_EXPIRY"
+          -DSTREAM_LEVELER_ENABLE_BETA_EXPIRY="$STREAM_LEVELER_ENABLE_BETA_EXPIRY" \
+          -DSTREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS="$STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS"
 fi
 
 if [[ "$SKIP_BUILD" != "1" ]]; then

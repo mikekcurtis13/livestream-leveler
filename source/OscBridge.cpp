@@ -246,13 +246,24 @@ void OscBridge::oscBundleReceived (const juce::OSCBundle& bundle)
     // TouchOSC (and several OSC libraries in timed/batched send modes) wrap
     // every send in a #bundle. JUCE hands plain listeners the bundle whole and
     // does NOT unpack it, so recurse into each element and route messages
-    // through the same path a bare message would take.
+    // through the same path a bare message would take. Depth-capped so a
+    // crafted nested bundle cannot blow the message-thread stack (same class
+    // of guard as setStateInformation's XML nesting pre-scan).
+    unpackOscBundle (bundle, 0);
+}
+
+void OscBridge::unpackOscBundle (const juce::OSCBundle& bundle, int depth)
+{
+    constexpr int kMaxBundleDepth = 32;
+    if (depth >= kMaxBundleDepth)
+        return;
+
     for (const auto& element : bundle)
     {
         if (element.isMessage())
             oscMessageReceived (element.getMessage());
         else if (element.isBundle())
-            oscBundleReceived (element.getBundle());
+            unpackOscBundle (element.getBundle(), depth + 1);
     }
 }
 

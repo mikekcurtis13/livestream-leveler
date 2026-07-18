@@ -30,11 +30,11 @@ description: Editable copy mirror of docs/index.html. Edit prose here; hand it b
 
 *[the second sentence is set in coral]*
 
-Consistent audio for your livestream listeners no matter what's happening in the room — **without squashing the life out of your mix**. With one knob. You mix FOH; the Leveler rides the stream feed.
+Consistent audio for your livestream listeners no matter what's happening in the room — **without squashing the life out of your mix**. Three knobs, one job. You mix FOH; the Leveler rides the stream feed.
 
 [primary button] Get the demo
 [secondary button] Read the manual
-[microcopy] FREE — 30-minute demo per session, no key required. Runs in your DAW or standalone.
+[microcopy] FREE — 30-minute demo per insert, no key required. Runs in your DAW or standalone.
 
 [hero image] screenshots/main-ui.jpg
 
@@ -100,10 +100,10 @@ Anywhere a single stream bus has to balance presenters, music, and unpredictable
 
 ### Built to disappear
 
-Every control earns its place. Open it, set one knob, and let it work — or open the hood and tune all five stages.
+Every control earns its place. Three knobs, a Learn button that sets the first one for you, and metering that tells you the truth.
 
-**One Knob mode**
-Boots with everything but Input Trim parked at factory defaults and hidden, and the right side becomes a live Gain Activity trace. Short coral dips = the AGC catching loud moments, brief sage lifts = it pulling up quiet ones, a long flat line = the trim's right and the chain is happy. Land the one knob and walk away.
+**Three knobs & Learn**
+Input Trim, Target LUFS, Dialog Bias — that's the whole panel. Click Learn, play real program for ten seconds, and Input Trim sets itself. The Gain Activity trace shows the rest: short coral dips = the AGC catching loud moments, brief sage lifts = it pulling up quiet ones, a long flat line = the trim's right and the chain is happy.
 
 **Dialog Bias**
 The detector hears spoken word and lowers the effective target so a presenter sits where listeners expect — usually ~7 LU under a full chorus or a big video roll — instead of perceptually shouting over the bed.
@@ -114,8 +114,8 @@ A coupled compressor and saturator that shift together between a music character
 **True-peak safety**
 A brickwall ceiling measured in true peak, not just sample peak. Whatever the chain doesn't catch, this does — your stream never clips.
 
-**Presets that mean something**
-Start Here, Broadcast −24 Dialnorm, Safe Corporate Records, LOUD AND PROUD, and Andy's Dialog Bus. Real starting points for real shows, plus your own saved as plain shareable files.
+**Metering that proves delivery**
+A split IN/OUT LUFS bar with a draggable target line, and a BS.1770-4 gated INTEGRATED readout — the number streaming platforms actually normalize on. Click it at stream start; at the end of the night it's your proof of delivery.
 
 **Show-mode Lock**
 One click freezes every control so a bumped knob can't take down a live feed. Unlock when the show's over. Bypass is bit-perfect dry, and an expired build always passes audio through — the stream never goes silent.
@@ -163,16 +163,16 @@ Placeholder quotes — real beta feedback drops in here before launch.
 
 ### Try it free, license it once
 
-Open the plugin and run the full chain for 30 minutes per session — no key, no card. License when you're ready; the key is yours to keep.
+Open the plugin and run the full chain for 30 minutes per insert — no key, no card. License when you're ready; the key is yours to keep.
 
 [price card]
 - Livestream Leveler
 - **$147** one-time
 - Perpetual license · free updates · two machines
 - AU, VST3 & Standalone — macOS & Windows
-- Two machine activations, offline supported
-- Factory presets + unlimited user presets
-- One Knob mode & full editor
+- Two machine activations — brief internet at activation only
+- Learn auto-calibration & Show-mode Lock
+- Dialog-aware leveling with Dialog Bias
 - True-peak limiting to BS.1770-4
 - No subscription, no expiration
 
@@ -184,7 +184,7 @@ Open the plugin and run the full chain for 30 minutes per session — no key, no
 
 ### Put it on your stream bus
 
-Set one knob, lock the panel, and go mix the show. The feed takes care of itself.
+Run Learn, lock the panel, and go mix the show. The feed takes care of itself.
 
 [primary button] Get the demo
 [secondary button] Read the manual

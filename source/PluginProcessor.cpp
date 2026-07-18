@@ -32,13 +32,6 @@ namespace
     constexpr auto pVariMode   = "variMode";  // 0 = Auto, 1 = Dialog, 2 = Music
     constexpr auto pVariSat    = "variSat";
     constexpr auto pBypass     = "bypass";
-    // One-knob mode — UI-only flag. When true, the editor hides every
-    // knob except Input Trim and expands the AGC GR sparkline into the
-    // freed space. Underlying DSP params still drive audio normally;
-    // they're just frozen at createLayout defaults because entering
-    // one-knob mode resets them. APVTS param so the choice persists
-    // with the saved project.
-    constexpr auto pOneKnobMode = "oneKnobMode";
     // Vocal Rider override — when on, the Speed knob's attack/release
     // mapping is replaced with a fixed fast pair and Vari Comp is
     // forced into Dialog mode regardless of the Vari Mode param. The
@@ -179,16 +172,23 @@ public:
     {
         const auto result = performNetworkActivation (key, machineId, slug, nonce, *this);
 
-        if (threadShouldExit())
-            return;   // cancelled mid-request — drop the result
-
         // Deliver on the message thread. The processor commit is guarded by a
         // WeakReference (NOT the editor's SafePointer): a successful, disk-
         // persisted activation must still license the running instance even if
         // the editor was closed during the round-trip. The UI completion keeps
         // its own SafePointer guard for the editor.
+        //
+        // Cancel can land after performNetworkActivation already wrote
+        // license.key + activation.token (e.g. a second Activate click, or
+        // teardown). Still commit in-memory license when result.ok so this
+        // session matches disk; drop the UI completion — the canceller owns
+        // the next UI state. WeakReference no-ops if the processor is gone.
         juce::WeakReference<LivestreamLevelerProcessor> ownerRef (&owner);
-        auto ui = uiCompletion;
+        const bool cancelled = threadShouldExit();
+        auto ui = cancelled ? nullptr : uiCompletion;
+        if (cancelled && ! result.ok)
+            return;
+
         juce::MessageManager::callAsync ([ownerRef, ui, result]
         {
             if (auto* p = ownerRef.get())
@@ -711,12 +711,6 @@ LivestreamLevelerProcessor::createLayout()
 
     layout.add (std::make_unique<BParam>(
         juce::ParameterID { pBypass, 1 }, "Bypass", false));
-
-    // One-knob mode default ON for new instances — the design intent
-    // is "boots up sounding great, customer adjusts Input Trim and
-    // ships." Sophisticated users toggle DETAIL on to expose the rest.
-    layout.add (std::make_unique<BParam>(
-        juce::ParameterID { pOneKnobMode, 1 }, "One Knob Mode", true));
 
     // Vocal Rider mode — fast attack/release override + forced Dialog
     // comp coupling. Engaged via the editor's Rider pill; persisted
