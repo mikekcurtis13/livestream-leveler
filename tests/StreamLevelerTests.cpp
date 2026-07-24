@@ -1,6 +1,7 @@
 #include "ActivationConfig.h"
 #include "LicenseGate.h"
 #include "PluginProcessor.h"
+#include "TrialConfig.h"
 #include "dsp/AgcLoop.h"
 #include "dsp/KWeighting.h"
 #include "dsp/LoudnessMeter.h"
@@ -486,6 +487,62 @@ namespace
                 return false;
 
         return true;
+    }
+
+    void testTrialStateHelpers()
+    {
+        const juce::int64 now = 1'700'000'000'000LL;
+        constexpr juce::int64 day = 24LL * 60 * 60 * 1000;
+
+        CHECK (mkc::trial::parse ({}).startMs == 0);
+        CHECK (mkc::trial::parse ("abc").startMs == 0);
+        CHECK (mkc::trial::parse ("12").startMs == 0);
+
+        const auto minted = mkc::trial::advance ({}, now);
+        CHECK (minted.startMs == now);
+        CHECK (minted.lastSeenMs == now);
+        CHECK (! minted.tampered);
+        CHECK (! mkc::trial::isExpired (minted, now));
+        CHECK (mkc::trial::remainingMs (minted, now) == mkc::trial::kDurationMs);
+        CHECK (mkc::trial::remainingWholeDays (mkc::trial::remainingMs (minted, now)) == 14);
+        CHECK (mkc::trial::remainingWholeDays (mkc::trial::remainingMs (minted, now + 7 * day)) == 7);
+        CHECK (mkc::trial::remainingWholeDays (mkc::trial::remainingMs (minted, now + 13 * day + 1)) == 1);
+
+        CHECK (mkc::trial::isExpired (minted, now + mkc::trial::kDurationMs));
+        CHECK (mkc::trial::remainingMs (minted, now + mkc::trial::kDurationMs) == 0);
+        CHECK (mkc::trial::remainingWholeDays (0) == 0);
+
+        // Large clock rollback → tampered / expired.
+        mkc::trial::State prior;
+        prior.startMs    = now;
+        prior.lastSeenMs = now + 10 * day;
+        const auto rolled = mkc::trial::advance (prior, now);
+        CHECK (rolled.tampered);
+        CHECK (rolled.lastSeenMs == prior.lastSeenMs);   // watermark not laundered
+        CHECK (mkc::trial::isExpired (rolled, now));
+
+        // Small rollback within tolerance advances lastSeen normally.
+        const auto mild = mkc::trial::advance (prior, prior.lastSeenMs - 30LL * 60 * 1000);
+        CHECK (! mild.tampered);
+        CHECK (mild.lastSeenMs == prior.lastSeenMs - 30LL * 60 * 1000);
+
+        const auto text  = mkc::trial::serialise (minted);
+        const auto again = mkc::trial::parse (text);
+        CHECK (again.startMs == minted.startMs);
+        CHECK (again.lastSeenMs == minted.lastSeenMs);
+    }
+
+    void testProcessorTrialStartsFreshAndForceExpiryWorks()
+    {
+        LivestreamLevelerProcessor processor;
+        processor.setLicensedForTest (false);
+        CHECK (! processor.isDemoExpired());
+        CHECK (processor.getDemoRemainingMs() > 13LL * 24 * 60 * 60 * 1000);
+        CHECK (mkc::trial::remainingWholeDays (processor.getDemoRemainingMs()) == 14);
+
+        processor.forceDemoExpiredForTest();
+        CHECK (processor.isDemoExpired());
+        CHECK (processor.getDemoRemainingMs() == 0);
     }
 
     void testLegacyLicenseRoundTrip()
@@ -3603,6 +3660,8 @@ namespace
 
 int main()
 {
+    testTrialStateHelpers();
+    testProcessorTrialStartsFreshAndForceExpiryWorks();
     testLegacyLicenseRoundTrip();
     testMachineIdHelpers();
     testActivationResponseParsing();

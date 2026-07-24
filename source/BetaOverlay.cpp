@@ -65,7 +65,7 @@ BetaOverlay::BetaOverlay()
     addChildComponent (submitBtn);
 
     // Cancel button — secondary, transparent, only shown when the
-    // overlay was invoked by the user (not when forced by demo expiry).
+    // overlay was invoked by the user (not when forced by trial expiry).
     cancelBtn.setColour (juce::TextButton::buttonColourId,    juce::Colours::transparentBlack);
     cancelBtn.setColour (juce::TextButton::buttonOnColourId,  kCol_brandCream.withAlpha (0.08f));
     cancelBtn.setColour (juce::TextButton::textColourOffId,   kCol_midText);
@@ -245,7 +245,7 @@ void BetaOverlay::paint (juce::Graphics& g)
                     card.withTrimmedTop (74.0f).withHeight (22.0f).toNearestInt(),
                     juce::Justification::centred);
 
-        // Only accurate once the overlay is mandatory (demo expired).
+        // Only accurate once the overlay is mandatory (trial expired).
         // A user who opens it early via the pill (dismissable) is still
         // hearing the processed chain.
         if (! dismissable)

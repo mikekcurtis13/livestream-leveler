@@ -7,6 +7,7 @@
 
 #include "BetaConfig.h"
 #include "StandaloneDeviceLock.h"
+#include "TrialConfig.h"
 
 #include <cmath>
 
@@ -318,7 +319,7 @@ namespace
     // Cream-filled rounded pill with the same uppercase / bold / kerning
     // treatment as the section banners ("AUTOMATIC GAIN CONTROL", "GAIN
     // ACTIVITY"), but rendered in brand coral. Sits on the right edge of
-    // the AGC banner while the plugin is in demo mode.
+    // the AGC banner while the plugin is in trial mode.
     class ActivatePill final : public juce::Button,
                                 private juce::Timer
     {
@@ -333,7 +334,7 @@ namespace
             const float r = b.getHeight() * 0.5f;
 
             // Beta feedback: a few testers missed the pill in resting
-            // cream-on-coral. While visible (demo mode only) we flip
+            // cream-on-coral. While visible (trial mode only) we flip
             // fill/text every second so it pulses between the two
             // brand pairs and reads as a call-to-action instead of a
             // static label.
@@ -963,8 +964,8 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
 
     // Cream "Activate" pill on the right side of the AGC banner. Far
     // more discoverable than burying the affordance in the header tag.
-    // Visible only while unlicensed + in-demo; once licensed (or the
-    // demo expires, at which point the overlay takes over), the pill
+    // Visible only while unlicensed + in-trial; once licensed (or the
+    // trial expires, at which point the overlay takes over), the pill
     // is hidden by syncOverlayState.
     activatePillBtn = std::make_unique<ActivatePill>();
     activatePillBtn->setMouseCursor (juce::MouseCursor::PointingHandCursor);
@@ -1031,7 +1032,7 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
     // ── Header ────────────────────────────────────────────────────────────
     // Clip-guarded: the 60 Hz meter repaints never dirty this region,
     // so skip its text/image work unless the header actually needs
-    // painting (demo-clock second changes, tester-name updates,
+    // painting (trial-day changes, tester-name updates,
     // host-driven exposes).
     if (g.clipRegionIntersects (juce::Rectangle<int> (0, 0, kWinW, kHeaderH)))
     {
@@ -1058,13 +1059,13 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
                         juce::Justification::centredLeft);
         }
 
-        // Licensed line / demo countdown — sits below the title.
+        // Licensed line / trial countdown — sits below the title.
         //   Licensed: dim "LICENSED / NAME" so every screenshot the
         //   user takes shows who the build is registered to.
-        //   Unlicensed + in-demo: coral "DEMO / MM:SS REMAINING" so
-        //   they know the clock is ticking but the chain is still
+        //   Unlicensed + in-trial: coral "TRIAL · N DAYS LEFT" so
+        //   they know the window is open but the chain is still
         //   processing.
-        //   Unlicensed + demo-expired: handled by the overlay.
+        //   Unlicensed + trial-expired: handled by the overlay.
         {
             auto f = sansFont (10.5f, true);
             f.setExtraKerningFactor (0.18f);
@@ -1111,9 +1112,13 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
             else if (! proc.isDemoExpired())
             {
                 const auto remaining = proc.getDemoRemainingMs();
-                const int mm = (int) (remaining / 60000);
-                const int ss = (int) ((remaining % 60000) / 1000);
-                const auto str = juce::String::formatted ("DEMO / %02d:%02d REMAINING", mm, ss);
+                const int days = mkc::trial::remainingWholeDays (remaining);
+                const juce::String midDot = juce::String::fromUTF8 ("\xc2\xb7");
+                juce::String str;
+                if (days <= 1)
+                    str = "TRIAL  " + midDot + "  LAST DAY";
+                else
+                    str = "TRIAL  " + midDot + "  " + juce::String (days) + " DAYS LEFT";
                 g.setColour (kCol_brandCoral.withAlpha (0.85f));
                 g.drawText (str, tagArea, juce::Justification::centredLeft);
             }
@@ -2052,11 +2057,11 @@ BetaOverlay::Mode LivestreamLevelerEditor::resolveOverlayMode() const
 {
     if (proc.isBetaExpired()) return BetaOverlay::Mode::Expired;
 
-    // Unlicensed users get the full chain for the first 30 minutes —
-    // no overlay during that window so they can audition the plugin
-    // on real program. The overlay appears either when the demo
-    // expires (mandatory) or when the user clicks the DEMO badge to
-    // activate early (dismissable — see setDismissable in syncOverlayState).
+    // Unlicensed users get the full chain for 14 days from first launch —
+    // no overlay during that window so they can run a real service. The
+    // overlay appears either when the trial expires (mandatory) or when
+    // the user clicks the TRIAL badge / Activate pill early (dismissable
+    // — see setDismissable in syncOverlayState).
     if (! proc.isLicensed() && (proc.isDemoExpired() || userInvokedActivation))
         return BetaOverlay::Mode::Activate;
 
@@ -2068,7 +2073,7 @@ void LivestreamLevelerEditor::syncOverlayState()
     const auto mode = resolveOverlayMode();
 
     // Dismissable when the overlay is up only because the user invoked
-    // it during the demo window. Once the demo expires, the overlay is
+    // it during the trial window. Once the trial expires, the overlay is
     // mandatory — Cancel is hidden so the user can't dismiss back into
     // a passthrough-only plugin.
     overlay.setDismissable (mode == BetaOverlay::Mode::Activate
@@ -2080,7 +2085,7 @@ void LivestreamLevelerEditor::syncOverlayState()
         lastOverlayMode = mode;
     }
 
-    // Activate pill is visible iff we're unlicensed, demo isn't expired,
+    // Activate pill is visible iff we're unlicensed, trial isn't expired,
     // and the overlay isn't already up. Hidden in every other state.
     const bool pillActive = ! proc.isLicensed()
                          && ! proc.isDemoExpired()
@@ -2389,15 +2394,14 @@ void LivestreamLevelerEditor::timerCallback()
     if (dataTick)
         syncOverlayState();
 
-    // Repaint the demo countdown badge once a second while unlicensed.
+    // Repaint the trial badge when the displayed day count changes.
     // Cheap repaint — just the 14 px strip below the title.
     if (! proc.isLicensed() && ! proc.isDemoExpired())
     {
-        const auto remaining = proc.getDemoRemainingMs();
-        const int newSec = (int) (remaining / 1000);
-        if (newSec != lastDemoSecShown)
+        const int newDays = mkc::trial::remainingWholeDays (proc.getDemoRemainingMs());
+        if (newDays != lastTrialDaysShown)
         {
-            lastDemoSecShown = newSec;
+            lastTrialDaysShown = newDays;
             repaint (juce::Rectangle<int> (0, kHeaderH - 22, getWidth(), 22));
         }
     }

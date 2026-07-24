@@ -10,7 +10,7 @@
 
 namespace mkc {
 
-// Experimental v0.8.0 OSC control surface for Bitfocus Companion.
+// OSC control surface for Bitfocus Companion.
 //
 // Outbound (UDP 9001, 127.0.0.1):
 //   /ll/1/agc/gr          float (signed dB; + = cut, − = boost)   @ 10 Hz
@@ -33,12 +33,11 @@ namespace mkc {
 //                         scheme as the outbound feedback, so Companion
 //                         can subscribe + write the same address.
 //
-// Hardcoded for v0.8.0 — single instance only. A second plugin
-// instance will fail to bind UDP 9000 and silently no-op for inbound
-// (outbound still works fine because UDP send doesn't require a port
-// reservation on the sender side). Multi-instance addressing + a
-// settings UI land in v0.8.x; the address scheme isn't locked in
-// until v0.8.5 (the version a Companion module ships against).
+// Single-instance for now — a second plugin instance will fail to bind
+// UDP 9000 and silently no-op for inbound (outbound still works because
+// UDP send doesn't require a port reservation on the sender side).
+// Multi-instance addressing + a settings UI are future work; the
+// address scheme (/ll/1/…) stays stable for Companion modules.
 //
 // Lifetime: owned by LivestreamLevelerProcessor (long-lived), so the
 // OSC surface survives editor open/close cycles.

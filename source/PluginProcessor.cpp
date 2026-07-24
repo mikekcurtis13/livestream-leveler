@@ -215,8 +215,8 @@ LivestreamLevelerProcessor::LivestreamLevelerProcessor()
         .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "params", createLayout())
 {
-    instanceStartMs = juce::Time::getMillisecondCounterHiRes();
     refreshBetaExpiration();
+    loadOrCreateTrialState();
 
     cachedMachineId = mkc::activation::getMachineId();
 
@@ -231,8 +231,9 @@ LivestreamLevelerProcessor::LivestreamLevelerProcessor()
             // Paid key — must also have a matching activation token
             // on disk, and that token's machine ID must match the
             // current machine. If either check fails the plugin runs
-            // unlicensed (demo timer starts ticking) and the editor's
-            // overlay will offer re-activation when the demo expires.
+            // unlicensed (14-day trial continues / expires on its own
+            // clock) and the editor's overlay will offer re-activation
+            // when the trial expires.
             auto tokenText = getActivationTokenFile().loadFileAsString().trim();
             if (tokenText.isNotEmpty())
                 if (auto activation = mkc::license::asymmetric::validateActivationToken (tokenText))
@@ -266,7 +267,7 @@ LivestreamLevelerProcessor::LivestreamLevelerProcessor()
             // expiration in BetaConfig.h is the only time gate. In builds
             // with STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS=0 (paid
             // releases) validate() refuses SLVL- keys, so a stored beta
-            // key falls through to unlicensed/demo here.
+            // key falls through to unlicensed/trial here.
             testerName = *slug;
             licensed.store (true, std::memory_order_relaxed);
         }
@@ -274,7 +275,7 @@ LivestreamLevelerProcessor::LivestreamLevelerProcessor()
 
    #if ! STREAM_LEVELER_PROCESSOR_TEST
     {
-        // OSC control surface for Bitfocus Companion (v0.8.0 experimental).
+        // OSC control surface for Bitfocus Companion.
         // Constructed after license state is loaded so the first license-state
         // OSC broadcast carries the correct value. Best-effort: if UDP 9000
         // is already bound by another instance, this no-ops on inbound but
@@ -331,14 +332,26 @@ juce::String LivestreamLevelerProcessor::getTesterName() const
 
 juce::int64 LivestreamLevelerProcessor::getDemoRemainingMs() const noexcept
 {
-    const auto elapsed = juce::Time::getMillisecondCounterHiRes() - instanceStartMs;
-    if (elapsed >= (double) kDemoDurationMs) return 0;
-    return (juce::int64) ((double) kDemoDurationMs - elapsed);
+   #if STREAM_LEVELER_PROCESSOR_TEST
+    if (forceTrialExpiredForTest) return 0;
+   #endif
+    mkc::trial::State s;
+    s.startMs    = trialStartMs;
+    s.lastSeenMs = trialLastSeenMs;
+    s.tampered   = trialTampered;
+    return mkc::trial::remainingMs (s, juce::Time::currentTimeMillis());
 }
 
 bool LivestreamLevelerProcessor::isDemoExpired() const noexcept
 {
-    return (juce::Time::getMillisecondCounterHiRes() - instanceStartMs) >= (double) kDemoDurationMs;
+   #if STREAM_LEVELER_PROCESSOR_TEST
+    if (forceTrialExpiredForTest) return true;
+   #endif
+    mkc::trial::State s;
+    s.startMs    = trialStartMs;
+    s.lastSeenMs = trialLastSeenMs;
+    s.tampered   = trialTampered;
+    return mkc::trial::isExpired (s, juce::Time::currentTimeMillis());
 }
 
 juce::File LivestreamLevelerProcessor::getActivationTokenFile()
@@ -349,6 +362,49 @@ juce::File LivestreamLevelerProcessor::getActivationTokenFile()
 juce::File LivestreamLevelerProcessor::getActivationSeatsFile()
 {
     return getLicenseFile().getParentDirectory().getChildFile ("activation.seats");
+}
+
+juce::File LivestreamLevelerProcessor::getTrialStateFile()
+{
+    return getLicenseFile().getParentDirectory().getChildFile ("trial.state");
+}
+
+void LivestreamLevelerProcessor::writeTrialState() const
+{
+   #if STREAM_LEVELER_PROCESSOR_TEST
+    return;   // tests stay in-memory — never touch the developer's trial stamp
+   #else
+    mkc::trial::State s;
+    s.startMs    = trialStartMs;
+    s.lastSeenMs = trialLastSeenMs;
+    auto f = getTrialStateFile();
+    f.getParentDirectory().createDirectory();
+    (void) f.replaceWithText (mkc::trial::serialise (s));
+   #endif
+}
+
+void LivestreamLevelerProcessor::loadOrCreateTrialState()
+{
+    const auto now = juce::Time::currentTimeMillis();
+
+   #if STREAM_LEVELER_PROCESSOR_TEST
+    // Fresh in-memory trial for every test processor — no disk I/O, so
+    // unit tests don't stamp or extend the developer's real trial.
+    trialStartMs    = now;
+    trialLastSeenMs = now;
+    trialTampered   = false;
+    return;
+   #else
+    const auto prior = mkc::trial::parse (getTrialStateFile().loadFileAsString());
+    const auto next  = mkc::trial::advance (prior, now);
+    trialStartMs    = next.startMs;
+    trialLastSeenMs = next.lastSeenMs;
+    trialTampered   = next.tampered;
+    // Persist whenever we minted a new start or advanced lastSeen. Skip
+    // the write on a detected rollback so we don't launder the watermark.
+    if (! next.tampered)
+        writeTrialState();
+   #endif
 }
 
 bool LivestreamLevelerProcessor::activateLocally (const juce::String& enteredKey,
@@ -422,6 +478,11 @@ void LivestreamLevelerProcessor::startActivation (
     juce::String slug, nonce;
     if (activateLocally (enteredKey, result, slug, nonce))
     {
+        // Local resolution (SLVL- success, or any hard failure). Commit
+        // in-memory license state HERE — the editor completion is UI-only
+        // and must not be the sole path that flips `licensed`.
+        if (result.ok)
+            applyActivationResult (result);
         if (completion != nullptr)
             completion (result);
         return;
@@ -873,17 +934,17 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
 
     // Reasons to revert to passthrough:
     //   - Beta build past its hardcoded expiration date.
-    //   - Unlicensed AND past the 30-minute demo window (per-instance).
+    //   - Unlicensed AND past the 14-day calendar trial (first launch).
     // Licensed users skip both branches; unlicensed users get the full
-    // chain for the first 30 minutes after the plugin was inserted so
-    // they can hear what it does on real program before activating.
+    // chain for 14 days from first launch so they can run a real Sunday
+    // service before activating.
     //
     // The cheap memcpy passthrough is only taken once the bypass
     // crossfade has fully landed on dry. The expiry edge fires mid-
     // stream (wall clock), and the AGC can be holding double-digit dB
     // of lift at that instant — a hard wet→dry switch is a one-sample
     // level jump with a waveform discontinuity on a live feed. Riding
-    // the existing 50 ms bypassRamp instead makes demo expiry, beta
+    // the existing 50 ms bypassRamp instead makes trial expiry, beta
     // expiry, and on-air activation all click-free: the chain output
     // converges to exactly dryScratch at ramp 0 (seamless handoff to
     // the memcpy branch), and re-activation naturally fades back in

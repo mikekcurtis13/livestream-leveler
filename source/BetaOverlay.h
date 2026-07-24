@@ -11,7 +11,7 @@
 // This component sits on top of the editor and intercepts mouse/keyboard
 // so the user can't fiddle with the controls behind it. The chain under-
 // neath is bypassed except during a dismissable (user-invoked) Activate,
-// where the demo is still running.
+// where the trial is still running.
 class BetaOverlay final : public juce::Component
 {
 public:
@@ -25,8 +25,8 @@ public:
 
     // In Mode::Activate, controls whether a "Cancel" button is offered
     // alongside Activate. True when the user manually invoked the
-    // overlay from the demo badge (so they can back out and keep
-    // auditioning the plugin). False when the demo has expired and the
+    // overlay from the trial badge (so they can back out and keep
+    // auditioning the plugin). False when the trial has expired and the
     // overlay is mandatory.
     void setDismissable (bool b);
 

@@ -4,6 +4,7 @@
 
 #include "BetaConfig.h"
 #include "LicenseGate.h"
+#include "TrialConfig.h"
 #include "dsp/AgcLoop.h"
 #include "dsp/SpectralFlatness.h"
 #include "dsp/VariComp.h"
@@ -125,10 +126,13 @@ public:
     // runs the MKCL- POST + token verification + license-file writes on a
     // detached worker that captures everything by value and touches no
     // processor state. The completion always fires on the message thread —
-    // synchronously for locally-resolved keys. The completion owns the
-    // commit: on result.ok it must call applyActivationResult (kept
-    // separate so the caller can guard with a Component::SafePointer —
-    // editor-alive implies processor-alive).
+    // synchronously for locally-resolved keys.
+    //
+    // The processor commits the license itself via applyActivationResult
+    // (local path before the completion; network path from the worker's
+    // message-thread callback, guarded by WeakReference so a closed
+    // editor cannot drop a successful disk-persisted activation). The
+    // editor completion is UI-only.
     void startActivation (const juce::String& enteredKey,
                           std::function<void (const ActivationResult&)> completion);
     void applyActivationResult (const ActivationResult& result);
@@ -145,14 +149,13 @@ public:
         return lim > 0 && cnt > lim;
     }
 
-    // Per-instance 30-minute demo. The chain processes normally for
-    // the first 30 minutes after the plugin is instantiated, then
-    // reverts to passthrough — input passes through unchanged so a
-    // live stream feed never goes silent on a demo user. Resets
-    // whenever the plugin is reinserted. Licensed users skip the
-    // demo machinery entirely.
-    static constexpr juce::int64 kDemoDurationMs = 30 * 60 * 1000;
-    juce::int64 getDemoRemainingMs() const noexcept;   // 0 if expired, kDemoDurationMs if just started
+    // 14-day calendar trial from first launch (persisted beside
+    // license.key). The chain processes normally until the stamp is
+    // 14 days old, then reverts to passthrough — input passes through
+    // unchanged so a live stream feed never goes silent. Licensed
+    // users skip the trial machinery entirely. Method names keep the
+    // historical "demo" wording (OSC state strings, existing tests).
+    juce::int64 getDemoRemainingMs() const noexcept;   // 0 if expired
     bool        isDemoExpired()      const noexcept;
     bool        shouldPassthrough()  const noexcept
     {
@@ -160,17 +163,18 @@ public:
     }
 
    #if STREAM_LEVELER_PROCESSOR_TEST
-    // Test-only hooks. The demo window is wall-clock (30 min), so the
-    // expired-demo tests rewind the instance start instead of waiting;
-    // license state must be controllable regardless of any license.key
-    // sitting on the dev machine that built the tests.
+    // Test-only hooks. Trial state is in-memory under the test build
+    // (no disk writes — see loadOrCreateTrialState), so expired-trial
+    // tests flip a flag instead of waiting 14 days. License state must
+    // be controllable regardless of any license.key on the build machine.
     void setLicensedForTest (bool b) noexcept { licensed.store (b, std::memory_order_relaxed); }
-    void forceDemoExpiredForTest()   noexcept { instanceStartMs -= 2.0 * (double) kDemoDurationMs; }
+    void forceDemoExpiredForTest()   noexcept { forceTrialExpiredForTest = true; }
    #endif
 
     static juce::File getLicenseFile();
     static juce::File getActivationTokenFile();   // sibling file in the same dir, holds the ACTV- token
     static juce::File getActivationSeatsFile();   // sibling file storing seat count + limit (e.g. "1|2") so the header tag survives a fresh plugin launch without a network round-trip
+    static juce::File getTrialStateFile();        // sibling: first-launch + last-seen watermark for the 14-day trial
 
 private:
     // Local (no-network) stage of activation: legacy SLVL- keys, malformed
@@ -202,7 +206,7 @@ private:
     void captureDryDelay (const juce::AudioBuffer<float>& buffer, int numSamples);
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 
-    // OSC control surface for Bitfocus Companion (v0.8.0 experimental).
+    // OSC control surface for Bitfocus Companion.
     // Owned by the processor so the surface survives editor open/close.
     // Forward-declared above this class to keep juce_osc out of every
     // translation unit that pulls in this header.
@@ -273,13 +277,18 @@ private:
     // can never outlive this processor or the plugin module.
     std::unique_ptr<ActivationWorker> activationWorker;
 
-    // Monotonic-counter reading (getMillisecondCounterHiRes, ms) at the moment
-    // this instance was constructed. Used to gate the demo timer. MUST be
-    // monotonic, not wall-clock: an NTP/RTC correction mid-audition (common
-    // right after boot or wake) would otherwise expire the demo early — or, if
-    // it steps backward, extend it past 30 min. The hi-res counter is a cheap
-    // read so it can still be sampled per audio block without measurable cost.
-    double instanceStartMs { 0.0 };
+    // 14-day calendar trial. Loaded once at construction; lastSeen is
+    // refreshed on that load (and on refreshTrialState). Read from the
+    // audio thread for the passthrough gate and from the message thread
+    // for the header badge — ints/bools only, no shared mutable strings.
+    void loadOrCreateTrialState();
+    void writeTrialState() const;
+    juce::int64 trialStartMs    { 0 };
+    juce::int64 trialLastSeenMs { 0 };
+    bool        trialTampered   { false };
+   #if STREAM_LEVELER_PROCESSOR_TEST
+    bool        forceTrialExpiredForTest { false };
+   #endif
 
     // Read on the audio thread when audio passthrough is needed (rare); read
     // on the message thread by the editor for the header welcome line.
