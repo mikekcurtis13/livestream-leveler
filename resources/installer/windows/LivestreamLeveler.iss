@@ -37,9 +37,9 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=admin
 UninstallDisplayIcon={app}\Livestream Leveler.exe
-; Authenticode: CI defines EnableSigning + a SignCmd sign tool
-; (/DEnableSigning "/SSignCmd=signtool sign ... $f") when the cert
-; secrets are configured. Signs the setup EXE and the uninstaller.
+; Optional local Authenticode via Inno SignCmd. CI signs the payload
+; binaries and the setup EXE with Azure Artifact Signing after compile
+; (no PFX / SignCmd in the GitHub workflow).
 #ifdef EnableSigning
 SignTool=SignCmd
 SignedUninstaller=yes

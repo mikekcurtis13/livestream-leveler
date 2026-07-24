@@ -10,11 +10,11 @@ jobs:
   build-windows:
     runs-on: windows-latest
 
-    # Tag pushes need write access to create the Release. The default
-    # GITHUB_TOKEN gets this permission set per-job; nothing else in this
-    # workflow needs anything beyond read.
+    # Tag pushes need write access to create the Release. id-token:write
+    # is required for Azure OIDC (Artifact Signing) — no client secret.
     permissions:
       contents: write
+      id-token: write
 
     steps:
       - name: Checkout
@@ -113,52 +113,45 @@ jobs:
           Copy-Item -Path $src -Destination stage-standalone
           Get-ChildItem -Path stage-standalone -Recurse | Select-Object FullName, Length
 
-      # ── Authenticode signing ─────────────────────────────────────────
-      # Gated on the WINDOWS_CERT_PFX_BASE64 / WINDOWS_CERT_PASSWORD
-      # secrets. Until a code-signing certificate is purchased and the
-      # secrets are set, tag builds still publish — but unsigned, with a
-      # loud warning (customers will see unknown-publisher/SmartScreen
-      # friction). Once the secrets exist, the standalone EXE, the VST3
-      # binary, the installer, and its uninstaller are all signed and
-      # RFC-3161 timestamped.
-      - name: Prepare code signing
-        id: codesign
+      # ── Authenticode via Azure Artifact Signing (OIDC) ───────────────
+      # Publisher identity: movement-brands-llc / mkc-public (East US).
+      # Signs the staged standalone EXE + VST3 binary here, then the
+      # Inno setup EXE after compile. Needs AZURE_{CLIENT,TENANT,SUBSCRIPTION}_ID
+      # secrets and an Entra federated credential that matches this run
+      # (branch/tag/environment).
+      - name: Azure login (OIDC)
+        uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Sign Windows binaries
+        uses: azure/artifact-signing-action@v2
+        with:
+          endpoint: https://eus.codesigning.azure.net/
+          signing-account-name: movement-brands-llc
+          certificate-profile-name: mkc-public
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          files: |
+            ${{ github.workspace }}\stage-standalone\Livestream Leveler.exe
+            ${{ github.workspace }}\stage\Livestream Leveler.vst3\Contents\x86_64-win\Livestream Leveler.vst3
+
+      - name: Verify Windows binary signatures
         shell: pwsh
-        env:
-          CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
         run: |
-          if ([string]::IsNullOrWhiteSpace($env:CERT_PFX_BASE64)) {
-            Write-Host "::warning::WINDOWS_CERT_PFX_BASE64 not set - Windows binaries and installer will be UNSIGNED. Customers will hit unknown-publisher / SmartScreen warnings."
-            "enabled=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-            exit 0
-          }
-          $pfx = Join-Path $env:RUNNER_TEMP "codesign.pfx"
-          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:CERT_PFX_BASE64))
           $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
             Sort-Object FullName -Descending | Select-Object -First 1
           if (-not $signtool) { throw "signtool.exe not found in the Windows SDK." }
-          "enabled=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          "signtool=$($signtool.FullName)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          "pfx=$pfx" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-
-      - name: Sign Windows binaries
-        if: steps.codesign.outputs.enabled == 'true'
-        shell: pwsh
-        env:
-          CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
-        run: |
-          $signtool = "${{ steps.codesign.outputs.signtool }}"
-          $pfx      = "${{ steps.codesign.outputs.pfx }}"
           $targets = @(
-            "stage-standalone/Livestream Leveler.exe",
-            "stage/Livestream Leveler.vst3/Contents/x86_64-win/Livestream Leveler.vst3"
+            "stage-standalone\Livestream Leveler.exe",
+            "stage\Livestream Leveler.vst3\Contents\x86_64-win\Livestream Leveler.vst3"
           )
           foreach ($t in $targets) {
             if (-not (Test-Path $t)) { throw "Signing target missing: $t" }
-            & $signtool sign /f $pfx /p $env:CERT_PASSWORD /fd sha256 `
-              /tr http://timestamp.digicert.com /td sha256 "$t"
-            if ($LASTEXITCODE -ne 0) { throw "signtool failed on $t" }
-            & $signtool verify /pa "$t"
+            & $signtool.FullName verify /pa $t
             if ($LASTEXITCODE -ne 0) { throw "signature verification failed on $t" }
           }
 
@@ -209,8 +202,6 @@ jobs:
 
       - name: Build Windows installer
         shell: pwsh
-        env:
-          CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
         run: |
           New-Item -ItemType Directory -Path installer-output -Force | Out-Null
 
@@ -219,7 +210,9 @@ jobs:
           $vst3 = (Resolve-Path "stage/Livestream Leveler.vst3").Path
           $output = (Resolve-Path "installer-output").Path
 
-          $isccArgs = @(
+          # Payload binaries are already Azure-signed above. The setup EXE
+          # is signed in the next step (Inno SignCmd / PFX path retired).
+          ISCC.exe @(
             "resources\installer\windows\LivestreamLeveler.iss",
             "/DMyAppVersion=$version",
             "/DSourceStandaloneExe=$standalone",
@@ -227,31 +220,35 @@ jobs:
             "/DOutputDir=$output"
           )
 
-          # When a cert is configured, hand Inno a SignCmd so it signs the
-          # setup EXE and the embedded uninstaller during compile ($f is
-          # Inno's placeholder for the file to sign, $q an escaped quote).
-          if ("${{ steps.codesign.outputs.enabled }}" -eq "true") {
-            $signtool = "${{ steps.codesign.outputs.signtool }}"
-            $pfx      = "${{ steps.codesign.outputs.pfx }}"
-            $isccArgs += "/DEnableSigning"
-            $isccArgs += "/SSignCmd=`$q$signtool`$q sign /f `$q$pfx`$q /p $env:CERT_PASSWORD /fd sha256 /tr http://timestamp.digicert.com /td sha256 `$f"
-          }
-
-          ISCC.exe @isccArgs
-
           $installer = "installer-output/LivestreamLeveler-$version-windows-setup.exe"
           if (-not (Test-Path $installer)) {
             Get-ChildItem -Path installer-output -Recurse | Select-Object FullName, Length
             throw "Installer not found at $installer"
           }
 
-          if ("${{ steps.codesign.outputs.enabled }}" -eq "true") {
-            & "${{ steps.codesign.outputs.signtool }}" verify /pa $installer
-            if ($LASTEXITCODE -ne 0) { throw "Installer signature verification failed" }
-          }
-
           Get-ChildItem -Path installer-output -Recurse | Select-Object FullName, Length
           Get-FileHash -Algorithm SHA256 $installer | Format-List
+
+      - name: Sign Windows installer
+        uses: azure/artifact-signing-action@v2
+        with:
+          endpoint: https://eus.codesigning.azure.net/
+          signing-account-name: movement-brands-llc
+          certificate-profile-name: mkc-public
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          files: ${{ github.workspace }}\installer-output\LivestreamLeveler-${{ steps.version.outputs.version }}-windows-setup.exe
+
+      - name: Verify Windows installer signature
+        shell: pwsh
+        run: |
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw "signtool.exe not found in the Windows SDK." }
+          $installer = "installer-output\LivestreamLeveler-${{ steps.version.outputs.version }}-windows-setup.exe"
+          & $signtool.FullName verify /pa $installer
+          if ($LASTEXITCODE -ne 0) { throw "Installer signature verification failed" }
 
       - name: Upload Installer artifact
         uses: actions/upload-artifact@v4
