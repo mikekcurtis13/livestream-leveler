@@ -149,24 +149,29 @@ public:
         return lim > 0 && cnt > lim;
     }
 
-    // 14-day calendar trial from first launch (persisted beside
-    // license.key). The chain processes normally until the stamp is
-    // 14 days old, then reverts to passthrough — input passes through
-    // unchanged so a live stream feed never goes silent. Licensed
-    // users skip the trial machinery entirely. Method names keep the
-    // historical "demo" wording (OSC state strings, existing tests).
-    juce::int64 getDemoRemainingMs() const noexcept;   // 0 if expired
-    bool        isDemoExpired()      const noexcept;
+    // 14-day calendar trial. Clock starts only when the operator clicks
+    // "Start 14-day trial" in the overlay (persisted beside license.key).
+    // Until then — and again after the 14 days — audio passes through
+    // unchanged so a live feed never goes silent. Licensed users skip
+    // the trial machinery entirely. Method names keep the historical
+    // "demo" wording (OSC state strings, existing tests).
+    bool        isTrialStarted()     const noexcept;
+    juce::int64 getDemoRemainingMs() const noexcept;   // 0 if not started / expired
+    bool        isDemoExpired()      const noexcept;   // true only after a started trial ends
     bool        shouldPassthrough()  const noexcept
     {
-        return isBetaExpired() || (! isLicensed() && isDemoExpired());
+        // Unlicensed + (never started OR past 14 days) → dry passthrough.
+        return isBetaExpired()
+            || (! isLicensed() && (! isTrialStarted() || isDemoExpired()));
     }
+    // Stamp trial.start = now and persist. No-op if already started.
+    void startTrial();
 
    #if STREAM_LEVELER_PROCESSOR_TEST
     // Test-only hooks. Trial state is in-memory under the test build
-    // (no disk writes — see loadOrCreateTrialState), so expired-trial
-    // tests flip a flag instead of waiting 14 days. License state must
-    // be controllable regardless of any license.key on the build machine.
+    // (no disk writes — see loadTrialState), so expired-trial tests flip
+    // a flag instead of waiting 14 days. License state must be
+    // controllable regardless of any license.key on the build machine.
     void setLicensedForTest (bool b) noexcept { licensed.store (b, std::memory_order_relaxed); }
     void forceDemoExpiredForTest()   noexcept { forceTrialExpiredForTest = true; }
    #endif
@@ -174,7 +179,7 @@ public:
     static juce::File getLicenseFile();
     static juce::File getActivationTokenFile();   // sibling file in the same dir, holds the ACTV- token
     static juce::File getActivationSeatsFile();   // sibling file storing seat count + limit (e.g. "1|2") so the header tag survives a fresh plugin launch without a network round-trip
-    static juce::File getTrialStateFile();        // sibling: first-launch + last-seen watermark for the 14-day trial
+    static juce::File getTrialStateFile();        // sibling: opt-in start + last-seen watermark for the 14-day trial
 
 private:
     // Local (no-network) stage of activation: legacy SLVL- keys, malformed
@@ -278,10 +283,11 @@ private:
     std::unique_ptr<ActivationWorker> activationWorker;
 
     // 14-day calendar trial. Loaded once at construction; lastSeen is
-    // refreshed on that load (and on refreshTrialState). Read from the
-    // audio thread for the passthrough gate and from the message thread
-    // for the header badge — ints/bools only, no shared mutable strings.
-    void loadOrCreateTrialState();
+    // refreshed on that load only when a trial was previously started.
+    // startTrial() is the only path that mints a start stamp. Read from
+    // the audio thread for the passthrough gate and from the message
+    // thread for the header badge — ints/bools only, no shared strings.
+    void loadTrialState();
     void writeTrialState() const;
     juce::int64 trialStartMs    { 0 };
     juce::int64 trialLastSeenMs { 0 };

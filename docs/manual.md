@@ -42,7 +42,7 @@ While you mix FOH, Livestream Leveler helps you wrangle:
 2. Restart your DAW or rescan plugins. Livestream Leveler shows up under **Michael Curtis**.
 3. Have your license key handy — it's the `MKCL-…` code in your purchase email. Click the **ACTIVATE** pill in the plugin, paste the key, and hit Enter. Activation contacts the activation server once, then sticks per machine across every plugin instance and project. You need a brief internet connection at activation; audio processing never does.
 
-> Don't have a key yet? Insert the plugin without one and it runs fully featured for **14 days from first launch** in Trial mode. After the trial expires, audio passes through unprocessed until you activate — live feeds never go silent. See [Demo & activation](#demo--activation).
+> Don't have a key yet? Insert the plugin without one and you'll see a **Start 14-day trial** prompt. The clock starts only when you click it — full processing for 14 days after that. Until you start (or activate), audio passes through unprocessed so live feeds never go silent. See [Demo & activation](#demo--activation).
 
 > **Standalone first launch:** the app starts with audio input muted to prevent accidental speaker feedback. Pick your input/output device from **Options → Audio/MIDI Settings**, then click **Unmute Input** when your routing is safe. See [Standalone notes](#standalone-notes).
 
@@ -180,7 +180,7 @@ Use it during a live show to prevent accidental bumps. Click again to release. T
 
 ## Demo & activation
 
-**Trial mode.** Insert the plugin without a key and it runs **fully featured for 14 days from first launch** — a `TRIAL · N DAYS LEFT` readout sits in the header. When the trial expires, audio passes through unprocessed until you activate; live feeds never go silent. Reinserting does not reset the clock. The activation overlay only appears when you ask for it (click the **ACTIVATE** pill in the Gain Activity banner, or the TRIAL badge) or when the trial runs out — it stays out of your way otherwise.
+**Trial mode.** First open shows a **Start your 14-day trial** overlay — the clock does not start until you click it. After you start, the plugin runs **fully featured for 14 days** with a `TRIAL · N DAYS LEFT` readout in the header. When the trial expires, audio passes through unprocessed until you activate; live feeds never go silent. Reinserting does not reset the clock. During the trial, the activation overlay only appears when you ask for it (click the **ACTIVATE** pill in the Gain Activity banner, or the TRIAL badge) or when the trial runs out.
 
 **Activating.** Your license key is the `MKCL-…` code in your purchase email. Paste it into the activation overlay and hit Enter. The plugin contacts the activation server once, receives a per-machine activation token, and stores both locally — after that, every instance and every project on that machine picks the license up automatically, with no further network access. **Internet is required at activation only, never for audio processing.** There is no offline activation path — if the machine can't reach the internet at all, activate it somewhere with a connection first or email support.
 
@@ -214,7 +214,7 @@ Inbound (control):
 | `/ll/1/knob/target` | LUFS, −32 to −8 |
 | `/ll/1/knob/dialogBias` | LU, 0 to 10 |
 
-Outbound (feedback, 10 Hz): `/ll/1/agc/gr` (AGC gain, dB, positive = cutting), `/ll/1/meter/lufsS` (short-term LUFS), `/ll/1/meter/limGr` (limiter GR, dB), `/ll/1/alarm/agc` (0/1 — engages when the limiter has been working hard over the last 10 s), and `/ll/1/license/state` (`demo` / `licensed` / `expired`). Knob values echo back on change to the same `/ll/1/knob/…` addresses.
+Outbound (feedback, 10 Hz): `/ll/1/agc/gr` (AGC gain, dB, positive = cutting), `/ll/1/meter/lufsS` (short-term LUFS), `/ll/1/meter/limGr` (limiter GR, dB), `/ll/1/alarm/agc` (0/1 — engages when the limiter has been working hard over the last 10 s), and `/ll/1/license/state` (`pending` / `demo` / `licensed` / `expired`). Knob values echo back on change to the same `/ll/1/knob/…` addresses.
 
 Values are plain floats (int accepted inbound) in real units, not normalized.
 
@@ -233,7 +233,7 @@ Values are plain floats (int accepted inbound) in real units, not normalized.
 | Latency | A few milliseconds (limiter lookahead + oversampling), reported to the host and compensated automatically |
 | System requirements | macOS 10.15+ (Apple Silicon & Intel, universal) · Windows 10+ (x64) |
 | Activation | Per-machine license (`MKCL-` key); brief internet connection at activation only — never for audio |
-| Demo | Fully featured, 14 days from first launch; passes audio through unprocessed after expiry |
+| Demo | Opt-in 14-day trial; passes audio through until you start, and again after expiry |
 
 ---
 

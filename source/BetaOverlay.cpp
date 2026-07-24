@@ -14,9 +14,8 @@ namespace
     const auto kCol_dimText    = kCol_brandCream.withAlpha (0.42f);
     const auto kCol_midText    = kCol_brandCream.withAlpha (0.65f);
 
-    // Bumped from 520x260 to fit a multi-line key input. MKCL- (paid)
-    // keys are ~340 base64 chars and need to wrap across a few lines;
-    // SLVL- (beta) keys still fit on one line.
+    // Tall enough for the StartTrial two-button layout and for a
+    // multi-line MKCL- key on Activate (~340 base64 chars wrapping).
     constexpr int kCardW = 560;
     constexpr int kCardH = 320;
 }
@@ -73,6 +72,22 @@ BetaOverlay::BetaOverlay()
     cancelBtn.onClick = [this] { if (onCancel) onCancel(); };
     addChildComponent (cancelBtn);
 
+    // Start-trial primary — coral fill to match brand CTAs.
+    startTrialBtn.setColour (juce::TextButton::buttonColourId,    kCol_brandCoral.withAlpha (0.90f));
+    startTrialBtn.setColour (juce::TextButton::buttonOnColourId,  kCol_brandCoral);
+    startTrialBtn.setColour (juce::TextButton::textColourOffId,   kCol_nearBlack);
+    startTrialBtn.setColour (juce::TextButton::textColourOnId,    kCol_nearBlack);
+    startTrialBtn.onClick = [this] { if (onStartTrial) onStartTrial(); };
+    addChildComponent (startTrialBtn);
+
+    // Secondary path onto Activate from the opt-in card.
+    haveKeyBtn.setColour (juce::TextButton::buttonColourId,    juce::Colours::transparentBlack);
+    haveKeyBtn.setColour (juce::TextButton::buttonOnColourId,  kCol_brandCream.withAlpha (0.08f));
+    haveKeyBtn.setColour (juce::TextButton::textColourOffId,   kCol_midText);
+    haveKeyBtn.setColour (juce::TextButton::textColourOnId,    kCol_brandCream);
+    haveKeyBtn.onClick = [this] { if (onHaveLicenseKey) onHaveLicenseKey(); };
+    addChildComponent (haveKeyBtn);
+
     // Error label — hidden until a bad submit lights it up.
     errorLabel.setJustificationType (juce::Justification::centred);
     errorLabel.setFont (juce::Font (juce::FontOptions (13.0f)));
@@ -118,8 +133,10 @@ void BetaOverlay::setExpirationDateText (const juce::String& dateStr)
 void BetaOverlay::setBusy (bool b)
 {
     busy = b;
-    keyInput .setEnabled (! b);
-    submitBtn.setEnabled (! b);
+    keyInput    .setEnabled (! b);
+    submitBtn   .setEnabled (! b);
+    startTrialBtn.setEnabled (! b);
+    haveKeyBtn  .setEnabled (! b);
     if (b)
     {
         errorLabel.setText ("Contacting activation server\u2026",
@@ -139,10 +156,13 @@ void BetaOverlay::showError (const juce::String& msg)
 
 void BetaOverlay::updateChildVisibility()
 {
+    const bool starting   = mode == Mode::StartTrial;
     const bool activating = mode == Mode::Activate;
-    keyInput  .setVisible (activating);
-    submitBtn .setVisible (activating);
-    cancelBtn .setVisible (activating && dismissable);
+    keyInput     .setVisible (activating);
+    submitBtn    .setVisible (activating);
+    cancelBtn    .setVisible (activating && dismissable);
+    startTrialBtn.setVisible (starting);
+    haveKeyBtn   .setVisible (starting);
     if (! activating)
         errorLabel.setVisible (false);
 }
@@ -179,20 +199,22 @@ void BetaOverlay::paint (juce::Graphics& g)
     // understands the plugin is there, just gated.
     g.fillAll (kCol_nearBlack.withAlpha (0.92f));
 
-    const auto card    = cardBounds().toFloat();
-    const auto accent  = mode == Mode::Expired ? kCol_brandCoral : kCol_brandSage;
+    const auto card   = cardBounds().toFloat();
+    const auto accent = mode == Mode::Expired ? kCol_brandCoral : kCol_brandSage;
 
-    // Beta builds ask for a tester key; paid builds ask for the purchase
-    // license key. The Expired branch is beta-only — release builds
-    // compile the expiry gate out, so isBetaExpired() is always false
-    // and that mode is unreachable.
-   #if STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS
-    const auto activateHeadline = juce::String ("ACTIVATE STREAM LEVELER BETA");
-   #else
-    const auto activateHeadline = juce::String ("ACTIVATE LIVESTREAM LEVELER");
-   #endif
-    const auto headline = mode == Mode::Expired ? juce::String ("BETA EXPIRED")
-                                                : activateHeadline;
+    juce::String headline;
+    if (mode == Mode::Expired)
+        headline = "BETA EXPIRED";
+    else if (mode == Mode::StartTrial)
+        headline = "START YOUR 14-DAY TRIAL";
+    else
+    {
+       #if STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS
+        headline = "ACTIVATE STREAM LEVELER BETA";
+       #else
+        headline = "ACTIVATE LIVESTREAM LEVELER";
+       #endif
+    }
 
     g.setColour (kCol_well);
     g.fillRoundedRectangle (card, 6.0f);
@@ -233,6 +255,22 @@ void BetaOverlay::paint (juce::Graphics& g)
                     card.withTrimmedTop (158.0f).withHeight (20.0f).toNearestInt(),
                     juce::Justification::centred);
     }
+    else if (mode == Mode::StartTrial)
+    {
+        g.setColour (kCol_midText);
+        g.setFont (juce::Font (juce::FontOptions (14.0f)));
+        g.drawFittedText (
+            "Full processing for 14 days once you start \u2014 long enough for a Sunday service.\n"
+            "The clock does not start until you click below.",
+            card.withTrimmedTop (78.0f).withHeight (56.0f).reduced (36, 0).toNearestInt(),
+            juce::Justification::centred, 3);
+
+        g.setColour (kCol_dimText);
+        g.setFont (juce::Font (juce::FontOptions (12.0f)));
+        g.drawText ("Audio is passing through unprocessed until you start or activate.",
+                    card.withBottom (card.getBottom() - 16.0f).withTop (card.getBottom() - 36.0f).toNearestInt(),
+                    juce::Justification::centred);
+    }
     else  // Activate
     {
         g.setColour (kCol_midText);
@@ -245,9 +283,10 @@ void BetaOverlay::paint (juce::Graphics& g)
                     card.withTrimmedTop (74.0f).withHeight (22.0f).toNearestInt(),
                     juce::Justification::centred);
 
-        // Only accurate once the overlay is mandatory (trial expired).
-        // A user who opens it early via the pill (dismissable) is still
-        // hearing the processed chain.
+        // Only accurate once the overlay is mandatory (trial expired /
+        // not started → Activate). A user who opens it early via the
+        // pill (dismissable, trial still running) is still hearing the
+        // processed chain.
         if (! dismissable)
         {
             g.setColour (kCol_dimText);
@@ -270,6 +309,17 @@ void BetaOverlay::resized()
     constexpr int inputH = 92;   // ~6 lines at 13px font — accommodates a wrapped MKCL- key
     constexpr int btnW   = 120;
     constexpr int btnH   = 32;
+    constexpr int startW = 200;
+    constexpr int keyW   = 200;
+
+    if (mode == Mode::StartTrial)
+    {
+        const int startY = card.getY() + 150;
+        startTrialBtn.setBounds (card.getCentreX() - startW / 2, startY, startW, 36);
+        haveKeyBtn.setBounds (card.getCentreX() - keyW / 2, startY + 48, keyW, btnH);
+        errorLabel.setBounds (card.getX() + 16, startY + 88, card.getWidth() - 32, 18);
+        return;
+    }
 
     const int inputX = card.getCentreX() - inputW / 2;
     const int inputY = card.getY() + 110;

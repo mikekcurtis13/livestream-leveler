@@ -241,13 +241,17 @@ private:
     juce::String        lastTesterName;
 
     // True when the user manually opened the activation overlay during
-    // the trial window (via the clickable TRIAL badge). Forces the
-    // overlay into Activate mode even before trial expiry. Reset on
-    // Cancel or on successful activation.
+    // the trial window (via the clickable TRIAL badge / Activate pill).
+    // Forces Activate mode even before trial expiry. Reset on Cancel or
+    // on successful activation.
     bool userInvokedActivation { false };
 
+    // True when Activate was reached from StartTrial via "I have a
+    // license key". Cancel returns to StartTrial instead of hiding.
+    bool activateFromStartTrial { false };
+
     // Cream "Activate" pill that lives on the right side of the AGC
-    // banner. Visible only when unlicensed + in-trial. Click → flip
+    // banner. Visible only when unlicensed + trial running. Click → flip
     // userInvokedActivation true → overlay appears in Activate mode
     // with a Cancel affordance. Hidden / disabled in every other
     // licensing state. Custom paint matches the banner title's font +
