@@ -273,6 +273,14 @@ LivestreamLevelerProcessor::LivestreamLevelerProcessor()
         }
     }
 
+   #if STREAM_LEVELER_PROCESSOR_TEST
+    // DSP unit tests expect the wet path. Trial/license scenarios call
+    // setLicensedForTest (false) (and startTrial when needed). Without this,
+    // opt-in trial leaves every fresh processor in passthrough and suites
+    // like generated-show torture collapse to zeros on CI.
+    licensed.store (true, std::memory_order_relaxed);
+   #endif
+
    #if ! STREAM_LEVELER_PROCESSOR_TEST
     {
         // OSC control surface for Bitfocus Companion.
