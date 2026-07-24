@@ -68,6 +68,7 @@ OscBridge::OscBridge (juce::AudioProcessorValueTreeState& apvtsRef,
                       FloatGetter  gLufs,
                       FloatGetter  gLim,
                       BoolGetter   isLic,
+                      BoolGetter   isStarted,
                       BoolGetter   isExp,
                       BypassSetter setBp)
     : apvts          (apvtsRef),
@@ -75,6 +76,7 @@ OscBridge::OscBridge (juce::AudioProcessorValueTreeState& apvtsRef,
       getLufsSFn     (std::move (gLufs)),
       getLimGrFn     (std::move (gLim)),
       isLicensedFn   (std::move (isLic)),
+      isTrialStartedFn (std::move (isStarted)),
       isDemoExpiredFn(std::move (isExp)),
       setBypassFn    (std::move (setBp))
 {
@@ -162,9 +164,11 @@ void OscBridge::timerCallback()
 
     // License state — change-detected so Companion's feedback widget
     // doesn't repaint 10×/sec for no reason.
-    juce::String state = "demo";
-    if      (isLicensedFn())    state = "licensed";
-    else if (isDemoExpiredFn()) state = "expired";
+    juce::String state = "pending";
+    if      (isLicensedFn())                          state = "licensed";
+    else if (isDemoExpiredFn())                       state = "expired";
+    else if (isTrialStartedFn())                      state = "demo";
+    // else remains "pending" — trial not started yet
 
     if (state != lastLicenseState)
     {

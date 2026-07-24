@@ -4,10 +4,11 @@
 
 #include <cstdint>
 
-// Calendar trial for unlicensed installs. First launch stamps a start
-// time next to license.key; the full chain runs until that stamp is
-// 14 days old, then audio passes through unchanged (same live-safe
-// path as beta expiry). Licensed users never consult this.
+// Calendar trial for unlicensed installs. The clock does NOT start on
+// first open — the operator must click "Start 14-day trial" in the
+// overlay. Until then audio passes through unchanged (same live-safe
+// path as expiry). After they start, the full chain runs until the
+// stamp is 14 days old. Licensed users never consult this.
 //
 // Wall clock, not a monotonic counter — the trial has to survive
 // process restarts and Sunday-service runtimes. A last-seen watermark
@@ -26,7 +27,13 @@ namespace mkc::trial
         bool        tampered   { false };
     };
 
+    inline bool hasStarted (const State& s) noexcept
+    {
+        return s.startMs > 0 && s.lastSeenMs > 0;
+    }
+
     // Format on disk: "startMs|lastSeenMs" (decimal, ASCII).
+    // Missing / malformed file → empty State (not started).
     inline State parse (const juce::String& text) noexcept
     {
         State s;
@@ -50,21 +57,24 @@ namespace mkc::trial
         return juce::String (s.startMs) + "|" + juce::String (s.lastSeenMs);
     }
 
-    // Load existing state or mint a fresh start at `now`. Updates
-    // lastSeen (and persists via the returned state's fields — caller
-    // writes). Sets tampered when the clock has stepped backwards
-    // beyond the tolerance relative to the stored watermark.
-    inline State advance (const State& prior, juce::int64 now) noexcept
+    // Mint a fresh trial beginning at `now`.
+    inline State begin (juce::int64 now) noexcept
+    {
+        State s;
+        s.startMs    = now;
+        s.lastSeenMs = now;
+        s.tampered   = false;
+        return s;
+    }
+
+    // Refresh lastSeen for an already-started trial. Leaves a not-started
+    // State untouched (does NOT auto-mint — that only happens via begin()).
+    // Sets tampered when the clock has stepped backwards beyond tolerance.
+    inline State touch (const State& prior, juce::int64 now) noexcept
     {
         State s = prior;
-
-        if (s.startMs <= 0 || s.lastSeenMs <= 0)
-        {
-            s.startMs    = now;
-            s.lastSeenMs = now;
-            s.tampered   = false;
+        if (! hasStarted (s))
             return s;
-        }
 
         if (now + kClockRollbackToleranceMs < s.lastSeenMs)
         {
@@ -79,14 +89,20 @@ namespace mkc::trial
 
     inline bool isExpired (const State& s, juce::int64 now) noexcept
     {
+        if (! hasStarted (s)) return false;
         if (s.tampered) return true;
-        if (s.startMs <= 0) return false;
         return now >= s.startMs + kDurationMs;
+    }
+
+    // True while the trial is running (started, not expired).
+    inline bool isActive (const State& s, juce::int64 now) noexcept
+    {
+        return hasStarted (s) && ! isExpired (s, now);
     }
 
     inline juce::int64 remainingMs (const State& s, juce::int64 now) noexcept
     {
-        if (isExpired (s, now)) return 0;
+        if (! isActive (s, now)) return 0;
         return juce::jmax ((juce::int64) 0, s.startMs + kDurationMs - now);
     }
 

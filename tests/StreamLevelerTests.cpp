@@ -497,11 +497,19 @@ namespace
         CHECK (mkc::trial::parse ({}).startMs == 0);
         CHECK (mkc::trial::parse ("abc").startMs == 0);
         CHECK (mkc::trial::parse ("12").startMs == 0);
+        CHECK (! mkc::trial::hasStarted (mkc::trial::parse ({})));
 
-        const auto minted = mkc::trial::advance ({}, now);
+        // touch() on a not-started state must NOT mint a start.
+        const auto untouched = mkc::trial::touch ({}, now);
+        CHECK (! mkc::trial::hasStarted (untouched));
+        CHECK (untouched.startMs == 0);
+
+        const auto minted = mkc::trial::begin (now);
         CHECK (minted.startMs == now);
         CHECK (minted.lastSeenMs == now);
         CHECK (! minted.tampered);
+        CHECK (mkc::trial::hasStarted (minted));
+        CHECK (mkc::trial::isActive (minted, now));
         CHECK (! mkc::trial::isExpired (minted, now));
         CHECK (mkc::trial::remainingMs (minted, now) == mkc::trial::kDurationMs);
         CHECK (mkc::trial::remainingWholeDays (mkc::trial::remainingMs (minted, now)) == 14);
@@ -516,13 +524,13 @@ namespace
         mkc::trial::State prior;
         prior.startMs    = now;
         prior.lastSeenMs = now + 10 * day;
-        const auto rolled = mkc::trial::advance (prior, now);
+        const auto rolled = mkc::trial::touch (prior, now);
         CHECK (rolled.tampered);
         CHECK (rolled.lastSeenMs == prior.lastSeenMs);   // watermark not laundered
         CHECK (mkc::trial::isExpired (rolled, now));
 
         // Small rollback within tolerance advances lastSeen normally.
-        const auto mild = mkc::trial::advance (prior, prior.lastSeenMs - 30LL * 60 * 1000);
+        const auto mild = mkc::trial::touch (prior, prior.lastSeenMs - 30LL * 60 * 1000);
         CHECK (! mild.tampered);
         CHECK (mild.lastSeenMs == prior.lastSeenMs - 30LL * 60 * 1000);
 
@@ -536,13 +544,22 @@ namespace
     {
         LivestreamLevelerProcessor processor;
         processor.setLicensedForTest (false);
+        CHECK (! processor.isTrialStarted());
         CHECK (! processor.isDemoExpired());
+        CHECK (processor.getDemoRemainingMs() == 0);
+        CHECK (processor.shouldPassthrough());
+
+        processor.startTrial();
+        CHECK (processor.isTrialStarted());
+        CHECK (! processor.isDemoExpired());
+        CHECK (! processor.shouldPassthrough());
         CHECK (processor.getDemoRemainingMs() > 13LL * 24 * 60 * 60 * 1000);
         CHECK (mkc::trial::remainingWholeDays (processor.getDemoRemainingMs()) == 14);
 
         processor.forceDemoExpiredForTest();
         CHECK (processor.isDemoExpired());
         CHECK (processor.getDemoRemainingMs() == 0);
+        CHECK (processor.shouldPassthrough());
     }
 
     void testLegacyLicenseRoundTrip()
@@ -2866,6 +2883,7 @@ namespace
     {
         LivestreamLevelerProcessor processor;
         processor.setLicensedForTest (false);
+        processor.startTrial();
         processor.setRateAndBufferSizeDetails (kSampleRate, 512);
         processor.prepareToPlay (kSampleRate, 512);
 

@@ -34,7 +34,7 @@ Consistent audio for your livestream listeners no matter what's happening in the
 
 [primary button] Get the demo
 [secondary button] Read the manual
-[microcopy] FREE — 14-day trial from first launch, no key required. Run it on Sunday. License when you're ready.
+[microcopy] FREE — 14-day trial, starts when you say so. No key required. Run it on Sunday.
 
 [hero image] screenshots/main-ui.jpg
 
@@ -154,7 +154,7 @@ So I built one. Bumper-bowling for the feed: it keeps things off the edges witho
 
 ### Try it free, license it once
 
-Open the plugin and run the full chain for 14 days from first launch — no key, no card. Long enough for a Sunday service. License when you're ready; the key is yours to keep.
+Open the plugin, click **Start 14-day trial**, and run the full chain for two weeks — no key, no card. Long enough for a Sunday service. License when you're ready; the key is yours to keep.
 
 [price card]
 - Livestream Leveler

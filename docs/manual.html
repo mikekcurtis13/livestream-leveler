@@ -384,7 +384,7 @@
 </ol>
 
 <div class="callout teal">
-  <p>Don't have a key yet? Insert the plugin without one and it runs fully featured for <strong>14 days from first launch</strong> in Trial mode. After the trial expires, audio passes through unprocessed until you activate — live feeds never go silent. See <a href="#licensing">Demo &amp; activation</a>.</p>
+  <p>Don't have a key yet? Insert the plugin without one and you'll see a <strong>Start 14-day trial</strong> prompt. The clock starts only when you click it — full processing for 14 days after that. Until you start (or activate), audio passes through unprocessed so live feeds never go silent. See <a href="#licensing">Demo &amp; activation</a>.</p>
 </div>
 
 <div class="callout sage">
@@ -580,7 +580,7 @@
 
 <h2 class="section" id="licensing"><span class="accent"></span>Demo &amp; activation</h2>
 
-<p><strong>Trial mode.</strong> Insert the plugin without a key and it runs <strong>fully featured for 14 days from first launch</strong> — a <code>TRIAL · N DAYS LEFT</code> readout sits in the header. When the trial expires, audio passes through unprocessed until you activate; live feeds never go silent. Reinserting does not reset the clock. The activation overlay only appears when you ask for it (click the <strong>ACTIVATE</strong> pill in the Gain Activity banner, or the TRIAL badge) or when the trial runs out — it stays out of your way otherwise.</p>
+<p><strong>Trial mode.</strong> First open shows a <strong>Start your 14-day trial</strong> overlay — the clock does not start until you click it. After you start, the plugin runs <strong>fully featured for 14 days</strong> with a <code>TRIAL · N DAYS LEFT</code> readout in the header. When the trial expires, audio passes through unprocessed until you activate; live feeds never go silent. Reinserting does not reset the clock. During the trial, the activation overlay only appears when you ask for it (click the <strong>ACTIVATE</strong> pill in the Gain Activity banner, or the TRIAL badge) or when the trial runs out.</p>
 
 <p><strong>Activating.</strong> Your license key is the <code>MKCL-…</code> code in your purchase email. Paste it into the activation overlay and hit Enter. The plugin contacts the activation server once, receives a per-machine activation token, and stores both locally — after that, every instance and every project on that machine picks the license up automatically, with no further network access. <strong>Internet is required at activation only, never for audio processing.</strong> There is no offline activation path — if the machine can't reach the internet at all, activate it somewhere with a connection first or email support.</p>
 
@@ -612,7 +612,7 @@
   <dt><code>/ll/1/knob/dialogBias</code></dt><dd>LU, 0 to 10</dd>
 </dl>
 
-<p>Outbound (feedback, 10 Hz): <code>/ll/1/agc/gr</code> (AGC gain, dB, positive = cutting), <code>/ll/1/meter/lufsS</code> (short-term LUFS), <code>/ll/1/meter/limGr</code> (limiter GR, dB), <code>/ll/1/alarm/agc</code> (0/1 — engages when the limiter has been working hard over the last 10 s), and <code>/ll/1/license/state</code> (<code>demo</code> / <code>licensed</code> / <code>expired</code>). Knob values echo back on change to the same <code>/ll/1/knob/…</code> addresses.</p>
+<p>Outbound (feedback, 10 Hz): <code>/ll/1/agc/gr</code> (AGC gain, dB, positive = cutting), <code>/ll/1/meter/lufsS</code> (short-term LUFS), <code>/ll/1/meter/limGr</code> (limiter GR, dB), <code>/ll/1/alarm/agc</code> (0/1 — engages when the limiter has been working hard over the last 10 s), and <code>/ll/1/license/state</code> (<code>pending</code> / <code>demo</code> / <code>licensed</code> / <code>expired</code>). Knob values echo back on change to the same <code>/ll/1/knob/…</code> addresses.</p>
 
 <p>Values are plain floats (int accepted inbound) in real units, not normalized.</p>
 
@@ -628,7 +628,7 @@
   <dt>Latency</dt><dd>A few milliseconds (limiter lookahead + oversampling), reported to the host and compensated automatically</dd>
   <dt>System requirements</dt><dd>macOS 10.15+ (Apple Silicon &amp; Intel, universal) · Windows 10+ (x64)</dd>
   <dt>Activation</dt><dd>Per-machine license (<code>MKCL-</code> key); brief internet connection at activation only — never for audio</dd>
-  <dt>Demo</dt><dd>Fully featured, 14 days from first launch; passes audio through unprocessed after expiry</dd>
+  <dt>Demo</dt><dd>Opt-in 14-day trial; passes audio through until you start, and again after expiry</dd>
 </dl>
 
 <h2 class="section" id="support"><span class="accent"></span>Troubleshooting &amp; support</h2>

@@ -216,7 +216,7 @@ LivestreamLevelerProcessor::LivestreamLevelerProcessor()
       apvts (*this, nullptr, "params", createLayout())
 {
     refreshBetaExpiration();
-    loadOrCreateTrialState();
+    loadTrialState();
 
     cachedMachineId = mkc::activation::getMachineId();
 
@@ -286,6 +286,7 @@ LivestreamLevelerProcessor::LivestreamLevelerProcessor()
             [this] { return getShortTermLufs(); },
             [this] { return getLimiterGrDb(); },
             [this] { return isLicensed(); },
+            [this] { return isTrialStarted(); },
             [this] { return isDemoExpired(); },
             [this] (bool on)
             {
@@ -342,6 +343,14 @@ juce::int64 LivestreamLevelerProcessor::getDemoRemainingMs() const noexcept
     return mkc::trial::remainingMs (s, juce::Time::currentTimeMillis());
 }
 
+bool LivestreamLevelerProcessor::isTrialStarted() const noexcept
+{
+    mkc::trial::State s;
+    s.startMs    = trialStartMs;
+    s.lastSeenMs = trialLastSeenMs;
+    return mkc::trial::hasStarted (s);
+}
+
 bool LivestreamLevelerProcessor::isDemoExpired() const noexcept
 {
    #if STREAM_LEVELER_PROCESSOR_TEST
@@ -374,6 +383,8 @@ void LivestreamLevelerProcessor::writeTrialState() const
    #if STREAM_LEVELER_PROCESSOR_TEST
     return;   // tests stay in-memory — never touch the developer's trial stamp
    #else
+    if (! isTrialStarted())
+        return;
     mkc::trial::State s;
     s.startMs    = trialStartMs;
     s.lastSeenMs = trialLastSeenMs;
@@ -383,28 +394,53 @@ void LivestreamLevelerProcessor::writeTrialState() const
    #endif
 }
 
-void LivestreamLevelerProcessor::loadOrCreateTrialState()
+void LivestreamLevelerProcessor::loadTrialState()
 {
     const auto now = juce::Time::currentTimeMillis();
 
    #if STREAM_LEVELER_PROCESSOR_TEST
-    // Fresh in-memory trial for every test processor — no disk I/O, so
-    // unit tests don't stamp or extend the developer's real trial.
-    trialStartMs    = now;
-    trialLastSeenMs = now;
+    // Tests start unstarted — call startTrial() explicitly when a scenario
+    // needs an active trial. No disk I/O.
+    trialStartMs    = 0;
+    trialLastSeenMs = 0;
     trialTampered   = false;
+    juce::ignoreUnused (now);
     return;
    #else
     const auto prior = mkc::trial::parse (getTrialStateFile().loadFileAsString());
-    const auto next  = mkc::trial::advance (prior, now);
+    if (! mkc::trial::hasStarted (prior))
+    {
+        trialStartMs    = 0;
+        trialLastSeenMs = 0;
+        trialTampered   = false;
+        return;
+    }
+
+    const auto next = mkc::trial::touch (prior, now);
     trialStartMs    = next.startMs;
     trialLastSeenMs = next.lastSeenMs;
     trialTampered   = next.tampered;
-    // Persist whenever we minted a new start or advanced lastSeen. Skip
-    // the write on a detected rollback so we don't launder the watermark.
+    // Persist lastSeen advance. Skip the write on a detected rollback so
+    // we don't launder the watermark.
     if (! next.tampered)
         writeTrialState();
    #endif
+}
+
+void LivestreamLevelerProcessor::startTrial()
+{
+    if (isTrialStarted())
+        return;
+
+    const auto now = juce::Time::currentTimeMillis();
+    const auto s   = mkc::trial::begin (now);
+    trialStartMs    = s.startMs;
+    trialLastSeenMs = s.lastSeenMs;
+    trialTampered   = false;
+   #if STREAM_LEVELER_PROCESSOR_TEST
+    forceTrialExpiredForTest = false;
+   #endif
+    writeTrialState();
 }
 
 bool LivestreamLevelerProcessor::activateLocally (const juce::String& enteredKey,
@@ -934,10 +970,10 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
 
     // Reasons to revert to passthrough:
     //   - Beta build past its hardcoded expiration date.
-    //   - Unlicensed AND past the 14-day calendar trial (first launch).
-    // Licensed users skip both branches; unlicensed users get the full
-    // chain for 14 days from first launch so they can run a real Sunday
-    // service before activating.
+    //   - Unlicensed AND the 14-day trial was never started (opt-in).
+    //   - Unlicensed AND past the 14-day calendar trial.
+    // Licensed users skip all three; unlicensed users get the full
+    // chain only after they click Start Trial, for 14 days.
     //
     // The cheap memcpy passthrough is only taken once the bypass
     // crossfade has fully landed on dry. The expiry edge fires mid-
@@ -951,7 +987,8 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     // from ramp 0 through the same code path.
     const bool passthrough =
         betaExpired.load (std::memory_order_relaxed)
-        || (! licensed.load (std::memory_order_relaxed) && isDemoExpired());
+        || (! licensed.load (std::memory_order_relaxed)
+            && (! isTrialStarted() || isDemoExpired()));
 
     if (passthrough && bypassRamp <= 0.0f)
     {

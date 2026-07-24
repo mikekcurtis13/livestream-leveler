@@ -16,7 +16,7 @@ namespace mkc {
 //   /ll/1/agc/gr          float (signed dB; + = cut, − = boost)   @ 10 Hz
 //   /ll/1/meter/lufsS     float (short-term LUFS)                 @ 10 Hz
 //   /ll/1/meter/limGr     float (limiter GR dB, ≥ 0)              @ 10 Hz
-//   /ll/1/license/state   string ("licensed" | "demo" | "expired") on-change
+//   /ll/1/license/state   string ("licensed" | "demo" | "pending" | "expired") on-change
 //   /ll/1/alarm/agc       int (0|1) — on-change. Fires when the
 //                         limiter has been engaged for ≥2 s cumulative
 //                         in the last 10 s. Hysteresis built in so a
@@ -54,6 +54,7 @@ public:
                FloatGetter  getLufsS,
                FloatGetter  getLimiterGrDb,
                BoolGetter   isLicensed,
+               BoolGetter   isTrialStarted,
                BoolGetter   isDemoExpired,
                BypassSetter setBypass);
     ~OscBridge() override;
@@ -79,6 +80,7 @@ private:
     FloatGetter  getLufsSFn;
     FloatGetter  getLimGrFn;
     BoolGetter   isLicensedFn;
+    BoolGetter   isTrialStartedFn;
     BoolGetter   isDemoExpiredFn;
     BypassSetter setBypassFn;
 

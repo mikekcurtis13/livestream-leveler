@@ -951,13 +951,37 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
                 }
                 safe->overlay.setBusy (false);
                 safe->userInvokedActivation = false;
+                safe->activateFromStartTrial = false;
                 safe->syncOverlayState();
                 safe->repaint();
             });
     };
+    overlay.onStartTrial = [this]
+    {
+        proc.startTrial();
+        userInvokedActivation = false;
+        activateFromStartTrial = false;
+        syncOverlayState();
+        repaint();
+    };
+    overlay.onHaveLicenseKey = [this]
+    {
+        activateFromStartTrial = true;
+        userInvokedActivation = false;
+        syncOverlayState();
+        repaint();
+    };
     overlay.onCancel = [this]
     {
-        userInvokedActivation = false;
+        if (activateFromStartTrial)
+        {
+            // Back to the opt-in card — trial still not started.
+            activateFromStartTrial = false;
+        }
+        else
+        {
+            userInvokedActivation = false;
+        }
         syncOverlayState();
         repaint();
     };
@@ -1109,7 +1133,7 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
                     g.drawText (tag, tagArea, juce::Justification::centredLeft);
                 }
             }
-            else if (! proc.isDemoExpired())
+            else if (proc.isTrialStarted() && ! proc.isDemoExpired())
             {
                 const auto remaining = proc.getDemoRemainingMs();
                 const int days = mkc::trial::remainingWholeDays (remaining);
@@ -2056,13 +2080,19 @@ void LivestreamLevelerEditor::DeviceRemovedOverlay::paint (juce::Graphics& g)
 BetaOverlay::Mode LivestreamLevelerEditor::resolveOverlayMode() const
 {
     if (proc.isBetaExpired()) return BetaOverlay::Mode::Expired;
+    if (proc.isLicensed())    return BetaOverlay::Mode::Hidden;
 
-    // Unlicensed users get the full chain for 14 days from first launch —
-    // no overlay during that window so they can run a real service. The
-    // overlay appears either when the trial expires (mandatory) or when
-    // the user clicks the TRIAL badge / Activate pill early (dismissable
-    // — see setDismissable in syncOverlayState).
-    if (! proc.isLicensed() && (proc.isDemoExpired() || userInvokedActivation))
+    // Never started: opt-in card, unless they chose "I have a license key".
+    if (! proc.isTrialStarted())
+    {
+        if (activateFromStartTrial)
+            return BetaOverlay::Mode::Activate;
+        return BetaOverlay::Mode::StartTrial;
+    }
+
+    // Trial running or expired: Activate when expired (mandatory) or when
+    // the user opened it early via the pill / badge (dismissable).
+    if (proc.isDemoExpired() || userInvokedActivation)
         return BetaOverlay::Mode::Activate;
 
     return BetaOverlay::Mode::Hidden;
@@ -2072,12 +2102,12 @@ void LivestreamLevelerEditor::syncOverlayState()
 {
     const auto mode = resolveOverlayMode();
 
-    // Dismissable when the overlay is up only because the user invoked
-    // it during the trial window. Once the trial expires, the overlay is
-    // mandatory — Cancel is hidden so the user can't dismiss back into
-    // a passthrough-only plugin.
-    overlay.setDismissable (mode == BetaOverlay::Mode::Activate
-                            && ! proc.isDemoExpired());
+    // Dismissable Activate: early invoke during a running trial, or the
+    // "I have a key" path off StartTrial (Cancel returns to StartTrial).
+    // Mandatory Activate: trial expired — no Cancel.
+    const bool activateDismissable = activateFromStartTrial
+        || (proc.isTrialStarted() && ! proc.isDemoExpired() && userInvokedActivation);
+    overlay.setDismissable (mode == BetaOverlay::Mode::Activate && activateDismissable);
 
     if (mode != lastOverlayMode)
     {
@@ -2085,9 +2115,8 @@ void LivestreamLevelerEditor::syncOverlayState()
         lastOverlayMode = mode;
     }
 
-    // Activate pill is visible iff we're unlicensed, trial isn't expired,
-    // and the overlay isn't already up. Hidden in every other state.
-    const bool pillActive = ! proc.isLicensed()
+    // Activate pill only while the trial is running and the overlay is down.
+    const bool pillActive = proc.isTrialStarted()
                          && ! proc.isDemoExpired()
                          && mode == BetaOverlay::Mode::Hidden;
     if (activatePillBtn != nullptr)
@@ -2396,7 +2425,7 @@ void LivestreamLevelerEditor::timerCallback()
 
     // Repaint the trial badge when the displayed day count changes.
     // Cheap repaint — just the 14 px strip below the title.
-    if (! proc.isLicensed() && ! proc.isDemoExpired())
+    if (! proc.isLicensed() && proc.isTrialStarted() && ! proc.isDemoExpired())
     {
         const int newDays = mkc::trial::remainingWholeDays (proc.getDemoRemainingMs());
         if (newDays != lastTrialDaysShown)
