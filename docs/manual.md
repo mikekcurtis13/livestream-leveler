@@ -42,7 +42,7 @@ While you mix FOH, Livestream Leveler helps you wrangle:
 2. Restart your DAW or rescan plugins. Livestream Leveler shows up under **Michael Curtis**.
 3. Have your license key handy — it's the `MKCL-…` code in your purchase email. Click the **ACTIVATE** pill in the plugin, paste the key, and hit Enter. Activation contacts the activation server once, then sticks per machine across every plugin instance and project. You need a brief internet connection at activation; audio processing never does.
 
-> Don't have a key yet? Insert the plugin without one and it runs fully featured for **30 minutes per insert** in Demo mode. After the timer expires, audio passes through unprocessed until you activate — live feeds never go silent. See [Demo & activation](#demo--activation).
+> Don't have a key yet? Insert the plugin without one and it runs fully featured for **14 days from first launch** in Trial mode. After the trial expires, audio passes through unprocessed until you activate — live feeds never go silent. See [Demo & activation](#demo--activation).
 
 > **Standalone first launch:** the app starts with audio input muted to prevent accidental speaker feedback. Pick your input/output device from **Options → Audio/MIDI Settings**, then click **Unmute Input** when your routing is safe. See [Standalone notes](#standalone-notes).
 
@@ -146,7 +146,7 @@ The two big numbers below the meters. **SHORT TERM** (sage, 3 s) is the operator
 
 ### Gain Activity panel
 
-The right-hand panel shows the last 8 seconds of gain decomposed by stage: the leveling unit on top (AGC boost/cut, with the compressor's gain reduction banded under its cut curve), the limiter alone below. It's the quick visual answer to "what has the chain been doing?" — and the banner above it carries the ceiling readout and, in demo, the ACTIVATE pill.
+The right-hand panel shows the last 8 seconds of gain decomposed by stage: the leveling unit on top (AGC boost/cut, with the compressor's gain reduction banded under its cut curve), the limiter alone below. It's the quick visual answer to "what has the chain been doing?" — and the banner above it carries the ceiling readout and, in trial, the ACTIVATE pill.
 
 ---
 
@@ -180,7 +180,7 @@ Use it during a live show to prevent accidental bumps. Click again to release. T
 
 ## Demo & activation
 
-**Demo mode.** Insert the plugin without a key and it runs **fully featured for 30 minutes per insert** — a `DEMO MM:SS` readout counts down in the header. When the timer expires, audio passes through unprocessed until you activate; live feeds never go silent. Reinserting the plugin restarts the demo. The activation overlay only appears when you ask for it (click the **ACTIVATE** pill in the Gain Activity banner, or the DEMO badge) or when the demo runs out — it stays out of your way otherwise.
+**Trial mode.** Insert the plugin without a key and it runs **fully featured for 14 days from first launch** — a `TRIAL · N DAYS LEFT` readout sits in the header. When the trial expires, audio passes through unprocessed until you activate; live feeds never go silent. Reinserting does not reset the clock. The activation overlay only appears when you ask for it (click the **ACTIVATE** pill in the Gain Activity banner, or the TRIAL badge) or when the trial runs out — it stays out of your way otherwise.
 
 **Activating.** Your license key is the `MKCL-…` code in your purchase email. Paste it into the activation overlay and hit Enter. The plugin contacts the activation server once, receives a per-machine activation token, and stores both locally — after that, every instance and every project on that machine picks the license up automatically, with no further network access. **Internet is required at activation only, never for audio processing.** There is no offline activation path — if the machine can't reach the internet at all, activate it somewhere with a connection first or email support.
 
@@ -233,7 +233,7 @@ Values are plain floats (int accepted inbound) in real units, not normalized.
 | Latency | A few milliseconds (limiter lookahead + oversampling), reported to the host and compensated automatically |
 | System requirements | macOS 10.15+ (Apple Silicon & Intel, universal) · Windows 10+ (x64) |
 | Activation | Per-machine license (`MKCL-` key); brief internet connection at activation only — never for audio |
-| Demo | Fully featured, 30 minutes per insert; passes audio through unprocessed after expiry |
+| Demo | Fully featured, 14 days from first launch; passes audio through unprocessed after expiry |
 
 ---
 

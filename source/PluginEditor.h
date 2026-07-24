@@ -231,23 +231,23 @@ private:
     // without a DAW restart.
     int  betaCheckCounter  { 0 };
 
-    // Last "remaining demo seconds" value we rendered. -1 sentinel so
+    // Last "remaining trial days" value we rendered. -1 sentinel so
     // the first valid tick always paints, then we only repaint when
-    // the displayed MM:SS changes (once per second).
-    int  lastDemoSecShown  { -1 };
+    // the displayed day count changes.
+    int  lastTrialDaysShown { -1 };
 
     BetaOverlay         overlay;
     BetaOverlay::Mode   lastOverlayMode { BetaOverlay::Mode::Hidden };
     juce::String        lastTesterName;
 
     // True when the user manually opened the activation overlay during
-    // the demo window (via the clickable DEMO badge). Forces the
-    // overlay into Activate mode even before demo expiry. Reset on
+    // the trial window (via the clickable TRIAL badge). Forces the
+    // overlay into Activate mode even before trial expiry. Reset on
     // Cancel or on successful activation.
     bool userInvokedActivation { false };
 
     // Cream "Activate" pill that lives on the right side of the AGC
-    // banner. Visible only when unlicensed + in-demo. Click → flip
+    // banner. Visible only when unlicensed + in-trial. Click → flip
     // userInvokedActivation true → overlay appears in Activate mode
     // with a Cancel affordance. Hidden / disabled in every other
     // licensing state. Custom paint matches the banner title's font +

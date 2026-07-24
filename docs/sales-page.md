@@ -34,7 +34,7 @@ Consistent audio for your livestream listeners no matter what's happening in the
 
 [primary button] Get the demo
 [secondary button] Read the manual
-[microcopy] FREE — 30-minute demo per insert, no key required. Runs in your DAW or standalone.
+[microcopy] FREE — 14-day trial from first launch, no key required. Run it on Sunday. License when you're ready.
 
 [hero image] screenshots/main-ui.jpg
 
@@ -138,22 +138,13 @@ So I built one. Bumper-bowling for the feed: it keeps things off the edges witho
 
 ---
 
-## § [03] Testimonials  *(live, lorem ipsum placeholders)*
-
-[Filled with lorem ipsum for now. Swap in real beta-tester quotes before launch.]
+## § [03] Testimonials
 
 [section label] [ 03 ]  What engineers are saying
 
 ### From the beta desk
 
-Placeholder quotes — real beta feedback drops in here before launch.
-
-- "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua." — **Lorem Ipsum**, FOH Engineer
-- "Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat." — **Dolor Sit**, Broadcast Mixer
-- "Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur." — **Amet Consectetur**, Worship Tech Director
-- "Excepteur sint occaecat cupidatat non proident, sunt in culpa qui officia deserunt mollit anim id est laborum." — **Adipiscing Elit**, Production Manager
-- "Sed ut perspiciatis unde omnis iste natus error sit voluptatem accusantium doloremque laudantium, totam rem aperiam." — **Tempor Labore**, A1 Mixer
-- "Nemo enim ipsam voluptatem quia voluptas sit aspernatur aut odit aut fugit, sed quia consequuntur magni dolores." — **Magna Aliqua**, Streaming Engineer
+- "Your plugin is kind of brilliant and replaces my normal chain of 3 sometimes 4 plugins. Also it sounds good." — **Zach Anthony**, A1 Mixer
 
 ---
 
@@ -163,7 +154,7 @@ Placeholder quotes — real beta feedback drops in here before launch.
 
 ### Try it free, license it once
 
-Open the plugin and run the full chain for 30 minutes per insert — no key, no card. License when you're ready; the key is yours to keep.
+Open the plugin and run the full chain for 14 days from first launch — no key, no card. Long enough for a Sunday service. License when you're ready; the key is yours to keep.
 
 [price card]
 - Livestream Leveler
