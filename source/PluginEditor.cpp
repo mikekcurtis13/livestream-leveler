@@ -318,8 +318,8 @@ namespace
     // ── Activate pill ────────────────────────────────────────────────────
     // Cream-filled rounded pill with the same uppercase / bold / kerning
     // treatment as the section banners ("AUTOMATIC GAIN CONTROL", "GAIN
-    // ACTIVITY"), but rendered in brand coral. Sits on the right edge of
-    // the AGC banner while the plugin is in trial mode.
+    // ACTIVITY"), but rendered in brand coral. Centred over the Dialog
+    // Bias column in the AGC banner while the plugin is in trial mode.
     class ActivatePill final : public juce::Button,
                                 private juce::Timer
     {
@@ -1046,11 +1046,11 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
         repaint();
     };
 
-    // Cream "Activate" pill on the right side of the AGC banner. Far
-    // more discoverable than burying the affordance in the header tag.
-    // Visible only while unlicensed + in-trial; once licensed (or the
-    // trial expires, at which point the overlay takes over), the pill
-    // is hidden by syncOverlayState.
+    // Cream "Activate" pill centred over the Dialog Bias column in the
+    // AGC banner. Far more discoverable than burying the affordance in
+    // the header tag. Visible only while unlicensed + in-trial; once
+    // licensed (or the trial expires, at which point the overlay takes
+    // over), the pill is hidden by syncOverlayState.
     activatePillBtn = std::make_unique<ActivatePill>();
     activatePillBtn->setMouseCursor (juce::MouseCursor::PointingHandCursor);
     activatePillBtn->setTooltip (juce::String (juce::CharPointer_UTF8 (
@@ -2263,11 +2263,12 @@ void LivestreamLevelerEditor::resized()
     bypassButton  .setBounds (bypassX, btnY, kHeaderBtnW,   kHeaderBtnH);
     showModeButton.setBounds (lockX,   btnY, kShowModeBtnW, kHeaderBtnH);
 
-    // "Activate" pill, right side of the AGC banner. Banner top =
-    // kKnobAreaY, banner height = kHeaderBarH.
+    // "Activate" pill, centred over the Dialog Bias knob column in the
+    // AGC banner. Banner top = kKnobAreaY, banner height = kHeaderBarH.
     constexpr int kPillW = 118;
     constexpr int kPillH = 24;
-    const int pillX = kWinW - kKnobAreaR - 12 - kPillW;
+    const int biasCellCx = kKnobAreaX + 2 * cellW + cellW / 2;
+    const int pillX = biasCellCx - kPillW / 2;
     const int pillY = kKnobAreaY + (kHeaderBarH - kPillH) / 2;
     if (activatePillBtn != nullptr)
         activatePillBtn->setBounds (pillX, pillY, kPillW, kPillH);

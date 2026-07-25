@@ -264,9 +264,9 @@ private:
     // license key". Cancel returns to StartTrial instead of hiding.
     bool activateFromStartTrial { false };
 
-    // Cream "Activate" pill that lives on the right side of the AGC
-    // banner. Visible only when unlicensed + trial running. Click → flip
-    // userInvokedActivation true → overlay appears in Activate mode
+    // Cream "Activate" pill centred over the Dialog Bias column in the
+    // AGC banner. Visible only when unlicensed + trial running. Click →
+    // flip userInvokedActivation true → overlay appears in Activate mode
     // with a Cancel affordance. Hidden / disabled in every other
     // licensing state. Custom paint matches the banner title's font +
     // kerning (cream fill, coral text), so the body is defined in
