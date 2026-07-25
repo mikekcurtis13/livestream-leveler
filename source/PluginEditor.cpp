@@ -1155,7 +1155,7 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
             f.setExtraKerningFactor (0.18f);
             g.setFont (f);
 
-            const juce::Rectangle<int> tagArea (kPadX, kHeaderH - 18, 360, 14);
+            const auto tagArea = licensedTagBounds();
 
             if (proc.isLicensed())
             {
@@ -1166,6 +1166,8 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
                     // seat info so the user can see "1 OF 2 MACHINES" or
                     // a coral over-limit warning. Beta (SLVL-) licenses
                     // have seatCount = -1 and just show "LICENSED / NAME".
+                    // Paid tags are clickable (deactivate); busy shows
+                    // DEACTIVATING so a double-click doesn't re-fire.
                     const int cnt = proc.getSeatCount();
                     const int lim = proc.getSeatLimit();
                     juce::String tag = "LICENSED / " + name;
@@ -1175,7 +1177,11 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
                     // "Â·" once it got to JUCE's String — depends on the
                     // host's locale at compile time. fromUTF8 sidesteps it.
                     const juce::String midDot = juce::String::fromUTF8 ("\xc2\xb7");
-                    if (cnt > 0)
+                    if (proc.isDeactivationBusy())
+                    {
+                        tag += "   " + midDot + "   DEACTIVATING";
+                    }
+                    else if (cnt > 0)
                     {
                         if (lim > 0)
                         {
@@ -2419,8 +2425,87 @@ void LivestreamLevelerEditor::finishLearn()
 
 // ─────────────────────────────────────────────────────────────────────────────
 
+juce::Rectangle<int> LivestreamLevelerEditor::licensedTagBounds()
+{
+    return { kPadX, kHeaderH - 18, 360, 14 };
+}
+
+bool LivestreamLevelerEditor::isPaidLicenseActive() const
+{
+    if (! proc.isLicensed())
+        return false;
+    // Seat counts are populated for MKCL- activations (and restored from
+    // activation.seats). If that file is missing, fall back to the key
+    // prefix so a paid license can still release its seat. SLVL- beta
+    // keys stay non-clickable — no machine binding to release.
+    if (proc.getSeatCount() >= 0)
+        return true;
+    const auto key = LivestreamLevelerProcessor::getLicenseFile().loadFileAsString().trim();
+    return key.toUpperCase().startsWith ("MKCL-");
+}
+
+void LivestreamLevelerEditor::confirmAndDeactivate()
+{
+    if (proc.isDeactivationBusy() || ! isPaidLicenseActive())
+        return;
+
+    juce::Component::SafePointer<LivestreamLevelerEditor> safe (this);
+    juce::AlertWindow::showAsync (
+        juce::MessageBoxOptions()
+            .withIconType (juce::MessageBoxIconType::QuestionIcon)
+            .withTitle ("Deactivate this machine?")
+            .withMessage ("Releases one seat so you can activate on another machine.")
+            .withButton ("Deactivate")
+            .withButton ("Cancel")
+            .withAssociatedComponent (this),
+        [safe] (int result)
+        {
+            if (safe == nullptr || result != 1)
+                return;
+            if (safe->proc.isDeactivationBusy() || ! safe->isPaidLicenseActive())
+                return;
+
+            safe->repaint (licensedTagBounds().expanded (0, 4));
+            safe->proc.startDeactivation (
+                [safe] (const LivestreamLevelerProcessor::DeactivationResult& r)
+                {
+                    if (safe == nullptr)
+                        return;
+                    if (! r.ok)
+                    {
+                        juce::AlertWindow::showAsync (
+                            juce::MessageBoxOptions()
+                                .withIconType (juce::MessageBoxIconType::WarningIcon)
+                                .withTitle ("Couldn't deactivate")
+                                .withMessage (r.errorMessage.isNotEmpty()
+                                                  ? r.errorMessage
+                                                  : "Try again or email michael@producedbymkc.com.")
+                                .withButton ("OK")
+                                .withAssociatedComponent (safe.getComponent()),
+                            nullptr);
+                        safe->repaint (licensedTagBounds().expanded (0, 4));
+                        return;
+                    }
+                    safe->userInvokedActivation = false;
+                    safe->activateFromStartTrial = false;
+                    safe->syncOverlayState();
+                    safe->repaint();
+                });
+        });
+}
+
 void LivestreamLevelerEditor::mouseMove (const juce::MouseEvent& e)
 {
+    // Paid license tag stays clickable even when show-mode is locked —
+    // deactivate is confirm-gated and rare. Marker/INTEGRATED stay locked.
+    if (isPaidLicenseActive()
+        && ! proc.isDeactivationBusy()
+        && licensedTagBounds().toFloat().contains (e.position))
+    {
+        setMouseCursor (juce::MouseCursor::PointingHandCursor);
+        return;
+    }
+
     // While locked the marker isn't draggable, so don't hint that it is.
     if (showModeLocked)
     {
@@ -2440,6 +2525,15 @@ void LivestreamLevelerEditor::mouseMove (const juce::MouseEvent& e)
 
 void LivestreamLevelerEditor::mouseDown (const juce::MouseEvent& e)
 {
+    // Deactivate is available while locked (confirm dialog is the gate).
+    if (isPaidLicenseActive()
+        && ! proc.isDeactivationBusy()
+        && licensedTagBounds().contains (e.getPosition()))
+    {
+        confirmAndDeactivate();
+        return;
+    }
+
     if (showModeLocked) return;
 
     // JUCE delivers a separate mouseDown per MouseInputSource: a second

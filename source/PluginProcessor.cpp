@@ -213,6 +213,80 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ActivationWorker)
 };
 
+// Owned network-deactivation worker. POSTs /deactivate, then wipes local
+// license files on success. Same ownership/cancel story as ActivationWorker.
+class LivestreamLevelerProcessor::DeactivationWorker final : public juce::Thread
+{
+public:
+    DeactivationWorker (LivestreamLevelerProcessor& ownerIn,
+                        juce::String keyIn, juce::String machineIdIn,
+                        uint32_t epochIn,
+                        std::function<void (const DeactivationResult&)> uiCompletionIn)
+        : juce::Thread ("LL Deactivation"),
+          owner (ownerIn),
+          key (std::move (keyIn)), machineId (std::move (machineIdIn)),
+          epoch (epochIn),
+          uiCompletion (std::move (uiCompletionIn))
+    {
+    }
+
+    ~DeactivationWorker() override { cancelAndJoin(); }
+
+    void cancelAndJoin()
+    {
+        signalThreadShouldExit();
+        {
+            const juce::ScopedLock sl (streamLock);
+            if (activeStream != nullptr)
+                activeStream->cancel();
+        }
+        stopThread (3000);
+    }
+
+    void setActiveStream (juce::WebInputStream* s)
+    {
+        const juce::ScopedLock sl (streamLock);
+        activeStream = s;
+    }
+
+    void run() override
+    {
+        const auto result = performNetworkDeactivation (key, machineId, *this);
+
+        juce::WeakReference<LivestreamLevelerProcessor> ownerRef (&owner);
+        const bool cancelled = threadShouldExit();
+        auto ui = cancelled ? nullptr : uiCompletion;
+        const auto epochCapture = epoch;
+        // Hop to the message thread to clear busy / commit. Stale workers
+        // (cancelled or replaced — epoch bumped) no-op so they can't
+        // clobber a newer deactivate or an activate that followed.
+        juce::MessageManager::callAsync ([ownerRef, ui, result, cancelled, epochCapture]
+        {
+            if (auto* p = ownerRef.get())
+            {
+                if (p->deactivationEpoch.load (std::memory_order_relaxed) != epochCapture)
+                    return;
+                p->deactivationBusy.store (false, std::memory_order_relaxed);
+                if (result.ok)
+                    p->applyDeactivationResult (result);
+            }
+            if (! cancelled && ui != nullptr)
+                ui (result);
+        });
+    }
+
+private:
+    LivestreamLevelerProcessor& owner;
+    juce::String key, machineId;
+    uint32_t epoch;
+    std::function<void (const DeactivationResult&)> uiCompletion;
+
+    juce::CriticalSection streamLock;
+    juce::WebInputStream* activeStream = nullptr;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DeactivationWorker)
+};
+
 LivestreamLevelerProcessor::LivestreamLevelerProcessor()
     : AudioProcessor (BusesProperties()
         .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
@@ -318,12 +392,14 @@ LivestreamLevelerProcessor::LivestreamLevelerProcessor()
 
 LivestreamLevelerProcessor::~LivestreamLevelerProcessor()
 {
-    // Join the activation worker before any member tears down. It may be blocked
-    // in the network request; cancelAndJoin() aborts it so the wait is bounded,
-    // and joining here guarantees the worker (and any code it runs) can't touch a
-    // half-destroyed processor or outlive the plugin module.
+    // Join license network workers before any member tears down. They may be
+    // blocked in a request; cancelAndJoin() aborts so the wait is bounded, and
+    // joining here guarantees a worker can't touch a half-destroyed processor
+    // or outlive the plugin module.
     if (activationWorker != nullptr)
         activationWorker->cancelAndJoin();
+    if (deactivationWorker != nullptr)
+        deactivationWorker->cancelAndJoin();
 }
 
 juce::File LivestreamLevelerProcessor::getLicenseFile()
@@ -537,14 +613,167 @@ void LivestreamLevelerProcessor::startActivation (
     }
 
     // Network stage on an OWNED worker (see ActivationWorker) so it can't
-    // outlive this processor / the plugin module. Replacing a prior worker
-    // cancels + joins it first, so at most one activation is ever in flight.
+    // outlive this processor / the plugin module. Cancel any in-flight
+    // activate/deactivate first so at most one license network op runs.
     if (activationWorker != nullptr)
         activationWorker->cancelAndJoin();
+    if (deactivationWorker != nullptr)
+        deactivationWorker->cancelAndJoin();
+    deactivationEpoch.fetch_add (1, std::memory_order_relaxed);
+    deactivationBusy.store (false, std::memory_order_relaxed);
 
     activationWorker = std::make_unique<ActivationWorker> (
         *this, enteredKey.trim(), cachedMachineId, slug, nonce, std::move (completion));
     activationWorker->startThread();
+}
+
+void LivestreamLevelerProcessor::applyDeactivationResult (const DeactivationResult& result)
+{
+    if (! result.ok)
+        return;
+
+    testerName.clear();
+    licensed .store (false, std::memory_order_relaxed);
+    seatCount.store (-1,    std::memory_order_relaxed);
+    seatLimit.store (-1,    std::memory_order_relaxed);
+}
+
+void LivestreamLevelerProcessor::startDeactivation (
+        std::function<void (const DeactivationResult&)> completion)
+{
+    DeactivationResult result;
+
+    if (! isLicensed())
+    {
+        result.errorMessage = "This machine isn't activated.";
+        if (completion != nullptr)
+            completion (result);
+        return;
+    }
+
+    const auto storedKey = getLicenseFile().loadFileAsString().trim();
+    if (storedKey.isEmpty() || ! storedKey.toUpperCase().startsWith ("MKCL-"))
+    {
+        result.errorMessage = "Only paid licenses can release a seat from the plugin.";
+        if (completion != nullptr)
+            completion (result);
+        return;
+    }
+
+    if (cachedMachineId.isEmpty())
+        cachedMachineId = mkc::activation::getMachineId();
+    if (cachedMachineId.isEmpty())
+    {
+        result.errorMessage = "Couldn't read this machine's identifier.";
+        if (completion != nullptr)
+            completion (result);
+        return;
+    }
+
+    if (activationWorker != nullptr)
+        activationWorker->cancelAndJoin();
+    if (deactivationWorker != nullptr)
+        deactivationWorker->cancelAndJoin();
+
+    const auto epoch = deactivationEpoch.fetch_add (1, std::memory_order_relaxed) + 1;
+    deactivationBusy.store (true, std::memory_order_relaxed);
+    deactivationWorker = std::make_unique<DeactivationWorker> (
+        *this, storedKey, cachedMachineId, epoch, std::move (completion));
+    deactivationWorker->startThread();
+}
+
+LivestreamLevelerProcessor::DeactivationResult
+LivestreamLevelerProcessor::performNetworkDeactivation (juce::String trimmedKey,
+                                                        juce::String machineId,
+                                                        DeactivationWorker& worker)
+{
+    DeactivationResult result;
+
+    juce::DynamicObject::Ptr bodyObj = new juce::DynamicObject();
+    bodyObj->setProperty ("key",       trimmedKey);
+    bodyObj->setProperty ("machineId", machineId);
+    const auto bodyJson = juce::JSON::toString (juce::var (bodyObj.get()), false);
+
+    const juce::String url = juce::String (mkc::activation::kBaseUrl)
+                           + "/deactivate/"
+                           + mkc::activation::kProductKey;
+
+    const juce::URL postUrl = juce::URL (url).withPOSTData (bodyJson);
+
+    juce::WebInputStream stream (postUrl, true);
+    stream.withExtraHeaders ("Content-Type: application/json")
+          .withConnectionTimeout (mkc::activation::kActivationTimeoutMs);
+
+    worker.setActiveStream (&stream);
+    const bool connected = stream.connect (nullptr);
+
+    if (worker.threadShouldExit())
+    {
+        worker.setActiveStream (nullptr);
+        return result;
+    }
+
+    if (! connected)
+    {
+        worker.setActiveStream (nullptr);
+        result.errorMessage = "Couldn't reach the activation server. Check your internet and try again.";
+        return result;
+    }
+
+    const int statusCode = stream.getStatusCode();
+
+    constexpr int kMaxResponseBytes = 64 * 1024;
+    juce::MemoryBlock bodyBlock;
+    stream.readIntoMemoryBlock (bodyBlock, kMaxResponseBytes + 1);
+    worker.setActiveStream (nullptr);
+
+    if (worker.threadShouldExit())
+        return result;
+
+    if ((int) bodyBlock.getSize() > kMaxResponseBytes)
+    {
+        result.errorMessage = "Activation server returned an invalid response.";
+        return result;
+    }
+
+    const auto responseBody = juce::String::fromUTF8 (
+        static_cast<const char*> (bodyBlock.getData()), (int) bodyBlock.getSize());
+
+    const auto parsed = juce::JSON::parse (responseBody);
+    if (auto* obj = parsed.getDynamicObject())
+    {
+        const bool okFlag = (bool) obj->getProperty ("ok");
+        if (! okFlag || statusCode < 200 || statusCode >= 300)
+        {
+            const auto err = obj->getProperty ("error").toString();
+            result.errorMessage = err.isNotEmpty()
+                ? err
+                : "Couldn't deactivate this machine. Try again or email support.";
+            return result;
+        }
+    }
+    else
+    {
+        if (statusCode < 200 || statusCode >= 300)
+        {
+            result.errorMessage = "Couldn't deactivate this machine. Try again or email support.";
+            return result;
+        }
+        // Non-JSON 2xx — refuse rather than wipe on an opaque success.
+        result.errorMessage = "Activation server returned an invalid response.";
+        return result;
+    }
+
+    // Server accepted (including idempotent already-gone). Wipe local
+    // license files now, before the message-thread commit. Leave trial.state.
+    // Order: key last so a crash mid-wipe can't leave a key without a
+    // token looking "half licensed" on next launch (startup requires both).
+    getActivationTokenFile().deleteFile();
+    getActivationSeatsFile().deleteFile();
+    getLicenseFile().deleteFile();
+
+    result.ok = true;
+    return result;
 }
 
 LivestreamLevelerProcessor::ActivationResult

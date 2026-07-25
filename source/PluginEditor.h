@@ -277,5 +277,11 @@ private:
     BetaOverlay::Mode resolveOverlayMode() const;
     void syncOverlayState();
 
+    // Licensed header tag hit-test + deactivate confirm. Tag is painted in
+    // paint(); click opens a confirm, then startDeactivation.
+    static juce::Rectangle<int> licensedTagBounds();
+    bool isPaidLicenseActive() const;
+    void confirmAndDeactivate();
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LivestreamLevelerEditor)
 };
