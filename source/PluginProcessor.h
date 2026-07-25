@@ -137,6 +137,29 @@ public:
                           std::function<void (const ActivationResult&)> completion);
     void applyActivationResult (const ActivationResult& result);
 
+    // Deactivation result. ok means the keyserver accepted the release
+    // (including idempotent already-gone) and local license files were
+    // wiped. Failures leave disk + in-memory license untouched.
+    struct DeactivationResult
+    {
+        bool         ok { false };
+        juce::String errorMessage;
+    };
+
+    // Release this machine's seat on the keyserver, then clear local
+    // license files. Only for stored MKCL- keys (machine-bound). Runs
+    // the POST off the message thread; completion fires on the message
+    // thread. Fail-closed: network/server errors do not wipe local files.
+    void startDeactivation (std::function<void (const DeactivationResult&)> completion);
+    void applyDeactivationResult (const DeactivationResult& result);
+
+    // True while a deactivate POST is in flight (header tag ignores
+    // re-clicks; editor can show a busy affordance).
+    bool isDeactivationBusy() const noexcept
+    {
+        return deactivationBusy.load (std::memory_order_relaxed);
+    }
+
     // Live seat info for the header readout. -1/-1 if the current
     // license is SLVL- (no machine binding) or no activation has
     // happened in this process yet.
@@ -190,9 +213,11 @@ private:
                           ActivationResult& result,
                           juce::String& slugOut,
                           juce::String& nonceOut);
-    // Owned worker that runs the network stage off the message thread. Defined
-    // in the .cpp; the processor owns it so it can't outlive the plugin module.
+    // Owned workers that run network stages off the message thread. Defined
+    // in the .cpp; the processor owns them so they can't outlive the plugin
+    // module. At most one of activate/deactivate is in flight.
     class ActivationWorker;
+    class DeactivationWorker;
 
     // Network stage. STATIC on purpose: runs on the worker thread, so it must
     // not touch processor members — everything arrives by value and the file
@@ -203,6 +228,13 @@ private:
                                                       juce::String localSlug,
                                                       juce::String localNonce,
                                                       ActivationWorker& worker);
+
+    // Network deactivate + local wipe. STATIC for the same reasons as
+    // performNetworkActivation. On ok response, deletes license.key,
+    // activation.token, and activation.seats (leaves trial.state alone).
+    static DeactivationResult performNetworkDeactivation (juce::String trimmedKey,
+                                                          juce::String machineId,
+                                                          DeactivationWorker& worker);
 
     void processInternal (juce::AudioBuffer<float>&, bool isBypassed);
     void processInternalChunk (juce::AudioBuffer<float>&, bool isBypassed);
@@ -277,10 +309,16 @@ private:
     std::atomic<int>   seatLimit    { -1 };
     juce::String       cachedMachineId;
 
-    // Owns the in-flight activation worker (at most one). Cancelled + joined in
-    // startActivation before a replacement, and in the destructor, so the worker
-    // can never outlive this processor or the plugin module.
-    std::unique_ptr<ActivationWorker> activationWorker;
+    // Owns the in-flight license network workers (at most one of each).
+    // Cancelled + joined before a replacement and in the destructor so a
+    // worker can never outlive this processor or the plugin module.
+    std::unique_ptr<ActivationWorker>   activationWorker;
+    std::unique_ptr<DeactivationWorker> deactivationWorker;
+    std::atomic<bool>     deactivationBusy  { false };
+    // Bumped when a deactivate is cancelled/replaced so a late callAsync
+    // from the old worker cannot clear busy or wipe in-memory state for
+    // a newer request.
+    std::atomic<uint32_t> deactivationEpoch { 0 };
 
     // 14-day calendar trial. Loaded once at construction; lastSeen is
     // refreshed on that load only when a trial was previously started.
