@@ -23,6 +23,7 @@ While you mix FOH, Livestream Leveler helps you wrangle:
   - [Input Trim](#input-trim)
   - [Target LUFS](#target-lufs)
   - [Dialog Bias](#dialog-bias)
+- [Content mode](#content-mode)
 - [Under the hood](#under-the-hood)
 - [Reading the meters](#reading-the-meters)
 - [Learn](#learn)
@@ -56,7 +57,7 @@ The defaults are tuned to sound great on most live program. Setup is three moves
 2. **Click Learn and play real program** — a full-energy chorus, a keynote intro, whatever the show actually sounds like. Learn listens for about 10 seconds and sets Input Trim for you. Keep your hands off the trim knob while it listens.
 3. **Set Target LUFS** for your destination — `−14 LUFS` is a common streaming target, and it's the default. Drag the coral **TRGT** line on the meter or turn the knob.
 
-That's the whole setup. If it's a talk-only stream, turn **Dialog Bias** to 0; otherwise leave it at the default 7 and the leveler will seat spoken word under the music bed automatically.
+That's the whole setup. Leave **Content mode** on **Mixed** for a feed that has both dialog and music. For a talk-only stream pick **Dialog**; for music-only pick **Music** — Dialog Bias is pinned off in those modes so you don't have to think about it.
 
 Before the show goes live:
 
@@ -89,13 +90,27 @@ The knob's inner ring maps the LUFS scale around the dial: a coral tick marks yo
 
 ### Dialog Bias
 
-*Range: 0 to 10 LU · default 7*
+*Range: 0 to 10 LU · default 7 · active in Mixed mode only*
 
 When the leveler's detector hears spoken dialog, this lowers the effective LUFS target by up to the knob value in LU. Same measured loudness reads perceptually louder on a lone voice than on a full mix — without this, a presenter punches over the music or crowd bed. At the default 7, dialog is steered about 7 LU below the music target, which is where stream listeners expect spoken word to sit.
 
-**Set it to 0 for talk-only streams** — podcasts, sermons on a dialog-only bus, conference feeds with no music. With nothing to contrast against, there's nothing to bias.
+In **Dialog** or **Music** content mode the knob is greyed out and bias is pinned to 0 — switch back to **Mixed** to adjust it (your Mixed setting is remembered).
 
 The dashed sage **SPEECH** line on the LUFS meter shows the live effective target while dialog is detected; the **DBIAS** column meter shows how much bias is actually being applied right now (0 on music, rising into dialog). The knob's inner disc fills as the bias engages — full means your knob's full value is in play.
+
+---
+
+## Content mode
+
+A single pill under the Dialog Bias knob — click to cycle Mixed → Dialog → Music:
+
+| Mode | Use when | Dialog Bias | Pill look |
+|------|----------|-------------|-----------|
+| **Mixed** | Dialog and music on the same feed (default) | Live — default 7 | Coral text on sage |
+| **Dialog** | Talk-only streams — podcasts, sermons, conference feeds | Pinned off | Sage fill |
+| **Music** | Music or bed with no spoken dialog | Pinned off | Coral fill |
+
+Default boot is **Mixed** with the usual knob defaults. The choice is saved with the session, so a talk-only stream reopens talk-only. Mixed also lets the adaptive compressor follow the detector; Dialog / Music force the matching compressor character.
 
 ---
 

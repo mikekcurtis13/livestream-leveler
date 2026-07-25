@@ -77,6 +77,17 @@ private:
     bool               showModeLocked { false };
     void applyShowModeLock();
 
+    // Content mode — single cycling pill under Dialog Bias. APVTS
+    // choice `contentMode` (default Mixed). Outside Mixed, Dialog Bias
+    // is pinned to 0 in the DSP and the knob is greyed out so a
+    // talk-only or music-only operator never has to reason about bias.
+    // Visual: Mixed = coral text on sage fill; Dialog = sage fill /
+    // cream text; Music = coral fill / cream text.
+    juce::ToggleButton contentModeButton { "Mixed" };
+    int                lastContentMode   { -1 };   // sentinel → first sync
+    void setContentMode (int index);
+    void applyContentModeUi();
+
     // Learn — one-shot trim calibration, the "stop making the user do
     // expert work" move. Pill under the Input Trim knob: click, play
     // real program for 10 seconds, and trim is set so the measured
