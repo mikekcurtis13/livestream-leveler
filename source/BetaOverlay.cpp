@@ -260,8 +260,8 @@ void BetaOverlay::paint (juce::Graphics& g)
         g.setColour (kCol_midText);
         g.setFont (juce::Font (juce::FontOptions (14.0f)));
         g.drawFittedText (
-            "Full processing for 14 days once you start \u2014 long enough for a Sunday service.\n"
-            "The clock does not start until you click below.",
+            "Full featured plugin for 14 days.\n"
+            "The clock does not start until you click Start 14-day trial below.",
             card.withTrimmedTop (78.0f).withHeight (56.0f).reduced (36, 0).toNearestInt(),
             juce::Justification::centred, 3);
 
