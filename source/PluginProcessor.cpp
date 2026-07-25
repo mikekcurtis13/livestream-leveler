@@ -37,6 +37,10 @@ namespace
     // forced into Dialog mode regardless of the Vari Mode param. The
     // user's Speed and Vari Mode settings are untouched while engaged.
     constexpr auto pVocalRider = "vocalRider";
+    // Content mode — pins the dialog/music scenario so operators don't
+    // have to reason about Dialog Bias on a talk-only or music-only
+    // stream. 0 = Mixed (bias knob live), 1 = Dialog Only, 2 = Music Only.
+    constexpr auto pContentMode = "contentMode";
 
     float readParamValue (juce::AudioProcessorValueTreeState& apvts,
                           const char* id,
@@ -831,6 +835,15 @@ LivestreamLevelerProcessor::createLayout()
         juce::ParameterID { pVariMode, 1 }, "Vari Mode",
         juce::StringArray { "Auto", "Dialog", "Music" }, 0));
 
+    // Content mode — three scenarios for the visible UI:
+    //   0 = Mixed       — Dialog Bias knob live (default boot)
+    //   1 = Dialog Only — bias pinned to 0; Vari Comp forced Dialog
+    //   2 = Music Only  — bias pinned to 0; Vari Comp forced Music
+    // Persisted with the session so a talk-only stream reopens talk-only.
+    layout.add (std::make_unique<juce::AudioParameterChoice>(
+        juce::ParameterID { pContentMode, 1 }, "Content Mode",
+        juce::StringArray { "Mixed", "Dialog Only", "Music Only" }, 0));
+
     return layout;
 }
 
@@ -1075,12 +1088,17 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     const float floorLufs   = readParamValue (apvts, pFloor,     -55.0f, -60.0f, -20.0f);
     const float agcRange    = readParamValue (apvts, pAgcRange,   10.0f,   0.0f,  10.0f);
     const float pull        = readParamValue (apvts, pPull,        7.0f,   0.0f,  10.0f);
-    const float dialogBias  = readParamValue (apvts, pDialogBias,  7.0f,   0.0f,  10.0f);
+    const float dialogBiasParam = readParamValue (apvts, pDialogBias,  7.0f,   0.0f,  10.0f);
     const float truePeak    = readParamValue (apvts, pTruePeak,   -1.0f,  -6.0f,  -0.5f);
     const float outTrim     = readParamValue (apvts, pOutTrim,     0.0f, -12.0f,  12.0f);
     const float variCompAmt = readParamValue (apvts, pVariComp,    5.0f,   0.0f,  10.0f);
     const float variSatAmt  = readParamValue (apvts, pVariSat,     3.0f,   0.0f,  10.0f);
     const bool  vocalRider  = readBoolParam  (apvts, pVocalRider, false);
+    // 0 = Mixed, 1 = Dialog Only, 2 = Music Only. Outside Mixed the
+    // Dialog Bias knob is inert — force 0 so a talk-only or music-only
+    // stream never seats against a music target the operator can't hear.
+    const int   contentMode = readChoiceParam (apvts, pContentMode, 0, 2);
+    const float dialogBias  = (contentMode == 0) ? dialogBiasParam : 0.0f;
 
     constexpr float ln10over20 = 0.11512925465f;
 
@@ -1269,10 +1287,14 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     // detector parameters inside Vari Comp. Ramped per block at 10 ms
     // (surge), 300 ms (engaging dialog), or 150 ms (releasing to music).
     constexpr float dbiasFullScale = 5.0f;   // leveler bias of 5 dB → full dialog endpoint
-    // Vocal Rider couples comp mode to Dialog regardless of the user's
-    // Vari Mode setting. The param itself is left alone so toggling
-    // Rider off snaps the comp back to whatever the user picked.
-    const int variModeChoice = vocalRider ? 1 : readChoiceParam (apvts, pVariMode, 0, 2);
+    // Content mode pins Vari Comp character to the chosen scenario.
+    // Mixed → Auto (detector steers). Dialog Only / Music Only force
+    // the matching endpoint. Vocal Rider still wins over everything —
+    // phrase-by-phrase vocal tracking; releasing Rider snaps back.
+    const int variModeChoice = vocalRider     ? 1
+                             : contentMode == 1 ? 1   // Dialog Only
+                             : contentMode == 2 ? 2   // Music Only
+                             : 0;                     // Mixed → Auto
 
     float dbiasNormTarget;
     if      (variModeChoice == 1) dbiasNormTarget = 1.0f;                              // forced Dialog

@@ -3219,7 +3219,7 @@ namespace
         const char* currentIds[] {
             "inTrim", "target", "speed", "floor", "agcRange",
             "pull", "dialogBias", "truePeak", "outTrim", "variComp",
-            "variSat", "bypass", "vocalRider", "variMode"
+            "variSat", "bypass", "vocalRider", "variMode", "contentMode"
         };
 
         for (const auto* id : currentIds)

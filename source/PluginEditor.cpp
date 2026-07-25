@@ -71,7 +71,7 @@ namespace
     // Dialog Bias) over one Gain Activity panel that decomposes the
     // chain's gain over time — leveling-unit lane on top, limiter lane
     // below. Knob block = 132 px slider + 4 gap + 22 label = 158, plus
-    // a 22 px pill row under the trim knob for LEARN.
+    // a 22 px pill row: LEARN under Trim, content-mode cycle under Bias.
     constexpr int kKnobPanelBodyH  = 196;
     constexpr int kPanelGap        = 12;
     constexpr int kActivityBannerY = kKnobAreaY + kHeaderBarH + kKnobPanelBodyH + kPanelGap;   // 310
@@ -584,13 +584,20 @@ namespace
                                                                    juce::PathStrokeType::rounded));
                 }
 
-                // Coral TRGT wash — ±1.5 LU around noon. Always on top.
+                // TRGT wash — ±1.5 LU around noon. Coral in Mixed/Music
+                // (music landing spot); sage in Dialog mode so the
+                // talk-only target stays in the dialog colour language
+                // even though DBIAS is pinned to 0 and its own zone is
+                // hidden. Always on top of the DBIAS wash.
+                const bool trgtSage = props.contains ("trimTrgtSage")
+                    && (bool) props["trimTrgtSage"];
+                const auto trgtCol = trgtSage ? kCol_brandSage : kCol_brandCoral;
                 {
                     juce::Path trgtZone;
                     trgtZone.addCentredArc (cx, cy, ringR, ringR, 0.0f,
                                             luToA (-kZoneLu), luToA (+kZoneLu),
                                             true);
-                    g.setColour (kCol_brandCoral.withAlpha (0.55f));
+                    g.setColour (trgtCol.withAlpha (0.55f));
                     g.strokePath (trgtZone, juce::PathStrokeType (6.0f,
                                                                   juce::PathStrokeType::curved,
                                                                   juce::PathStrokeType::rounded));
@@ -610,7 +617,7 @@ namespace
                     g.drawLine (ax, ay, bx, by, trimTickStroke);
                 };
 
-                drawTick (trgtA, kCol_brandCoral.withAlpha (0.95f));
+                drawTick (trgtA, trgtCol.withAlpha (0.95f));
                 if (showDbiasZone)
                     drawTick (luToA (-dbiasLu), kCol_brandSage.withAlpha (0.95f));
 
@@ -750,6 +757,11 @@ namespace
         // Bypass pill uniquely swaps "BYPASS" → "BYPASSED" when active to
         // signal that audio is *currently* bypassed; other pills just show
         // their button text uppercased.
+        //
+        // Content-mode pill is special-cased via the "contentModePill"
+        // property (0 Mixed / 1 Dialog / 2 Music): Mixed = coral text on
+        // sage fill, Dialog = sage fill + cream text, Music = coral
+        // fill + cream text.
         void drawToggleButton (juce::Graphics& g, juce::ToggleButton& b,
                                bool shouldDrawButtonAsHighlighted,
                                bool shouldDrawButtonAsDown) override
@@ -758,16 +770,43 @@ namespace
             const float radius = bounds.getHeight() * 0.5f;
             const bool  on     = b.getToggleState();
 
-            // buttonOnColourId is the per-button brand-colour override. If the
-            // caller didn't specify it, fall back to coral (the original
-            // Bypass-pill colour). Stroke is always opaque so the outline
-            // reads cleanly even when the fill alpha is low (off state).
-            const bool hasCustom = b.isColourSpecified (juce::TextButton::buttonOnColourId);
-            const auto stroke    = hasCustom
-                ? b.findColour (juce::TextButton::buttonOnColourId).withAlpha (1.0f)
-                : kCol_brandCoral;
-            const auto fill = on ? stroke : stroke.withAlpha (0.08f);
-            const auto text = on ? kCol_brandCream : stroke;
+            juce::Colour stroke, fill, text;
+
+            if (b.getProperties().contains ("contentModePill"))
+            {
+                const int mode = (int) b.getProperties()["contentModePill"];
+                if (mode == 0)          // Mixed — coral letters on sage pill
+                {
+                    stroke = kCol_brandSage;
+                    fill   = kCol_brandSage;
+                    text   = kCol_brandCoral;
+                }
+                else if (mode == 1)     // Dialog — filled sage, cream text
+                {
+                    stroke = kCol_brandSage;
+                    fill   = kCol_brandSage;
+                    text   = kCol_brandCream;
+                }
+                else                    // Music — filled coral, cream text
+                {
+                    stroke = kCol_brandCoral;
+                    fill   = kCol_brandCoral;
+                    text   = kCol_brandCream;
+                }
+            }
+            else
+            {
+                // buttonOnColourId is the per-button brand-colour override. If the
+                // caller didn't specify it, fall back to coral (the original
+                // Bypass-pill colour). Stroke is always opaque so the outline
+                // reads cleanly even when the fill alpha is low (off state).
+                const bool hasCustom = b.isColourSpecified (juce::TextButton::buttonOnColourId);
+                stroke = hasCustom
+                    ? b.findColour (juce::TextButton::buttonOnColourId).withAlpha (1.0f)
+                    : kCol_brandCoral;
+                fill = on ? stroke : stroke.withAlpha (0.08f);
+                text = on ? kCol_brandCream : stroke;
+            }
 
             auto fillCol = fill;
             if      (shouldDrawButtonAsDown)        fillCol = fill.darker (0.15f);
@@ -887,6 +926,11 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
                                "your program lands in the AGC's working range. Run it "
                                "on real material (music or speech) and keep hands off "
                                "the trim knob. Click again to cancel.")));
+    contentModeButton.setTooltip (juce::String (juce::CharPointer_UTF8 (
+                               "Content mode — click to cycle Mixed / Dialog / Music. "
+                               "Mixed: dialog + music (Dialog Bias live). Dialog: "
+                               "talk-only. Music: music-only. Bias is pinned off "
+                               "outside Mixed.")));
 
     addAndMakeVisible (bypassButton);
 
@@ -914,6 +958,18 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     };
     addAndMakeVisible (showModeButton);
 
+    // Content mode — single cycling pill under Dialog Bias. Doesn't
+    // toggle on/off; click advances Mixed → Dialog → Music → Mixed.
+    // LookAndFeel reads the "contentModePill" property for the three
+    // visual states (see drawToggleButton).
+    contentModeButton.setClickingTogglesState (false);
+    contentModeButton.onClick = [this]
+    {
+        const int next = (juce::jlimit (0, 2, lastContentMode) + 1) % 3;
+        setContentMode (next);
+    };
+    addAndMakeVisible (contentModeButton);
+
     // Labels — positioned manually in resized() so they sit below value text.
     styleLabel (inTrimLbl,     "Input Trim");
     styleLabel (targetLbl,     "Target LUFS");
@@ -928,6 +984,10 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     dialogBiasAtt = std::make_unique<SAttach>(p.apvts, "dialogBias", dialogBiasKnob);
 
     bypassAtt     = std::make_unique<BAttach>(p.apvts, "bypass",     bypassButton);
+
+    // Sync mode pills + Dialog Bias enable from the restored APVTS
+    // choice (default Mixed with current knob values on a fresh boot).
+    applyContentModeUi();
 
     overlay.setExpirationDateText (mkc::beta::expirationDisplayDate());
     overlay.onActivate = [this] (const juce::String& key)
@@ -2177,6 +2237,14 @@ void LivestreamLevelerEditor::resized()
         const int trimCellCx = kKnobAreaX + cellW / 2;
         const int labelBot   = blockY + kSliderH + kLabelGap - 3 + kLabelH;
         learnButton.setBounds (trimCellCx - kLearnW / 2, labelBot + 4, kLearnW, kLearnH);
+
+        // Content-mode cycling pill — centred under the Dialog Bias label,
+        // same footprint language as LEARN under Trim.
+        constexpr int kModePillW = 96;
+        constexpr int kModePillH = 22;
+        const int biasCellCx = kKnobAreaX + 2 * cellW + cellW / 2;
+        contentModeButton.setBounds (biasCellCx - kModePillW / 2, labelBot + 4,
+                                     kModePillW, kModePillH);
     }
 
     // Header right-stack pills, laid out right-to-left:
@@ -2207,24 +2275,79 @@ void LivestreamLevelerEditor::resized()
 
 void LivestreamLevelerEditor::applyShowModeLock()
 {
-    const bool  clickable = ! showModeLocked;
-    const float dimAlpha  = showModeLocked ? 0.55f : 1.0f;
+    const bool locked = showModeLocked;
+    // Dialog Bias is only interactive in Mixed mode — Content Mode
+    // pins it off for Dialog Only / Music Only even when unlocked.
+    const bool biasLive = (lastContentMode == 0);
 
-    auto guard = [clickable, dimAlpha] (juce::Component& c)
+    auto guard = [locked] (juce::Component& c, bool enabled)
     {
+        const bool clickable = enabled && ! locked;
         c.setInterceptsMouseClicks (clickable, clickable);
-        c.setAlpha (dimAlpha);
+        c.setAlpha (clickable ? 1.0f : 0.55f);
     };
 
-    for (auto* s : { &inTrimKnob, &targetKnob, &dialogBiasKnob })
-        guard (*s);
+    guard (inTrimKnob,     true);
+    guard (targetKnob,     true);
+    guard (dialogBiasKnob, biasLive);
+    guard (dialogBiasLbl,  biasLive);
 
-    guard (bypassButton);
-    guard (learnButton);   // a learn already running keeps ticking; the lock only blocks starting/cancelling
+    guard (bypassButton,      true);
+    guard (learnButton,       true);   // a learn already running keeps ticking; lock only blocks start/cancel
+    guard (contentModeButton, true);
 
     // showModeButton itself stays full-brightness and clickable so the
     // lock can be released. The Target marker drag and the INTEGRATED
     // reset on the LUFS hero are gated separately in mouseDown().
+}
+
+void LivestreamLevelerEditor::setContentMode (int index)
+{
+    index = juce::jlimit (0, 2, index);
+    if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (
+            proc.apvts.getParameter ("contentMode")))
+    {
+        choice->beginChangeGesture();
+        *choice = index;
+        choice->endChangeGesture();
+    }
+    applyContentModeUi();
+}
+
+void LivestreamLevelerEditor::applyContentModeUi()
+{
+    int mode = 0;
+    if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (
+            proc.apvts.getParameter ("contentMode")))
+        mode = choice->getIndex();
+
+    lastContentMode = mode;
+
+    static constexpr const char* kModeLabels[] { "Mixed", "Dialog", "Music" };
+    contentModeButton.setButtonText (kModeLabels[mode]);
+    contentModeButton.getProperties().set ("contentModePill", mode);
+    contentModeButton.repaint();
+
+    // Dialog mode: Input Trim's TRGT landing zone stays sage (talk-only
+    // target colour). Mixed/Music keep the coral music TRGT zone.
+    inTrimKnob.getProperties().set ("trimTrgtSage", mode == 1);
+    inTrimKnob.repaint();
+
+    // Outside Mixed, detach the bias attachment and park the knob at 0
+    // so the UI matches the pinned DSP value. The APVTS value is left
+    // alone — returning to Mixed restores the operator's Mixed setting.
+    if (mode == 0)
+    {
+        if (dialogBiasAtt == nullptr)
+            dialogBiasAtt = std::make_unique<SAttach> (proc.apvts, "dialogBias", dialogBiasKnob);
+    }
+    else
+    {
+        dialogBiasAtt.reset();
+        dialogBiasKnob.setValue (0.0, juce::dontSendNotification);
+    }
+
+    applyShowModeLock();
 }
 
 // ─── Learn (trim calibration) ────────────────────────────────────────────────
@@ -2423,6 +2546,18 @@ void LivestreamLevelerEditor::timerCallback()
     if (dataTick)
         syncOverlayState();
 
+    // Content mode can change from host automation / OSC / session
+    // restore while the editor is open — resync pills + bias enable.
+    if (dataTick)
+    {
+        int mode = 0;
+        if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (
+                proc.apvts.getParameter ("contentMode")))
+            mode = choice->getIndex();
+        if (mode != lastContentMode)
+            applyContentModeUi();
+    }
+
     // Repaint the trial badge when the displayed day count changes.
     // Cheap repaint — just the 14 px strip below the title.
     if (! proc.isLicensed() && proc.isTrialStarted() && ! proc.isDemoExpired())
@@ -2455,7 +2590,11 @@ void LivestreamLevelerEditor::timerCallback()
     const float ar  = readUiParamValue (proc.apvts, "agcRange", 10.0f, 0.0f, 10.0f);
     const float mb  =  ar * 1.5f;
     const float mc  = -ar * 2.4f;
-    const float dbk = readUiParamValue (proc.apvts, "dialogBias", 7.0f, 0.0f, 10.0f);
+    // Effective Dialog Bias matches processBlock: live in Mixed, pinned
+    // to 0 in Dialog Only / Music Only so meter ticks and knob rings
+    // don't advertise a bias the DSP isn't applying.
+    const float dbkStored = readUiParamValue (proc.apvts, "dialogBias", 7.0f, 0.0f, 10.0f);
+    const float dbk = (lastContentMode == 0) ? dbkStored : 0.0f;
     const float tp  = readUiParamValue (proc.apvts, "truePeak", -1.0f, -6.0f, -0.5f);
     const bool  ga  = proc.isGateActive();
     const float il  = proc.getIntegratedLufs();
@@ -2560,6 +2699,7 @@ void LivestreamLevelerEditor::timerCallback()
             currentTrimGrEmaDb = -100.0f;
             inTrimKnob.getProperties().set ("trimInLufsDelta", -100.0f);
             inTrimKnob.getProperties().set ("trimDbiasLu",     dbk);
+            inTrimKnob.getProperties().set ("trimTrgtSage",    lastContentMode == 1);
             inTrimKnob.repaint();
         }
 
