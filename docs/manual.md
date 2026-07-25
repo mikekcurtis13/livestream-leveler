@@ -41,7 +41,7 @@ While you mix FOH, Livestream Leveler helps you wrangle:
 
 1. Run the installer from the `.dmg` (macOS) or the Windows setup `.exe`. The macOS installer puts AU/VST3 in the standard system locations and the Standalone app in `/Applications`; the Windows installer puts the app in Program Files and the VST3 in the common VST3 folder.
 2. Restart your DAW or rescan plugins. Livestream Leveler shows up under **Michael Curtis**.
-3. Have your license key handy — it's the `MKCL-…` code in your purchase email. Click the **ACTIVATE** pill in the plugin, paste the key, and hit Enter. Activation contacts the activation server once, then sticks per machine across every plugin instance and project. You need a brief internet connection at activation; audio processing never does.
+3. Have your license key handy — it's the `MKCL-…` code in your purchase email. Click the **ACTIVATE** pill in the plugin, paste the key, and hit Enter. Activation contacts the activation server once, then sticks per machine across every plugin instance and project. You need a brief internet connection for activation and deactivation; audio processing never does.
 
 > Don't have a key yet? Insert the plugin without one and you'll see a **Start 14-day trial** prompt. The clock starts only when you click it — full processing for 14 days after that. Until you start (or activate), audio passes through unprocessed so live feeds never go silent. See [Demo & activation](#demo--activation).
 
@@ -195,9 +195,9 @@ Use it during a live show to prevent accidental bumps. Click again to release. T
 
 ## Demo & activation
 
-**Trial mode.** First open shows a **Start your 14-day trial** overlay — the clock does not start until you click it. After you start, the plugin runs **fully featured for 14 days** with a `TRIAL · N DAYS LEFT` readout in the header. When the trial expires, audio passes through unprocessed until you activate; live feeds never go silent. Reinserting does not reset the clock. During the trial, the activation overlay only appears when you ask for it (click the **ACTIVATE** pill in the Gain Activity banner, or the TRIAL badge) or when the trial runs out.
+**Trial mode.** First open shows a **Start your 14-day trial** overlay — the clock does not start until you click it. After you start, the plugin runs **fully featured for 14 days** with a `TRIAL · N DAYS LEFT` readout in the header. When the trial expires, audio passes through unprocessed until you activate; live feeds never go silent. Reinserting does not reset the clock. During the trial, the activation overlay only appears when you ask for it (click the **ACTIVATE** pill in the Gain Activity banner) or when the trial runs out.
 
-**Activating.** Your license key is the `MKCL-…` code in your purchase email. Paste it into the activation overlay and hit Enter. The plugin contacts the activation server once, receives a per-machine activation token, and stores both locally — after that, every instance and every project on that machine picks the license up automatically, with no further network access. **Internet is required at activation and deactivation only, never for audio processing.** There is no offline activation path — if the machine can't reach the internet at all, activate it somewhere with a connection first or email support.
+**Activating.** Your license key is the `MKCL-…` code in your purchase email. Paste it into the activation overlay and hit Enter. The plugin contacts the activation server once, receives a per-machine activation token, and stores both locally — after that, every instance and every project on that machine picks the license up automatically, with no further network access. **Internet is required for activation and deactivation only, never for audio processing.** There is no offline activation path — if the machine can't reach the internet at all, activate it somewhere with a connection first or email support.
 
 **Seats.** Your license covers a set number of machines; the seat status shows in the header tag after activation (e.g. *2 of 2*). To free a seat on a machine you still have, click the licensed header tag and confirm **Deactivate** — that releases the seat on the server and clears the license on that machine (brief internet required). If the machine is gone or you can't open the plugin, email [michael@producedbymkc.com](mailto:michael@producedbymkc.com).
 
@@ -247,7 +247,7 @@ Values are plain floats (int accepted inbound) in real units, not normalized.
 | True-peak limiting | 4× oversampled, inter-sample peaks per BS.1770-4 Annex 2 |
 | Latency | A few milliseconds (limiter lookahead + oversampling), reported to the host and compensated automatically |
 | System requirements | macOS 10.15+ (Apple Silicon & Intel, universal) · Windows 10+ (x64) |
-| Activation | Per-machine license (`MKCL-` key); brief internet connection at activation only — never for audio |
+| Activation | Per-machine license (`MKCL-` key); brief internet for activation and deactivation — never for audio |
 | Demo | Opt-in 14-day trial; passes audio through until you start, and again after expiry |
 
 ---
@@ -264,7 +264,7 @@ Values are plain floats (int accepted inbound) in real units, not normalized.
 
 **Standalone is silent on first launch.** Input starts muted by design — click **Unmute Input** after confirming your routing.
 
-**Activation fails.** Check the key is the complete `MKCL-…` string from your purchase email and that the machine has an internet connection for the moment of activation. Still stuck? Email support.
+**Activation fails.** Check the key is the complete `MKCL-…` string from your purchase email and that the machine has an internet connection for activation (and for deactivation if you're releasing a seat). Still stuck? Email support.
 
 Found something weird, have a workflow question, or want to request a feature? Email [michael@producedbymkc.com](mailto:michael@producedbymkc.com). For bug reports, include:
 

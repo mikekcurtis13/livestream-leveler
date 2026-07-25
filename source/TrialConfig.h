@@ -87,6 +87,17 @@ namespace mkc::trial
         return s;
     }
 
+    // If `prior` is already started, touch it into `out` and return true
+    // (caller must not mint). Used by startTrial() so a second instance
+    // adopts an existing clock instead of overwriting it.
+    inline bool tryAdoptStarted (const State& prior, juce::int64 now, State& out) noexcept
+    {
+        if (! hasStarted (prior))
+            return false;
+        out = touch (prior, now);
+        return true;
+    }
+
     inline bool isExpired (const State& s, juce::int64 now) noexcept
     {
         if (! hasStarted (s)) return false;

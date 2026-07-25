@@ -2441,8 +2441,13 @@ bool LivestreamLevelerEditor::isPaidLicenseActive() const
     // keys stay non-clickable — no machine binding to release.
     if (proc.getSeatCount() >= 0)
         return true;
-    const auto key = LivestreamLevelerProcessor::getLicenseFile().loadFileAsString().trim();
-    return key.toUpperCase().startsWith ("MKCL-");
+    if (! paidKeyPrefixResolved)
+    {
+        const auto key = LivestreamLevelerProcessor::getLicenseFile().loadFileAsString().trim();
+        paidKeyPrefixCached   = key.toUpperCase().startsWith ("MKCL-");
+        paidKeyPrefixResolved = true;
+    }
+    return paidKeyPrefixCached;
 }
 
 void LivestreamLevelerEditor::confirmAndDeactivate()
@@ -2455,7 +2460,8 @@ void LivestreamLevelerEditor::confirmAndDeactivate()
         juce::MessageBoxOptions()
             .withIconType (juce::MessageBoxIconType::QuestionIcon)
             .withTitle ("Deactivate this machine?")
-            .withMessage ("Releases one seat so you can activate on another machine.")
+            .withMessage ("Releases one seat so you can activate on another machine. "
+                          "Processing stops on this machine if you don't have an active trial.")
             .withButton ("Deactivate")
             .withButton ("Cancel")
             .withAssociatedComponent (this),

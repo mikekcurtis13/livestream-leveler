@@ -153,6 +153,14 @@ public:
     void startDeactivation (std::function<void (const DeactivationResult&)> completion);
     void applyDeactivationResult (const DeactivationResult& result);
 
+    // Pure resolve stage for /deactivate: verify the stored ACTV- token,
+    // confirm it matches this machine (current or legacy ID), and return
+    // the token's embedded machine ID — the seat key on the server.
+    // Empty return + errorMessage on failure. Factored for unit tests.
+    static juce::String resolveDeactivationMachineId (const juce::String& tokenText,
+                                                      const juce::String& storedKey,
+                                                      juce::String& errorMessage);
+
     // True while a deactivate POST is in flight (header tag ignores
     // re-clicks; editor can show a busy affordance).
     bool isDeactivationBusy() const noexcept
@@ -320,16 +328,17 @@ private:
     // a newer request.
     std::atomic<uint32_t> deactivationEpoch { 0 };
 
-    // 14-day calendar trial. Loaded once at construction; lastSeen is
-    // refreshed on that load only when a trial was previously started.
-    // startTrial() is the only path that mints a start stamp. Read from
-    // the audio thread for the passthrough gate and from the message
-    // thread for the header badge — ints/bools only, no shared strings.
+    // 14-day calendar trial. Loaded at construction; lastSeen refreshes
+    // on that load when a trial was previously started. startTrial()
+    // re-reads disk and adopts an existing start before minting (so a
+    // second instance cannot restart the clock). Message thread writes;
+    // audio thread reads via shouldPassthrough() — atomics, same pattern
+    // as licensed.
     void loadTrialState();
     void writeTrialState() const;
-    juce::int64 trialStartMs    { 0 };
-    juce::int64 trialLastSeenMs { 0 };
-    bool        trialTampered   { false };
+    std::atomic<juce::int64> trialStartMs    { 0 };
+    std::atomic<juce::int64> trialLastSeenMs { 0 };
+    std::atomic<bool>        trialTampered   { false };
    #if STREAM_LEVELER_PROCESSOR_TEST
     bool        forceTrialExpiredForTest { false };
    #endif

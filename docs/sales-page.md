@@ -161,7 +161,7 @@ Open the plugin, click **Start 14-day trial**, and run the full chain for two we
 - **$147** one-time
 - Perpetual license · free updates · two machines
 - AU, VST3 & Standalone — macOS & Windows
-- Two machine activations — brief internet at activation only
+- Two machine activations — brief internet for activation and deactivation
 - Learn auto-calibration & Show-mode Lock
 - Dialog-aware leveling with Dialog Bias
 - True-peak limiting to BS.1770-4

@@ -425,17 +425,17 @@ juce::int64 LivestreamLevelerProcessor::getDemoRemainingMs() const noexcept
     if (forceTrialExpiredForTest) return 0;
    #endif
     mkc::trial::State s;
-    s.startMs    = trialStartMs;
-    s.lastSeenMs = trialLastSeenMs;
-    s.tampered   = trialTampered;
+    s.startMs    = trialStartMs.load (std::memory_order_relaxed);
+    s.lastSeenMs = trialLastSeenMs.load (std::memory_order_relaxed);
+    s.tampered   = trialTampered.load (std::memory_order_relaxed);
     return mkc::trial::remainingMs (s, juce::Time::currentTimeMillis());
 }
 
 bool LivestreamLevelerProcessor::isTrialStarted() const noexcept
 {
     mkc::trial::State s;
-    s.startMs    = trialStartMs;
-    s.lastSeenMs = trialLastSeenMs;
+    s.startMs    = trialStartMs.load (std::memory_order_relaxed);
+    s.lastSeenMs = trialLastSeenMs.load (std::memory_order_relaxed);
     return mkc::trial::hasStarted (s);
 }
 
@@ -445,9 +445,9 @@ bool LivestreamLevelerProcessor::isDemoExpired() const noexcept
     if (forceTrialExpiredForTest) return true;
    #endif
     mkc::trial::State s;
-    s.startMs    = trialStartMs;
-    s.lastSeenMs = trialLastSeenMs;
-    s.tampered   = trialTampered;
+    s.startMs    = trialStartMs.load (std::memory_order_relaxed);
+    s.lastSeenMs = trialLastSeenMs.load (std::memory_order_relaxed);
+    s.tampered   = trialTampered.load (std::memory_order_relaxed);
     return mkc::trial::isExpired (s, juce::Time::currentTimeMillis());
 }
 
@@ -474,8 +474,8 @@ void LivestreamLevelerProcessor::writeTrialState() const
     if (! isTrialStarted())
         return;
     mkc::trial::State s;
-    s.startMs    = trialStartMs;
-    s.lastSeenMs = trialLastSeenMs;
+    s.startMs    = trialStartMs.load (std::memory_order_relaxed);
+    s.lastSeenMs = trialLastSeenMs.load (std::memory_order_relaxed);
     auto f = getTrialStateFile();
     f.getParentDirectory().createDirectory();
     (void) f.replaceWithText (mkc::trial::serialise (s));
@@ -489,25 +489,25 @@ void LivestreamLevelerProcessor::loadTrialState()
    #if STREAM_LEVELER_PROCESSOR_TEST
     // Tests start unstarted — call startTrial() explicitly when a scenario
     // needs an active trial. No disk I/O.
-    trialStartMs    = 0;
-    trialLastSeenMs = 0;
-    trialTampered   = false;
+    trialStartMs.store (0, std::memory_order_relaxed);
+    trialLastSeenMs.store (0, std::memory_order_relaxed);
+    trialTampered.store (false, std::memory_order_relaxed);
     juce::ignoreUnused (now);
     return;
    #else
     const auto prior = mkc::trial::parse (getTrialStateFile().loadFileAsString());
     if (! mkc::trial::hasStarted (prior))
     {
-        trialStartMs    = 0;
-        trialLastSeenMs = 0;
-        trialTampered   = false;
+        trialStartMs.store (0, std::memory_order_relaxed);
+        trialLastSeenMs.store (0, std::memory_order_relaxed);
+        trialTampered.store (false, std::memory_order_relaxed);
         return;
     }
 
     const auto next = mkc::trial::touch (prior, now);
-    trialStartMs    = next.startMs;
-    trialLastSeenMs = next.lastSeenMs;
-    trialTampered   = next.tampered;
+    trialStartMs.store (next.startMs, std::memory_order_relaxed);
+    trialLastSeenMs.store (next.lastSeenMs, std::memory_order_relaxed);
+    trialTampered.store (next.tampered, std::memory_order_relaxed);
     // Persist lastSeen advance. Skip the write on a detected rollback so
     // we don't launder the watermark.
     if (! next.tampered)
@@ -520,11 +520,30 @@ void LivestreamLevelerProcessor::startTrial()
     if (isTrialStarted())
         return;
 
+   #if ! STREAM_LEVELER_PROCESSOR_TEST
+    // Another instance may have already minted the trial. Re-read and
+    // adopt before writing a newer start — otherwise a parked unstarted
+    // instance can restart the clock.
+    {
+        const auto prior = mkc::trial::parse (getTrialStateFile().loadFileAsString());
+        mkc::trial::State adopted;
+        if (mkc::trial::tryAdoptStarted (prior, juce::Time::currentTimeMillis(), adopted))
+        {
+            trialStartMs.store (adopted.startMs, std::memory_order_relaxed);
+            trialLastSeenMs.store (adopted.lastSeenMs, std::memory_order_relaxed);
+            trialTampered.store (adopted.tampered, std::memory_order_relaxed);
+            if (! adopted.tampered)
+                writeTrialState();
+            return;
+        }
+    }
+   #endif
+
     const auto now = juce::Time::currentTimeMillis();
     const auto s   = mkc::trial::begin (now);
-    trialStartMs    = s.startMs;
-    trialLastSeenMs = s.lastSeenMs;
-    trialTampered   = false;
+    trialStartMs.store (s.startMs, std::memory_order_relaxed);
+    trialLastSeenMs.store (s.lastSeenMs, std::memory_order_relaxed);
+    trialTampered.store (false, std::memory_order_relaxed);
    #if STREAM_LEVELER_PROCESSOR_TEST
     forceTrialExpiredForTest = false;
    #endif
@@ -638,6 +657,44 @@ void LivestreamLevelerProcessor::applyDeactivationResult (const DeactivationResu
     seatLimit.store (-1,    std::memory_order_relaxed);
 }
 
+juce::String LivestreamLevelerProcessor::resolveDeactivationMachineId (
+        const juce::String& tokenText,
+        const juce::String& storedKey,
+        juce::String& errorMessage)
+{
+    errorMessage = {};
+
+    if (tokenText.isEmpty())
+    {
+        errorMessage = "Missing activation token. Try reactivating or email support.";
+        return {};
+    }
+
+    auto activation = mkc::license::asymmetric::validateActivationToken (tokenText);
+    if (! activation)
+    {
+        errorMessage = "Activation token is invalid. Try reactivating or email support.";
+        return {};
+    }
+
+    if (! mkc::activation::matchesThisMachine (activation->machineId))
+    {
+        errorMessage = "This activation belongs to a different machine.";
+        return {};
+    }
+
+    auto keyParts = mkc::license::asymmetric::validate (storedKey);
+    if (! keyParts
+        || keyParts->slug != activation->slug
+        || keyParts->nonce != activation->nonce)
+    {
+        errorMessage = "Local license files don't match. Try reactivating or email support.";
+        return {};
+    }
+
+    return activation->machineId;
+}
+
 void LivestreamLevelerProcessor::startDeactivation (
         std::function<void (const DeactivationResult&)> completion)
 {
@@ -660,11 +717,15 @@ void LivestreamLevelerProcessor::startDeactivation (
         return;
     }
 
-    if (cachedMachineId.isEmpty())
-        cachedMachineId = mkc::activation::getMachineId();
-    if (cachedMachineId.isEmpty())
+    // Release the seat under the machine ID baked into the stored token —
+    // not a freshly computed ID. Startup accepts legacy IDs via
+    // matchesThisMachine; posting getMachineId() alone would idempotent-
+    // succeed against a missing current-ID seat while the legacy seat
+    // stays stranded on the server.
+    const auto tokenText = getActivationTokenFile().loadFileAsString().trim();
+    const auto machineId = resolveDeactivationMachineId (tokenText, storedKey, result.errorMessage);
+    if (machineId.isEmpty())
     {
-        result.errorMessage = "Couldn't read this machine's identifier.";
         if (completion != nullptr)
             completion (result);
         return;
@@ -678,7 +739,7 @@ void LivestreamLevelerProcessor::startDeactivation (
     const auto epoch = deactivationEpoch.fetch_add (1, std::memory_order_relaxed) + 1;
     deactivationBusy.store (true, std::memory_order_relaxed);
     deactivationWorker = std::make_unique<DeactivationWorker> (
-        *this, storedKey, cachedMachineId, epoch, std::move (completion));
+        *this, storedKey, machineId, epoch, std::move (completion));
     deactivationWorker->startThread();
 }
 

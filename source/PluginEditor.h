@@ -255,9 +255,9 @@ private:
     juce::String        lastTesterName;
 
     // True when the user manually opened the activation overlay during
-    // the trial window (via the clickable TRIAL badge / Activate pill).
-    // Forces Activate mode even before trial expiry. Reset on Cancel or
-    // on successful activation.
+    // the trial window (via the Activate pill). Forces Activate mode
+    // even before trial expiry. Reset on Cancel or on successful
+    // activation.
     bool userInvokedActivation { false };
 
     // True when Activate was reached from StartTrial via "I have a
@@ -282,6 +282,11 @@ private:
     static juce::Rectangle<int> licensedTagBounds();
     bool isPaidLicenseActive() const;
     void confirmAndDeactivate();
+
+    // Lazy cache for the MKCL- key-prefix fallback in isPaidLicenseActive
+    // (when seatCount < 0). Avoids loadFileAsString on every mouseMove.
+    mutable bool paidKeyPrefixResolved { false };
+    mutable bool paidKeyPrefixCached   { false };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LivestreamLevelerEditor)
 };

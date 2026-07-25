@@ -538,6 +538,17 @@ namespace
         const auto again = mkc::trial::parse (text);
         CHECK (again.startMs == minted.startMs);
         CHECK (again.lastSeenMs == minted.lastSeenMs);
+
+        // tryAdoptStarted: not-started → false (caller may mint).
+        mkc::trial::State adopted;
+        CHECK (! mkc::trial::tryAdoptStarted ({}, now, adopted));
+        CHECK (adopted.startMs == 0);
+
+        // Started prior → adopt + touch lastSeen; never mint a new start.
+        CHECK (mkc::trial::tryAdoptStarted (minted, now + day, adopted));
+        CHECK (adopted.startMs == minted.startMs);
+        CHECK (adopted.lastSeenMs == now + day);
+        CHECK (! adopted.tampered);
     }
 
     void testProcessorTrialStartsFreshAndForceExpiryWorks()
@@ -598,6 +609,31 @@ namespace
         const auto legacyId = mkc::activation::getLegacyMachineId();
         if (legacyId.isNotEmpty())
             CHECK (mkc::activation::matchesThisMachine (legacyId));
+    }
+
+    void testDeactivationMachineIdResolveFailsClosed()
+    {
+        using Proc = LivestreamLevelerProcessor;
+        juce::String err;
+
+        // Missing / forged tokens never produce a machine ID to POST.
+        CHECK (Proc::resolveDeactivationMachineId ({}, "MKCL-TEST-01-x", err).isEmpty());
+        CHECK (err.isNotEmpty());
+
+        err = {};
+        CHECK (Proc::resolveDeactivationMachineId (
+                   "ACTV-TESTER-01-AABBCCDD-Zm9yZ2Vk", "MKCL-TESTER-01-x", err).isEmpty());
+        CHECK (err.isNotEmpty());
+
+        // A well-formed key string still fails without a verified token —
+        // resolve never falls back to getMachineId() on a bad token.
+        err = {};
+        const auto resolved = Proc::resolveDeactivationMachineId (
+            "not-a-token", "MKCL-FAKE-01-sig", err);
+        CHECK (resolved.isEmpty());
+        CHECK (err.isNotEmpty());
+        if (const auto currentId = mkc::activation::getMachineId(); currentId.isNotEmpty())
+            CHECK (resolved != currentId);
     }
 
     // parseActivationResponse is the pure stage between the size-capped
@@ -3682,6 +3718,7 @@ int main()
     testProcessorTrialStartsFreshAndForceExpiryWorks();
     testLegacyLicenseRoundTrip();
     testMachineIdHelpers();
+    testDeactivationMachineIdResolveFailsClosed();
     testActivationResponseParsing();
     testKWeightingProducesFiniteOutput();
     testKWeightingRejectsInvalidSamples();
