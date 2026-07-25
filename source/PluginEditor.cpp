@@ -2771,11 +2771,18 @@ void LivestreamLevelerEditor::timerCallback()
             inTrimKnob.repaint();
         }
 
-        // DBIAS is knob state, not audio — push whenever the user
-        // moves the DBIAS knob so the sage zone tracks even during
-        // silence.
+        // DBIAS is knob state, not audio — push whenever the effective
+        // bias moves so the sage zone tracks even during silence. That
+        // includes a content-mode change, which pins the effective bias
+        // to 0 outside Mixed and so takes the sage zone off the ring.
+        // The cache is updated here rather than with the other polled
+        // values at the end of the tick: those run at 60 Hz while this
+        // write is gated to the 30 Hz data tick, so caching there let a
+        // mode change landing on a non-data tick be swallowed before
+        // the ring ever saw it.
         if (std::abs (dbk - currentDialogBiasLu) > 0.01f)
         {
+            currentDialogBiasLu = dbk;
             inTrimKnob.getProperties().set ("trimDbiasLu", dbk);
             inTrimKnob.repaint();
         }
@@ -2881,7 +2888,6 @@ void LivestreamLevelerEditor::timerCallback()
     currentFloorLufs   = gt;
     currentAgcBoostLimitDb    = mb;
     currentAgcCutLimitDb     = mc;
-    currentDialogBiasLu = dbk;
     currentTruePeakDb  = tp;
     currentIntegratedLufs = il;
     currentIntegratedSecs = ils;
