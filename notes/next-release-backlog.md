@@ -147,6 +147,55 @@ These were not addressed in v0.7.2:
   Dialog → Music → Auto). Comments, tooltip, and manual copy were
   corrected to match.
 
+## 6. Post-launch feedback → Cloud Agent eval loop (plan)
+
+Collect Leveler bugs/feedback from launch channels into **GitHub Issues**
+on this repo, then feed them into a Cursor Cloud Agent for
+**evaluate-only** triage (classify, repro notes, confidence). Human
+gate before any fix/PR.
+
+**Sources (launch):**
+- YouTube comments on Leveler / related videos
+- Support email (`michael@producedbymkc.com`)
+- Support form (canonical path on sales page — Kajabi / Tally / etc.)
+
+**Queue:** GitHub Issues (already on this repo). Labels as gates, e.g.
+`support`, `needs-eval`, `wontfix`. Agent comments findings on the
+issue; fix only when asked (`@cursor` or Automation on label).
+
+**Privacy:** if the repo is public, do not paste customer emails /
+license keys into issue bodies — summarize and keep PII out of the
+public thread.
+
+**Shape:**
+```
+YouTube + Gmail + form  →  collector (normalize/dedupe/filter)
+                        →  GitHub Issue (label: needs-eval)
+                        →  Cursor Automation / @cursor
+                        →  Cloud Agent on livestream-leveler (eval-only)
+```
+
+**Do not** spawn a cloud run per YouTube comment. Batch + keyword-filter
+first (crash, activate, license, Windows, latency, DAW names); ignore
+praise / launch hype.
+
+**Simplest launch version:**
+1. Form + support email → open/update a GitHub Issue (manual or small
+   collector)
+2. Label `needs-eval` (or `@cursor` on the issue) → eval-only agent
+3. YouTube: daily/cron scrape → same Issues queue (not auto-agent
+   every comment)
+
+**Payload to agent (normalize):** source + link, raw text, OS/DAW/version
+if present, screenshot URLs; prompt bar = classify + repro + confidence,
+**do not open a PR**.
+
+**Status:** plan / backlog — not blocking public release. Wire after
+purchase flow + cloud session env are solid.
+
+**Fix size:** ops/infra, not DSP. Small if manual Issues + `@cursor`;
+medium if collector Worker + YouTube/Gmail → Issues API.
+
 ## Suggested order
 
 1. Bluetooth MIDI crash — small, ship-blocker for any standalone
@@ -159,5 +208,7 @@ These were not addressed in v0.7.2:
    recordings show a miss.
 5. Optional custom standalone settings panel — only if the stock JUCE
    settings UI remains confusing after Bluetooth MIDI is stable.
+6. Post-launch feedback → Cloud Agent eval loop — after launch; ops,
+   not a ship blocker.
 
 mkc
