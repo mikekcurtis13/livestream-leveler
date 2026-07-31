@@ -23,3 +23,5 @@ analysis/**/__pycache__/
 
 # Large generated AGC stress-test audio fixtures.
 STREAM_LEVELER_*_STRESS_AUDIO.wav
+
+.compound-engineering/*.local.yaml
