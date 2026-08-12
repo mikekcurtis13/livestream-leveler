@@ -1051,7 +1051,7 @@ LivestreamLevelerProcessor::createLayout()
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pFloor, 1 }, "Floor",
-        juce::NormalisableRange<float>(-60.0f, -20.0f, 0.5f), -55.0f));
+        juce::NormalisableRange<float>(-60.0f, -20.0f, 0.5f), -45.0f));
 
     // AGC Range — single knob for correction authority. Magnitude
     // (0..10) scales the AGC's boost ceiling and cut floor in lockstep,
@@ -1375,7 +1375,7 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     const float inTrim      = readParamValue (apvts, pInTrim,      0.0f, -24.0f,  24.0f);
     const float target      = readParamValue (apvts, pTarget,    -14.0f, -32.0f,  -8.0f);
     const float speed       = readParamValue (apvts, pSpeed,       5.0f,   0.0f,  10.0f);
-    const float floorLufs   = readParamValue (apvts, pFloor,     -55.0f, -60.0f, -20.0f);
+    const float floorLufs   = readParamValue (apvts, pFloor,     -45.0f, -60.0f, -20.0f);
     const float agcRange    = readParamValue (apvts, pAgcRange,   10.0f,   0.0f,  10.0f);
     const float pull        = readParamValue (apvts, pPull,        7.0f,   0.0f,  10.0f);
     const float dialogBiasParam = readParamValue (apvts, pDialogBias,  7.0f,   0.0f,  10.0f);

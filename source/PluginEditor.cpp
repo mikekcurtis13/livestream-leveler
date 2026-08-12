@@ -1433,7 +1433,7 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
                                                 kLufsBarW + 4.0f, th));
 
             // Label sits in the tick-strip column. Tick numbers are on integer
-            // 10-dB rows; floor is typically at -55, so the two don't collide.
+            // 10-dB rows; floor defaults to -45, so the two don't collide.
             auto lf = sansFont (12.0f, true);
             g.setFont (lf);
             g.drawFittedText ("FLOOR",
@@ -2708,7 +2708,7 @@ void LivestreamLevelerEditor::timerCallback()
     const float cmp = proc.getVariGrDb();
     const float lim = proc.getLimiterGrDb();
     const float tg  = readUiParamValue (proc.apvts, "target", -14.0f, -32.0f,  -8.0f);
-    const float gt  = readUiParamValue (proc.apvts, "floor",  -55.0f, -60.0f, -20.0f);
+    const float gt  = readUiParamValue (proc.apvts, "floor",  -45.0f, -60.0f, -20.0f);
     // Boost / cut zones on the LUFS meter mirror the AGC's actual reach.
     // The processor derives these from agcRange (×1.5 boost, ×2.4 cut as
     // of v0.4.2); re-derive them here with the same scaling so the visible
