@@ -146,7 +146,7 @@ Three markers span both halves:
 
 - **TRGT** (coral) — where you want the loudness to land. Drag to set.
 - **SPEECH** (dashed sage) — the live effective target while dialog is detected (target − Dialog Bias). It appears when the detector engages and fades out when the program returns to music.
-- **FLOOR** (sage) — the level below which the AGC stops chasing, so silence and noise floors don't get boosted. Read-only; it brightens when active.
+- **FLOOR** (sage) — the level below which the AGC stops chasing, so silence and noise floors don't get boosted. Drag the FLOOR label to set it; it brightens when active.
 
 ### SHORT TERM / INTEGRATED readouts
 

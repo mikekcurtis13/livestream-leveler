@@ -123,7 +123,7 @@ private:
     float currentCompGr     {0.0f};
     float currentLimGr      {0.0f};
     float currentTargetLufs {-16.0f};
-    float currentFloorLufs  {-55.0f};
+    float currentFloorLufs  {-45.0f};
     float currentIntegratedLufs {-100.0f};   // gated integrated since reset — left hero readout
     int   currentIntegratedSecs {-1};        // elapsed since reset; -1 sentinel forces first paint
     float currentAgcBoostLimitDb {12.0f};
@@ -232,12 +232,14 @@ private:
     float readoutLimGr   { 0.0f };
     float readoutPeakDb  { -24.0f };
 
-    // TRGT marker drag on the LUFS bar. Floor lost its knob in v0.9 —
-    // its line on the bar is read-only now, so Target is the only
-    // draggable marker left.
-    enum class Drag { None, Target };
+    // TRGT / FLOOR marker drag on the LUFS bar. Target's handle sits
+    // to the right of the bar; Floor's sits on the FLOOR label to the
+    // left. Show-mode lock disables both.
+    enum class Drag { None, Target, Floor };
     Drag  activeDrag {Drag::None};
     float dragOffsetY {0.0f};
+
+    void endMarkerGesture();
 
     // Beta expiration check is rate-limited inside the 30Hz timer. Counter
     // ticks once per timerCallback; we re-check the wall clock once per
