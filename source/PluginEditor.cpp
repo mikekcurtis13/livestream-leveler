@@ -122,8 +122,13 @@ namespace
     constexpr int kReadoutH     = 16;
     constexpr int kLabelLineH   = 15;
 
-    // Marker hit area — centered on marker Y, 26 wide × 18 tall.
+    // Marker hit areas — centered on marker Y, 18 tall.
+    // TRGT handle sits to the right of the bar; FLOOR handle is the
+    // label column to the left (wider than TRGT because "FLOOR" is
+    // five letters in a 34 px tick strip).
     constexpr int kTargetMarkerCx = kLufsBarX + kLufsBarW + 8;
+    constexpr int kFloorLabelX    = kMeterPanelX + 2;
+    constexpr int kFloorLabelW    = kLufsBarX - 2 - kFloorLabelX;
 
     // Peak meter scale: -24 .. 0 dBFS
     constexpr float kPeakTop    = 0.0f;
@@ -170,6 +175,11 @@ namespace
     inline juce::Rectangle<float> markerHitArea (float cx, float markerY)
     {
         return { cx - 13.0f, markerY - 9.0f, 26.0f, 18.0f };
+    }
+
+    inline juce::Rectangle<float> floorMarkerHitArea (float markerY)
+    {
+        return { (float) kFloorLabelX, markerY - 9.0f, (float) kFloorLabelW, 18.0f };
     }
 
     // Hero callout geometry — shared between paint() and the mouse
@@ -1098,11 +1108,9 @@ LivestreamLevelerEditor::~LivestreamLevelerEditor()
 {
     // If the editor is torn down mid-drag (project/tab switch, host UI rebuild,
     // window closed while the button is held), no mouseUp is synthesized — close
-    // any open TRGT gesture so the host isn't left with an unbalanced
+    // any open marker gesture so the host isn't left with an unbalanced
     // begin/endChangeGesture (a stuck touch/latch lane, and a jassert in debug).
-    if (activeDrag == Drag::Target)
-        if (auto* param = proc.apvts.getParameter ("target"))
-            param->endChangeGesture();
+    endMarkerGesture();
 
     setLookAndFeel (nullptr);
 }
@@ -1414,9 +1422,8 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
         }
 
         // FLOOR marker (sage) — line + "FLOOR" label to the LEFT.
-        // Read-only in v0.9 (the Floor knob lives under the hood) but
-        // still drawn: it explains the sage freeze tint, and legacy
-        // sessions may carry a non-default floor.
+        // Drag the label to set the AGC's silence floor (same gesture
+        // as TRGT on the right). Brightens when the floor hold is active.
         {
             const float gy = lufsToY (currentFloorLufs);
             const auto col = currentFloorActive ? kCol_floorActive : kCol_brandSage;
@@ -1429,10 +1436,8 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
             // 10-dB rows; floor is typically at -55, so the two don't collide.
             auto lf = sansFont (12.0f, true);
             g.setFont (lf);
-            const int labelX = kMeterPanelX + 2;
-            const int labelW = kLufsBarX - 2 - labelX;
             g.drawFittedText ("FLOOR",
-                              juce::Rectangle<int> (labelX, (int) gy - 8, labelW, 16),
+                              juce::Rectangle<int> (kFloorLabelX, (int) gy - 8, kFloorLabelW, 16),
                               juce::Justification::centredRight, 1);
         }
 
@@ -2513,7 +2518,7 @@ void LivestreamLevelerEditor::mouseMove (const juce::MouseEvent& e)
         return;
     }
 
-    // While locked the marker isn't draggable, so don't hint that it is.
+    // While locked the markers aren't draggable, so don't hint that they are.
     if (showModeLocked)
     {
         setMouseCursor (juce::MouseCursor::NormalCursor);
@@ -2521,8 +2526,9 @@ void LivestreamLevelerEditor::mouseMove (const juce::MouseEvent& e)
     }
 
     const auto tArea = markerHitArea ((float) kTargetMarkerCx, lufsToY (currentTargetLufs));
+    const auto fArea = floorMarkerHitArea (lufsToY (currentFloorLufs));
 
-    if (tArea.contains (e.position))
+    if (tArea.contains (e.position) || fArea.contains (e.position))
         setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
     else if (integratedHalfBounds().contains (e.position))
         setMouseCursor (juce::MouseCursor::PointingHandCursor);   // click resets INTEGRATED
@@ -2545,9 +2551,9 @@ void LivestreamLevelerEditor::mouseDown (const juce::MouseEvent& e)
 
     // JUCE delivers a separate mouseDown per MouseInputSource: a second
     // finger (touchscreen) or pen landing mid-drag would begin a second
-    // change gesture on "target", and the single mouseUp then leaves one
-    // gesture permanently open — hosts treat that as automation-write
-    // stuck on. One drag at a time.
+    // change gesture, and the single mouseUp then leaves one gesture
+    // permanently open — hosts treat that as automation-write stuck on.
+    // One drag at a time.
     if (activeDrag != Drag::None) return;
 
     // Click the INTEGRATED hero half to restart its measurement —
@@ -2562,26 +2568,41 @@ void LivestreamLevelerEditor::mouseDown (const juce::MouseEvent& e)
 
     const float ty = lufsToY (currentTargetLufs);
     const auto tArea = markerHitArea ((float) kTargetMarkerCx, ty);
-
-    if (! tArea.contains (e.position))
-        return;
-
-    if (auto* param = proc.apvts.getParameter ("target"))
+    if (tArea.contains (e.position))
     {
-        activeDrag  = Drag::Target;
-        dragOffsetY = e.position.y - ty;
-        param->beginChangeGesture();
+        if (auto* param = proc.apvts.getParameter ("target"))
+        {
+            activeDrag  = Drag::Target;
+            dragOffsetY = e.position.y - ty;
+            param->beginChangeGesture();
+        }
+        return;
+    }
+
+    const float fy = lufsToY (currentFloorLufs);
+    const auto fArea = floorMarkerHitArea (fy);
+    if (fArea.contains (e.position))
+    {
+        if (auto* param = proc.apvts.getParameter ("floor"))
+        {
+            activeDrag  = Drag::Floor;
+            dragOffsetY = e.position.y - fy;
+            param->beginChangeGesture();
+        }
     }
 }
 
 void LivestreamLevelerEditor::mouseDrag (const juce::MouseEvent& e)
 {
-    if (activeDrag != Drag::Target) return;
+    const char* id = nullptr;
+    if (activeDrag == Drag::Target)      id = "target";
+    else if (activeDrag == Drag::Floor)  id = "floor";
+    else return;
 
     const float adjustedY = e.position.y - dragOffsetY;
     const float lufs = yToLufs (adjustedY);
 
-    auto* param = proc.apvts.getParameter ("target");
+    auto* param = proc.apvts.getParameter (id);
     if (param == nullptr)
         return;
 
@@ -2592,11 +2613,18 @@ void LivestreamLevelerEditor::mouseDrag (const juce::MouseEvent& e)
 
 void LivestreamLevelerEditor::mouseUp (const juce::MouseEvent&)
 {
-    if (activeDrag == Drag::Target)
-    {
-        if (auto* param = proc.apvts.getParameter ("target"))
+    endMarkerGesture();
+}
+
+void LivestreamLevelerEditor::endMarkerGesture()
+{
+    const char* id = nullptr;
+    if (activeDrag == Drag::Target)      id = "target";
+    else if (activeDrag == Drag::Floor)  id = "floor";
+
+    if (id != nullptr)
+        if (auto* param = proc.apvts.getParameter (id))
             param->endChangeGesture();
-    }
 
     activeDrag = Drag::None;
 }
