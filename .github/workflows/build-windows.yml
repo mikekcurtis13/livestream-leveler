@@ -9,6 +9,10 @@ on:
 jobs:
   build-windows:
     runs-on: windows-latest
+    # Pins Azure OIDC to one Entra FIC for both main and v* tags.
+    # Subject: repo:mikekcurtis13/livestream-leveler:environment:windows-signing
+    # Do not add required reviewers — that would gate every Windows CI run.
+    environment: windows-signing
 
     # Tag pushes need write access to create the Release. id-token:write
     # is required for Azure OIDC (Artifact Signing) — no client secret.
@@ -117,8 +121,9 @@ jobs:
       # Publisher identity: movement-brands-llc / mkc-public (East US).
       # Signs the staged standalone EXE + VST3 binary here, then the
       # Inno setup EXE after compile. Needs AZURE_{CLIENT,TENANT,SUBSCRIPTION}_ID
-      # secrets and an Entra federated credential that matches this run
-      # (branch/tag/environment).
+      # secrets and an Entra federated credential whose subject is
+      # repo:mikekcurtis13/livestream-leveler:environment:windows-signing
+      # (not refs/heads/main or refs/tags/v*).
       - name: Azure login (OIDC)
         uses: azure/login@v3
         with:
