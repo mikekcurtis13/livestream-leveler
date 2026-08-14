@@ -985,21 +985,54 @@ namespace
             limiter.prepare (kSampleRate, 2, kBlockSize);
 
             juce::AudioBuffer<float> mono (1, kBlockSize);
-            juce::AudioBuffer<float> surroundish (3, kBlockSize);
             for (int n = 0; n < kBlockSize; ++n)
-            {
                 mono.setSample (0, n, 2.0f);
-                surroundish.setSample (0, n, 2.0f);
-                surroundish.setSample (1, n, -2.0f);
-                surroundish.setSample (2, n, 0.5f);
-            }
 
             CHECK_LT (limiter.process (mono), 1.0e-6f);
-            CHECK_LT (limiter.process (surroundish), 1.0e-6f);
             CHECK (allSamplesFinite (mono));
-            CHECK (allSamplesFinite (surroundish));
             CHECK_GT (maxAbsSample (mono), 1.9f);
-            CHECK_GT (maxAbsSample (surroundish), 1.9f);
+        }
+
+        {
+            mkc::dsp::TruePeakLimiter limiter;
+            limiter.prepare (kSampleRate, 2, kBlockSize);
+
+            mkc::dsp::TruePeakLimiter::Params params;
+            params.ceilingDb = -1.0f;
+            params.releaseMs = 25.0f;
+            params.lookaheadMs = 1.0f;
+            limiter.setParams (params);
+
+            juce::AudioBuffer<float> surroundish (3, kBlockSize);
+            float maxGr = 0.0f;
+            float maxLR = 0.0f;
+            float maxExtra = 0.0f;
+
+            for (int block = 0; block < 48; ++block)
+            {
+                for (int n = 0; n < kBlockSize; ++n)
+                {
+                    surroundish.setSample (0, n, 2.0f);
+                    surroundish.setSample (1, n, -2.0f);
+                    surroundish.setSample (2, n, 0.5f);
+                }
+
+                maxGr = std::max (maxGr, limiter.process (surroundish));
+                CHECK (allSamplesFinite (surroundish));
+
+                for (int n = 0; n < kBlockSize; ++n)
+                {
+                    maxLR = std::max (maxLR, std::abs (surroundish.getSample (0, n)));
+                    maxLR = std::max (maxLR, std::abs (surroundish.getSample (1, n)));
+                    maxExtra = std::max (maxExtra, std::abs (surroundish.getSample (2, n)));
+                }
+            }
+
+            const float ceilingLin = dbToGain (params.ceilingDb);
+            CHECK_GT (maxGr, 6.0f);
+            CHECK_LE (maxLR, ceilingLin * 1.08f);
+            CHECK_GT (maxExtra, 0.49f);
+            CHECK_LT (maxExtra, 0.51f);
         }
 
         {

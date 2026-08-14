@@ -3,7 +3,7 @@
 #include <juce_core/juce_core.h>
 
 #ifndef STREAM_LEVELER_ENABLE_BETA_EXPIRY
- #define STREAM_LEVELER_ENABLE_BETA_EXPIRY 1
+ #define STREAM_LEVELER_ENABLE_BETA_EXPIRY 0
 #endif
 
 namespace mkc::beta

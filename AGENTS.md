@@ -20,12 +20,11 @@ CC=gcc CXX=g++ cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
 ```
 
 ### Build/test with the beta gate OFF (otherwise unit tests fail)
-The default build enables a hard beta-expiry gate (`source/BetaConfig.h`, June
-30 2026). Past that date the processor enters expired-passthrough mode (audio
-passes through unprocessed), so the DSP unit tests fail with ~11 passthrough
-assertions. Always build and test with the release flags above
-(`-DSTREAM_LEVELER_ENABLE_BETA_EXPIRY=OFF -DSTREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS=OFF`),
-which is exactly what CI (`.github/workflows/build-windows.yml`) uses. Use
+CMake now defaults `STREAM_LEVELER_ENABLE_BETA_EXPIRY` (and therefore legacy
+SLVL- keys) to OFF. If an existing `build/` cache still has the old ON default,
+reconfigure with the flags above or DSP tests fail in expired-passthrough
+(~11 assertions) past the date in `source/BetaConfig.h` (30 Jun 2026). CI
+(`.github/workflows/build-windows.yml`) always passes OFF. Use
 `-DSTREAM_LEVELER_COPY_AFTER_BUILD=OFF` so the post-build step doesn't try to
 copy bundles into system plugin folders.
 

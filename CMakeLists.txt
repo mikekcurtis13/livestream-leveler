@@ -35,9 +35,12 @@ if(NOT DEFINED STREAM_LEVELER_COPY_AFTER_BUILD)
     set(STREAM_LEVELER_COPY_AFTER_BUILD TRUE)
 endif()
 
+# Paid-config default. A time-gated beta must pass ON explicitly — past
+# the date in BetaConfig.h, ON compiles expired passthrough with no
+# Activate field. CI and package scripts also pass OFF.
 option(STREAM_LEVELER_ENABLE_BETA_EXPIRY
     "Enable the hard beta expiration passthrough gate"
-    ON)
+    OFF)
 
 if(STREAM_LEVELER_ENABLE_BETA_EXPIRY)
     set(STREAM_LEVELER_ENABLE_BETA_EXPIRY_VALUE 1)

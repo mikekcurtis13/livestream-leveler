@@ -13,19 +13,18 @@ cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel
 ```
 
+Beta expiry and legacy SLVL- keys default OFF (paid-config). Pass `ON` only for a time-gated beta. CI and package scripts also pass OFF explicitly.
+
 Local install (macOS AU/VST3 into system folders):
 
 ```bash
 cmake --build build --target StreamLeveler_InstallLocalMac
 ```
 
-Release builds disable beta expiry and legacy beta keys:
+To skip copying into system plugin folders:
 
 ```bash
-cmake -B build -DCMAKE_BUILD_TYPE=Release \
-  -DSTREAM_LEVELER_COPY_AFTER_BUILD=OFF \
-  -DSTREAM_LEVELER_ENABLE_BETA_EXPIRY=OFF \
-  -DSTREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS=OFF
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DSTREAM_LEVELER_COPY_AFTER_BUILD=OFF
 ```
 
 ## Test

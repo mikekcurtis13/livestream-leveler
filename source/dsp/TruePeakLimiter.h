@@ -96,11 +96,16 @@ public:
     float process (juce::AudioBuffer<float>& buffer) noexcept
     {
         const int n = buffer.getNumSamples();
-        if (n == 0 || os == nullptr || buffer.getNumChannels() != nch) return 0.0f;
+        if (n == 0 || os == nullptr || buffer.getNumChannels() < nch) return 0.0f;
 
-        sanitizeBuffer (buffer);
+        // Oversampler is prepared for nch. Extra host channels used to
+        // fail an exact-channel equality check and no-op the brickwall,
+        // so AGC boost could hit the encoder unlimited. Wrap the first nch.
+        juce::AudioBuffer<float> work (buffer.getArrayOfWritePointers(), nch, n);
 
-        juce::dsp::AudioBlock<float> bbBlock (buffer);
+        sanitizeBuffer (work);
+
+        juce::dsp::AudioBlock<float> bbBlock (work);
         auto osBlock = os->processSamplesUp (bbBlock);
 
         const int   osN     = (int) osBlock.getNumSamples();
@@ -219,14 +224,14 @@ public:
                                         : 0.0f;
 
         os->processSamplesDown (bbBlock);
-        const float postGain = applyPostDownsampleSafetyTrim (buffer);
+        const float postGain = applyPostDownsampleSafetyTrim (work);
         if (postGain < 1.0f)
         {
             const float grDb = -20.0f * std::log10 (std::max (postGain, 1.0e-6f));
             if (grDb > maxGrDb) maxGrDb = grDb;
         }
 
-        const float startupGain = applyStartupSafetyTrim (buffer);
+        const float startupGain = applyStartupSafetyTrim (work);
         if (startupGain < 1.0f)
         {
             const float grDb = -20.0f * std::log10 (std::max (startupGain, 1.0e-6f));

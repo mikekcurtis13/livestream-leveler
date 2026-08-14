@@ -1256,10 +1256,10 @@ void LivestreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buff
     if (maxChunkSamples <= 0)
         return;
 
+    float* channels[2] = { buffer.getWritePointer (0), buffer.getWritePointer (1) };
+
     if (numSamples > maxChunkSamples)
     {
-        float* channels[2] = { buffer.getWritePointer (0), buffer.getWritePointer (1) };
-
         for (int offset = 0; offset < numSamples; offset += maxChunkSamples)
         {
             const int todo = std::min (maxChunkSamples, numSamples - offset);
@@ -1270,7 +1270,8 @@ void LivestreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buff
         return;
     }
 
-    processInternalChunk (buffer, isBypassed);
+    juce::AudioBuffer<float> stereo (channels, 2, numSamples);
+    processInternalChunk (stereo, isBypassed);
 }
 
 void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>& buffer, bool isBypassed)
