@@ -2,6 +2,7 @@
 #include "ActivationConfig.h"
 #include "OscBridge.h"
 #include "dsp/DspSafety.h"
+#include "TruePeakCeilings.h"
 
 #ifndef STREAM_LEVELER_PROCESSOR_TEST
  #define STREAM_LEVELER_PROCESSOR_TEST 0
@@ -25,7 +26,7 @@ namespace
     constexpr auto pFloor      = "floor";
     constexpr auto pAgcRange   = "agcRange";
     constexpr auto pPull       = "pull";
-    constexpr auto pDialogBias = "dialogBias";
+    constexpr auto pVoiceBias  = "voiceBias";
     constexpr auto pTruePeak   = "truePeak";
     constexpr auto pOutTrim    = "outTrim";   // no UI; reserved output trim stage
     constexpr auto pVariComp   = "variComp";
@@ -37,47 +38,55 @@ namespace
     // forced into Dialog mode regardless of the Vari Mode param. The
     // user's Speed and Vari Mode settings are untouched while engaged.
     constexpr auto pVocalRider = "vocalRider";
-    // Content mode — pins the dialog/music scenario so operators don't
-    // have to reason about Dialog Bias on a talk-only or music-only
-    // stream. 0 = Mixed (bias knob live), 1 = Dialog Only, 2 = Music Only.
+    // Content mode — pins the voice/music scenario so operators don't
+    // have to reason about Voice Bias on a voice-only or music-only
+    // stream. 0 = Mixed (bias knob live), 1 = Voice Only, 2 = Music Only.
     constexpr auto pContentMode = "contentMode";
 
-    float readParamValue (juce::AudioProcessorValueTreeState& apvts,
+    float readParamValue (const juce::RangedAudioParameter* param,
+                          float fallback,
+                          float minValue,
+                          float maxValue) noexcept
+    {
+        if (param == nullptr)
+            return fallback;
+
+        const float value = param->convertFrom0to1 (param->getValue());
+        if (std::isfinite (value))
+            return juce::jlimit (minValue, maxValue, value);
+
+        return fallback;
+    }
+
+    float readParamValue (LivestreamLevelerProcessor& proc,
                           const char* id,
                           float fallback,
                           float minValue,
                           float maxValue) noexcept
     {
-        if (auto* raw = apvts.getRawParameterValue (id))
-        {
-            const float value = raw->load (std::memory_order_relaxed);
-            if (std::isfinite (value))
-                return juce::jlimit (minValue, maxValue, value);
-        }
-
-        return fallback;
+        return readParamValue (proc.findParameter (id), fallback, minValue, maxValue);
     }
 
-    bool readBoolParam (juce::AudioProcessorValueTreeState& apvts,
+    bool readBoolParam (LivestreamLevelerProcessor& proc,
                         const char* id,
                         bool fallback) noexcept
     {
-        return readParamValue (apvts, id, fallback ? 1.0f : 0.0f, 0.0f, 1.0f) > 0.5f;
+        return readParamValue (proc, id, fallback ? 1.0f : 0.0f, 0.0f, 1.0f) > 0.5f;
     }
 
-    int readChoiceParam (juce::AudioProcessorValueTreeState& apvts,
+    int readChoiceParam (LivestreamLevelerProcessor& proc,
                          const char* id,
                          int fallback,
                          int maxChoice) noexcept
     {
-        const float value = readParamValue (apvts, id, (float) fallback, 0.0f, (float) maxChoice);
+        const float value = readParamValue (proc, id, (float) fallback, 0.0f, (float) maxChoice);
         return juce::jlimit (0, maxChoice, (int) std::lround (value));
     }
 
     bool sanitizeRestoredState (juce::ValueTree& state,
-                                juce::AudioProcessorValueTreeState& apvts)
+                                LivestreamLevelerProcessor& proc)
     {
-        if (! state.isValid() || state.getType() != apvts.state.getType())
+        if (! state.isValid() || state.getType() != proc.apvts.state.getType())
             return false;
 
         bool hasKnownParameter = false;
@@ -88,7 +97,7 @@ namespace
             if (! child.hasType ("PARAM"))
                 continue;
 
-            auto* param = apvts.getParameter (child.getProperty ("id").toString());
+            auto* param = proc.findParameter (child.getProperty ("id").toString());
             if (param == nullptr)
                 continue;
 
@@ -293,6 +302,7 @@ LivestreamLevelerProcessor::LivestreamLevelerProcessor()
         .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "params", createLayout())
 {
+    createInternalParams();
     refreshBetaExpiration();
     loadTrialState();
 
@@ -376,7 +386,7 @@ LivestreamLevelerProcessor::LivestreamLevelerProcessor()
             [this] { return isDemoExpired(); },
             [this] (bool on)
             {
-                if (auto* p = apvts.getParameter ("bypass"))
+                if (auto* p = findParameter ("bypass"))
                 {
                     // Gesture-bracket so touch/latch automation registers the
                     // Companion bypass toggle instead of reverting it.
@@ -1033,10 +1043,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout
 LivestreamLevelerProcessor::createLayout()
 {
     using FParam = juce::AudioParameterFloat;
-    using BParam = juce::AudioParameterBool;
+    using CParam = juce::AudioParameterChoice;
 
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
 
+    // Host-visible in Gig Performer / DAWs: only the five operator
+    // controls. Everything else is created in createInternalParams()
+    // and is never added to the AudioProcessor, so hosts cannot list it.
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pInTrim, 1 }, "Input Trim",
         juce::NormalisableRange<float>(-24.0f, 24.0f, 0.1f), 0.0f));
@@ -1046,95 +1059,128 @@ LivestreamLevelerProcessor::createLayout()
         juce::NormalisableRange<float>(-32.0f, -8.0f, 0.1f), -14.0f));
 
     layout.add (std::make_unique<FParam>(
-        juce::ParameterID { pSpeed, 1 }, "Speed",
-        juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 5.0f));
-
-    layout.add (std::make_unique<FParam>(
         juce::ParameterID { pFloor, 1 }, "Floor",
         juce::NormalisableRange<float>(-60.0f, -20.0f, 0.5f), -45.0f));
 
-    // AGC Range — single knob for correction authority. Magnitude
-    // (0..10) scales the AGC's boost ceiling and cut floor in lockstep,
-    // preserving the asymmetric ratio (boost is shallower than cut, on
-    // purpose: amplifying noise during quiet passages is worse than
-    // ducking a loud one). At 10 the limits are 15 dB boost / 24 dB cut.
-    // At 0 the AGC is frozen.
     layout.add (std::make_unique<FParam>(
-        juce::ParameterID { pAgcRange, 1 }, "Range",
-        juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 10.0f,
-        juce::AudioParameterFloatAttributes()
-            .withStringFromValueFunction ([] (float v, int) {
-                return juce::String (v, 1);
-            })));
+        juce::ParameterID { pVoiceBias, 1 }, "Voice Bias",
+        juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 7.0f));
 
-    layout.add (std::make_unique<FParam>(
+    layout.add (std::make_unique<CParam>(
+        juce::ParameterID { pTruePeak, 1 }, "Ceiling",
+        mkc::TruePeakCeilings::labels(), mkc::TruePeakCeilings::defaultIndex));
+
+    return layout;
+}
+
+void LivestreamLevelerProcessor::createInternalParams()
+{
+    using FParam = juce::AudioParameterFloat;
+    using BParam = juce::AudioParameterBool;
+    using CParam = juce::AudioParameterChoice;
+
+    auto add = [this] (std::unique_ptr<juce::RangedAudioParameter> p)
+    {
+        internalParams.add (p.release());
+    };
+
+    add (std::make_unique<FParam>(
+        juce::ParameterID { pSpeed, 1 }, "Speed",
+        juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 5.0f));
+
+    add (std::make_unique<FParam>(
+        juce::ParameterID { pAgcRange, 1 }, "Range",
+        juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 10.0f));
+
+    add (std::make_unique<FParam>(
         juce::ParameterID { pPull, 1 }, "Pull",
         juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 7.0f));
 
-    layout.add (std::make_unique<FParam>(
-        juce::ParameterID { pDialogBias, 1 }, "Dialog Bias",
-        juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 7.0f));
-
-    layout.add (std::make_unique<FParam>(
-        juce::ParameterID { pTruePeak, 1 }, "True Peak",
-        juce::NormalisableRange<float>(-6.0f, -0.5f, 0.05f), -1.0f));
-
-    layout.add (std::make_unique<FParam>(
+    add (std::make_unique<FParam>(
         juce::ParameterID { pOutTrim, 1 }, "Output Trim",
         juce::NormalisableRange<float>(-12.0f, 12.0f, 0.1f), 0.0f));
 
-    // Vari Comp - one-knob broadcast comp between AGC and limiter. Knob reads
-    // 0..10 (matches Speed / Pull / Dialog Bias visual scale); default
-    // 5.0 is moderate program-dependent leveling. DSP normalizes to 0..1
-    // internally.
-    layout.add (std::make_unique<FParam>(
+    add (std::make_unique<FParam>(
         juce::ParameterID { pVariComp, 1 }, "Vari Comp",
-        juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 5.0f,
-        juce::AudioParameterFloatAttributes()
-            .withStringFromValueFunction ([] (float v, int) {
-                return juce::String (v, 1);
-            })));
+        juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 5.0f));
 
-    // Vari Sat — asymmetric saturator after Vari Comp, before the limiter. Adds
-    // 2nd harmonic so program with sub content translates on phones /
-    // laptops / car dashboards that can't reproduce the fundamental.
-    // 0..10 scale matches the rest of the "intensity" knobs; default 3.0
-    // = ~30% strength, transparent on voice.
-    layout.add (std::make_unique<FParam>(
+    add (std::make_unique<FParam>(
         juce::ParameterID { pVariSat, 1 }, "Vari Sat",
-        juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 3.0f,
-        juce::AudioParameterFloatAttributes()
-            .withStringFromValueFunction ([] (float v, int) {
-                return juce::String (v, 1);
-            })));
+        juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 3.0f));
 
-    layout.add (std::make_unique<BParam>(
+    add (std::make_unique<BParam>(
         juce::ParameterID { pBypass, 1 }, "Bypass", false));
 
-    // Vocal Rider mode — fast attack/release override + forced Dialog
-    // comp coupling. Engaged via the editor's Rider pill; persisted
-    // with the project so a saved session re-opens in the same state.
-    layout.add (std::make_unique<BParam>(
+    add (std::make_unique<BParam>(
         juce::ParameterID { pVocalRider, 1 }, "Vocal Rider", false));
 
-    // Vari Comp mode override:
-    //   0 = Auto    — leveler's dialog-bias signal drives the dbiasNorm lerp
-    //   1 = Dialog  — force dialog endpoint regardless of detection
-    //   2 = Music   — force music endpoint regardless of detection
-    layout.add (std::make_unique<juce::AudioParameterChoice>(
+    add (std::make_unique<CParam>(
         juce::ParameterID { pVariMode, 1 }, "Vari Mode",
         juce::StringArray { "Auto", "Dialog", "Music" }, 0));
 
-    // Content mode — three scenarios for the visible UI:
-    //   0 = Mixed       — Dialog Bias knob live (default boot)
-    //   1 = Dialog Only — bias pinned to 0; Vari Comp forced Dialog
-    //   2 = Music Only  — bias pinned to 0; Vari Comp forced Music
-    // Persisted with the session so a talk-only stream reopens talk-only.
-    layout.add (std::make_unique<juce::AudioParameterChoice>(
+    add (std::make_unique<CParam>(
         juce::ParameterID { pContentMode, 1 }, "Content Mode",
-        juce::StringArray { "Mixed", "Dialog Only", "Music Only" }, 0));
+        juce::StringArray { "Mixed", "Voice Only", "Music Only" }, 0));
+}
 
-    return layout;
+const juce::RangedAudioParameter* LivestreamLevelerProcessor::findParameter (const juce::String& id) const
+{
+    if (auto* p = apvts.getParameter (id))
+        return p;
+
+    for (auto* p : internalParams)
+        if (p != nullptr && p->getParameterID() == id)
+            return p;
+
+    return nullptr;
+}
+
+juce::RangedAudioParameter* LivestreamLevelerProcessor::findParameter (const juce::String& id)
+{
+    return const_cast<juce::RangedAudioParameter*> (
+        static_cast<const LivestreamLevelerProcessor*> (this)->findParameter (id));
+}
+
+void LivestreamLevelerProcessor::appendInternalParamsToState (juce::ValueTree& state) const
+{
+    for (auto* p : internalParams)
+    {
+        if (p == nullptr)
+            continue;
+
+        juce::ValueTree child ("PARAM");
+        child.setProperty ("id", p->getParameterID(), nullptr);
+        child.setProperty ("value", p->convertFrom0to1 (p->getValue()), nullptr);
+        state.appendChild (child, nullptr);
+    }
+}
+
+void LivestreamLevelerProcessor::applyInternalParamsFromState (const juce::ValueTree& state)
+{
+    for (auto* p : internalParams)
+    {
+        if (p == nullptr)
+            continue;
+
+        for (int i = 0; i < state.getNumChildren(); ++i)
+        {
+            auto child = state.getChild (i);
+            if (! child.hasType ("PARAM"))
+                continue;
+            if (child.getProperty ("id").toString() != p->getParameterID())
+                continue;
+
+            const auto range = p->getNormalisableRange();
+            float value = child.hasProperty ("value")
+                ? (float) (double) child.getProperty ("value")
+                : range.convertFrom0to1 (p->getDefaultValue());
+            if (! std::isfinite (value))
+                value = range.convertFrom0to1 (p->getDefaultValue());
+            value = range.snapToLegalValue (juce::jlimit (range.start, range.end, value));
+            p->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, range.convertTo0to1 (value)));
+            break;
+        }
+    }
 }
 
 void LivestreamLevelerProcessor::prepareToPlay (double sampleRate, int blockSize)
@@ -1176,8 +1222,8 @@ void LivestreamLevelerProcessor::prepareToPlay (double sampleRate, int blockSize
     // Seed the trim ramps from the current parameter values so the first
     // block doesn't fade in from unity.
     constexpr float ln10over20 = 0.11512925465f;
-    lastInTrimGain  = std::exp (ln10over20 * readParamValue (apvts, pInTrim,  0.0f, -24.0f, 24.0f));
-    lastOutTrimGain = std::exp (ln10over20 * readParamValue (apvts, pOutTrim, 0.0f, -12.0f, 12.0f));
+    lastInTrimGain  = std::exp (ln10over20 * readParamValue (*this, pInTrim,  0.0f, -24.0f, 24.0f));
+    lastOutTrimGain = std::exp (ln10over20 * readParamValue (*this, pOutTrim, 0.0f, -12.0f, 12.0f));
 
     setLatencySamples (limiter.getLatencySamples());
 
@@ -1216,7 +1262,7 @@ void LivestreamLevelerProcessor::processBlockBypassed (juce::AudioBuffer<float>&
 
 void LivestreamLevelerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
-    const bool isBypassed = readBoolParam (apvts, pBypass, false);
+    const bool isBypassed = readBoolParam (*this, pBypass, false);
     processInternal (buffer, isBypassed);
 }
 
@@ -1373,22 +1419,25 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     // 0 and forces the loop to re-attack from unity over hundreds of ms,
     // which is audible as the level falling a beat after the click.
 
-    const float inTrim      = readParamValue (apvts, pInTrim,      0.0f, -24.0f,  24.0f);
-    const float target      = readParamValue (apvts, pTarget,    -14.0f, -32.0f,  -8.0f);
-    const float speed       = readParamValue (apvts, pSpeed,       5.0f,   0.0f,  10.0f);
-    const float floorLufs   = readParamValue (apvts, pFloor,     -45.0f, -60.0f, -20.0f);
-    const float agcRange    = readParamValue (apvts, pAgcRange,   10.0f,   0.0f,  10.0f);
-    const float pull        = readParamValue (apvts, pPull,        7.0f,   0.0f,  10.0f);
-    const float dialogBiasParam = readParamValue (apvts, pDialogBias,  7.0f,   0.0f,  10.0f);
-    const float truePeak    = readParamValue (apvts, pTruePeak,   -1.0f,  -6.0f,  -0.5f);
-    const float outTrim     = readParamValue (apvts, pOutTrim,     0.0f, -12.0f,  12.0f);
-    const float variCompAmt = readParamValue (apvts, pVariComp,    5.0f,   0.0f,  10.0f);
-    const float variSatAmt  = readParamValue (apvts, pVariSat,     3.0f,   0.0f,  10.0f);
-    const bool  vocalRider  = readBoolParam  (apvts, pVocalRider, false);
-    // 0 = Mixed, 1 = Dialog Only, 2 = Music Only. Outside Mixed the
-    // Dialog Bias knob is inert — force 0 so a talk-only or music-only
+    const float inTrim      = readParamValue (*this, pInTrim,      0.0f, -24.0f,  24.0f);
+    const float target      = readParamValue (*this, pTarget,    -14.0f, -32.0f,  -8.0f);
+    const float speed       = readParamValue (*this, pSpeed,       5.0f,   0.0f,  10.0f);
+    const float floorLufs   = readParamValue (*this, pFloor,     -45.0f, -60.0f, -20.0f);
+    const float agcRange    = readParamValue (*this, pAgcRange,   10.0f,   0.0f,  10.0f);
+    const float pull        = readParamValue (*this, pPull,        7.0f,   0.0f,  10.0f);
+    const float dialogBiasParam = readParamValue (*this, pVoiceBias,  7.0f,   0.0f,  10.0f);
+    const int   truePeakIdx = readChoiceParam (*this, pTruePeak,
+                                               mkc::TruePeakCeilings::defaultIndex,
+                                               mkc::TruePeakCeilings::count - 1);
+    const float truePeak    = mkc::TruePeakCeilings::dbFromIndex (truePeakIdx);
+    const float outTrim     = readParamValue (*this, pOutTrim,     0.0f, -12.0f,  12.0f);
+    const float variCompAmt = readParamValue (*this, pVariComp,    5.0f,   0.0f,  10.0f);
+    const float variSatAmt  = readParamValue (*this, pVariSat,     3.0f,   0.0f,  10.0f);
+    const bool  vocalRider  = readBoolParam  (*this, pVocalRider, false);
+    // 0 = Mixed, 1 = Voice Only, 2 = Music Only. Outside Mixed the
+    // Voice Bias knob is inert — force 0 so a voice-only or music-only
     // stream never seats against a music target the operator can't hear.
-    const int   contentMode = readChoiceParam (apvts, pContentMode, 0, 2);
+    const int   contentMode = readChoiceParam (*this, pContentMode, 0, 2);
     const float dialogBias  = (contentMode == 0) ? dialogBiasParam : 0.0f;
 
     constexpr float ln10over20 = 0.11512925465f;
@@ -1579,11 +1628,11 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     // (surge), 300 ms (engaging dialog), or 150 ms (releasing to music).
     constexpr float dbiasFullScale = 5.0f;   // leveler bias of 5 dB → full dialog endpoint
     // Content mode pins Vari Comp character to the chosen scenario.
-    // Mixed → Auto (detector steers). Dialog Only / Music Only force
+    // Mixed → Auto (detector steers). Voice Only / Music Only force
     // the matching endpoint. Vocal Rider still wins over everything —
     // phrase-by-phrase vocal tracking; releasing Rider snaps back.
     const int variModeChoice = vocalRider     ? 1
-                             : contentMode == 1 ? 1   // Dialog Only
+                             : contentMode == 1 ? 1   // Voice Only
                              : contentMode == 2 ? 2   // Music Only
                              : 0;                     // Mixed → Auto
 
@@ -1738,6 +1787,7 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
 void LivestreamLevelerProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
+    appendInternalParamsToState (state);
     // Stamp the save format so a future version can migrate old sessions
     // deliberately instead of guessing from which params are present.
     // Pre-0.9 saves carry no stamp and read back as version 0.
@@ -1794,8 +1844,19 @@ void LivestreamLevelerProcessor::setStateInformation (const void* data, int size
     if (auto xml = std::unique_ptr<juce::XmlElement> (getXmlFromBinary (data, sizeInBytes)))
     {
         auto restored = juce::ValueTree::fromXml (*xml);
-        if (sanitizeRestoredState (restored, apvts))
+        if (sanitizeRestoredState (restored, *this))
+        {
+            applyInternalParamsFromState (restored);
+            for (int i = restored.getNumChildren(); --i >= 0;)
+            {
+                auto child = restored.getChild (i);
+                if (! child.hasType ("PARAM"))
+                    continue;
+                if (apvts.getParameter (child.getProperty ("id").toString()) == nullptr)
+                    restored.removeChild (i, nullptr);
+            }
             apvts.replaceState (restored);
+        }
     }
 }
 

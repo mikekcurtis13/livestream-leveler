@@ -1,6 +1,8 @@
 #include "OscBridge.h"
+#include "TruePeakCeilings.h"
 
 #include <cmath>
+#include <cstring>
 #include <limits>
 
 namespace mkc {
@@ -49,18 +51,11 @@ namespace {
 }
 
 const OscBridge::KnobMapping OscBridge::kKnobs[OscBridge::kNumKnobs] = {
-    // Row 1
-    { "/ll/1/knob/inTrim",     "inTrim"    },
-    { "/ll/1/knob/target",     "target"    },
-    { "/ll/1/knob/range",      "agcRange"  },
-    { "/ll/1/knob/pull",       "pull"      },
-    { "/ll/1/knob/speed",      "speed"     },
-    // Row 2
-    { "/ll/1/knob/dialogBias", "dialogBias" },
-    { "/ll/1/knob/floor",      "floor"      },
-    { "/ll/1/knob/variComp",   "variComp"   },
-    { "/ll/1/knob/variSat",    "variSat"    },
-    { "/ll/1/knob/truePeak",   "truePeak"   },
+    { "/ll/1/knob/inTrim",    "inTrim"    },
+    { "/ll/1/knob/target",    "target"    },
+    { "/ll/1/knob/voiceBias", "voiceBias" },
+    { "/ll/1/knob/floor",     "floor"     },
+    { "/ll/1/knob/truePeak",  "truePeak"  },
 };
 
 OscBridge::OscBridge (juce::AudioProcessorValueTreeState& apvtsRef,
@@ -188,11 +183,15 @@ void OscBridge::timerCallback()
             if (! std::isfinite (v))
                 continue;
 
+            float reported = v;
+            if (std::strcmp (kKnobs[i].paramId, "truePeak") == 0)
+                reported = mkc::TruePeakCeilings::dbFromIndex ((int) std::lround (v));
+
             const bool firstSend = std::isnan (lastKnobValues[i]);
-            if (firstSend || std::abs (v - lastKnobValues[i]) >= kKnobEpsilon)
+            if (firstSend || std::abs (reported - lastKnobValues[i]) >= kKnobEpsilon)
             {
-                (void) sender.send (juce::OSCAddressPattern (kKnobs[i].address), v);
-                lastKnobValues[i] = v;
+                (void) sender.send (juce::OSCAddressPattern (kKnobs[i].address), reported);
+                lastKnobValues[i] = reported;
             }
         }
     }
@@ -231,7 +230,11 @@ void OscBridge::oscMessageReceived (const juce::OSCMessage& message)
         {
             if (auto* p = apvts.getParameter (kKnobs[i].paramId))
             {
-                const float norm = p->getNormalisableRange().convertTo0to1 (*value);
+                float write = *value;
+                if (std::strcmp (kKnobs[i].paramId, "truePeak") == 0)
+                    write = (float) mkc::TruePeakCeilings::indexFromDb (*value);
+
+                const float norm = p->getNormalisableRange().convertTo0to1 (write);
                 // Bracket the write in a change gesture so touch/latch automation
                 // hosts (Logic AU touch, Cubase/Nuendo VST3 write, Live) register
                 // the parameter as touched and let the Companion move win over an

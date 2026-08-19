@@ -46,6 +46,12 @@ public:
 
     juce::AudioProcessorValueTreeState apvts;
 
+    // Host APVTS first, then internal (non-hosted) params. Gig Performer
+    // and other hosts list every AudioProcessor parameter, even when
+    // isAutomatable() is false — so Speed / Range / etc. live here.
+    juce::RangedAudioParameter* findParameter (const juce::String& id);
+    const juce::RangedAudioParameter* findParameter (const juce::String& id) const;
+
     float getMomentaryLufs() const noexcept { return momentaryMeter.getMomentaryLufs(); }   // 400 ms (M)
     float getShortTermLufs() const noexcept { return shortTermMeter.getMomentaryLufs(); }   // 3 s (S)
     // Short-term LUFS tapped post-input-trim, pre-AGC. Drives the IN half
@@ -64,7 +70,7 @@ public:
     // Ungated/unsmoothed bias the AGC is converging toward on the current
     // content. Learn averages against this — the live bias lags it by the
     // dialog-section latch plus the bias attack, which made a spoken learn
-    // window calibrate to TRGT instead of the SPEECH line.
+    // window calibrate to TRGT instead of the VBIAS line.
     float getDialogBiasAsymptoteDb() const noexcept { return dialogBiasAsymptoteDb.load (std::memory_order_relaxed); }
     float getVariGrDb()      const noexcept { return variGrDb.load (std::memory_order_relaxed); }
     float getLimiterGrDb()   const noexcept { return limiterGrDb.load (std::memory_order_relaxed); }
@@ -250,6 +256,10 @@ private:
     // delay line. Shared by the demo-passthrough branch and the main path.
     void captureDryDelay (const juce::AudioBuffer<float>& buffer, int numSamples);
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
+    void createInternalParams();
+    void appendInternalParamsToState (juce::ValueTree&) const;
+    void applyInternalParamsFromState (const juce::ValueTree&);
+    juce::OwnedArray<juce::RangedAudioParameter> internalParams;
 
     // OSC control surface for Bitfocus Companion.
     // Owned by the processor so the surface survives editor open/close.
@@ -372,9 +382,10 @@ private:
     bool wetChainStale { false };
     int  wetPrerollSamplesLeft { 0 };
 
-    // Trim gains applied to the previous block (linear). Both trims are
-    // host-automatable, so a moving value is ramped across the block from
-    // these instead of stepping at the block boundary (zipper noise).
+    // Trim gains applied to the previous block (linear). Input trim is
+    // host-automatable; output trim is internal. A moving value is ramped
+    // across the block from these instead of stepping at the block
+    // boundary (zipper noise).
     float lastInTrimGain  { 1.0f };
     float lastOutTrimGain { 1.0f };
 

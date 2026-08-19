@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include "TruePeakCeilings.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -17,7 +18,7 @@ namespace
                                 const char* id,
                                 float value)
     {
-        if (auto* param = processor.apvts.getParameter (id))
+        if (auto* param = processor.findParameter (id))
         {
             const auto norm = param->getNormalisableRange().convertTo0to1 (value);
             param->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, norm));
@@ -70,7 +71,7 @@ namespace
     {
         std::cerr << "Usage: StreamLevelerRender <input-audio> <output-wav>"
                   << " [--target -14] [--in-trim 0] [--range 10] [--pull 7]"
-                  << " [--speed 5] [--dialog-bias 7] [--true-peak -1]"
+                  << " [--speed 5] [--voice-bias 7] [--true-peak -1]"
                   << " [--vari-comp 5] [--vari-sat 3]\n";
     }
 }
@@ -128,8 +129,12 @@ int main (int argc, char* argv[])
     setProcessorParameter (processor, "agcRange", parseFloatArg (argc, argv, "--range", 10.0f));
     setProcessorParameter (processor, "pull", parseFloatArg (argc, argv, "--pull", 7.0f));
     setProcessorParameter (processor, "speed", parseFloatArg (argc, argv, "--speed", 5.0f));
-    setProcessorParameter (processor, "dialogBias", parseFloatArg (argc, argv, "--dialog-bias", 7.0f));
-    setProcessorParameter (processor, "truePeak", parseFloatArg (argc, argv, "--true-peak", -1.0f));
+    setProcessorParameter (processor, "voiceBias",
+                           parseFloatArg (argc, argv, "--voice-bias",
+                                          parseFloatArg (argc, argv, "--dialog-bias", 7.0f)));
+    setProcessorParameter (processor, "truePeak",
+                           (float) mkc::TruePeakCeilings::indexFromDb (
+                               parseFloatArg (argc, argv, "--true-peak", -1.0f)));
     setProcessorParameter (processor, "variComp", parseFloatArg (argc, argv, "--vari-comp", 5.0f));
     setProcessorParameter (processor, "variSat", parseFloatArg (argc, argv, "--vari-sat", 3.0f));
     setProcessorParameter (processor, "bypass", 0.0f);
