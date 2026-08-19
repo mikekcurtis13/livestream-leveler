@@ -5,7 +5,7 @@ plus the three hardening variants under test in dialog_bias_bakeoff.py.
 
 Feature extraction matches analysis/v04/detector_trace.py: K-weight, speech
 bands, syllabic modulation, harmonicity (flatness + contrast + HF crest),
-and the 1.5 s / 20 s section machine. Known simplification vs the plugin:
+and the 2.5 s / 20 s section machine. Known simplification vs the plugin:
 applause is the hard speechFrac/hiFrac test from detector_trace, not the
 smoothed three-evidence product.
 
@@ -368,7 +368,7 @@ def run_variant(feat, variant: Variant):
     occ_coef = np.exp(-step_s / 4.0)
 
     hold_steps = int(0.250 / step_s)
-    sec_engage_steps = int(1.5 / step_s)
+    sec_engage_steps = int(2.5 / step_s)  # AgcLoop.h kSectionEngageHoldSec
     sec_release_steps = int(20.0 / step_s)
     music_engage_steps = int(2.0 / step_s)
     music_leave_steps = int(1.5 / step_s)
@@ -516,10 +516,12 @@ def run_variant(feat, variant: Variant):
                         music_engage = 0
 
             if section:
-                band_onset = ((not applause) and (speech_frac < 0.78)
+                band_onset = ((not applause) and (speech_frac < 0.74)
                               and (lu_d[i] > -25.0))
                 ambiguous = ((music_ctx >= 0.25) and (not applause)
-                             and (0.25 <= score_env < 0.55))
+                             and (0.25 <= score_env < 0.55)
+                             and (speech_frac < 0.80)
+                             and (lu_d[i] > -25.0))
                 rel_hold = (int(0.75 / step_s) if band_onset
                             else int(1.0 / step_s) if ambiguous
                             else sec_release_steps)
