@@ -1733,9 +1733,11 @@ namespace
         }
 
         CHECK_GT (engageSec, 0.0);
-        CHECK_LT (engageSec, 4.0);
+        // 2.5 s section hold plus scoreEnv attack; must still beat the 8 s
+        // presenter window. 4 s was the 1.5 s-hold bound.
+        CHECK_LT (engageSec, 6.5);
         CHECK_GT (biasAboveTwoSec, 0.0);
-        CHECK_LT (biasAboveTwoSec, 6.0);
+        CHECK_LT (biasAboveTwoSec, 7.5);
         CHECK (agc.getDiagnostics().dialogSectionActive);
         CHECK_GT (finalBiasDb, 3.0f);
         CHECK (std::isfinite (finalGrDb));
@@ -2029,7 +2031,8 @@ namespace
 
         juce::AudioBuffer<float> buffer (2, kBlockSize);
         double phase = 0.0;
-        constexpr int speechBlocks = (int) (kSampleRate * 5.0 / kBlockSize);
+        // Outlast kSectionEngageHoldSec (2.5 s) plus the ~1.3 s bias attack.
+        constexpr int speechBlocks = (int) (kSampleRate * 8.0 / kBlockSize);
         for (int block = 0; block < speechBlocks; ++block)
         {
             fillSpeechLike (buffer, phase, dbToGain (-24.0f));
@@ -3703,6 +3706,18 @@ namespace
         CHECK_LT (bridgeChorus.dialogSectionFraction, 0.25);
         CHECK_LT (bridgeChorus.gateFraction, 0.05);
         CHECK_LT (bridgeChorus.spectralCollapseFraction, 0.05);
+
+        // Chaney solo → Pat off-mic prayer. Ambiguous exit used to dump
+        // the section at ~19:44 because quiet prayer collapses speechFrac
+        // to 0, then re-latch and grab at 20:21. Warm from Chaney so
+        // musicCtx is elevated the way it is live.
+        const auto postSongPrayer = processAudioWindow (*reader, 18.0 * 60.0,
+                                                        19.0 * 60.0 + 36.0,
+                                                        20.0 * 60.0 + 20.0);
+        printMosaicMetric ("post-song prayer 19:36", postSongPrayer);
+        CHECK (postSongPrayer.measuredBlocks > 0);
+        CHECK_GT (postSongPrayer.avgBiasDb, 2.0);
+        CHECK_GT (postSongPrayer.dialogSectionFraction, 0.75);
 
         const auto sermon = processAudioWindow (*reader, 26.0 * 60.0 + 35.0, 28.0 * 60.0, 30.0 * 60.0 + 50.0);
         printMosaicMetric ("sermon", sermon);

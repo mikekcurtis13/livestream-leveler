@@ -17,7 +17,7 @@ plus the three hardening variants under test in dialog_bias_bakeoff.py.
 
 Feature extraction matches analysis/v04/detector_trace.py: K-weight, speech
 bands, syllabic modulation, harmonicity (flatness + contrast + HF crest),
-and the 1.5 s / 20 s section machine. Known simplification vs the plugin:
+and the 2.5 s / 20 s section machine. Known simplification vs the plugin:
 applause is the hard speechFrac/hiFrac test from detector_trace, not the
 smoothed three-evidence product.
 
@@ -212,6 +212,13 @@ class Variant:
     bias_map: str = "linear"
     bias_lo: float = 0.50
     bias_hi: float = 0.60
+    # Section early-exits. Defaults match shipped C++.
+    band_onset_sf: float = 0.74
+    band_onset_lufs: float = -25.0
+    # 1 s ambiguous exit also requires speechFrac below this,
+    # and loudness above ambiguous_lufs_min (same floor as band-onset).
+    ambiguous_sf_max: float | None = 0.80
+    ambiguous_lufs_min: float | None = -25.0
 
 
 VARIANTS = (
@@ -424,7 +431,7 @@ def run_variant(feat, variant: Variant):
     occ_coef = np.exp(-step_s / 4.0)
 
     hold_steps = int(0.250 / step_s)
-    sec_engage_steps = int(1.5 / step_s)
+    sec_engage_steps = int(2.5 / step_s)  # AgcLoop.h kSectionEngageHoldSec
     sec_release_steps = int(20.0 / step_s)
     music_engage_steps = int(2.0 / step_s)
     music_leave_steps = int(1.5 / step_s)
@@ -594,10 +601,15 @@ def run_variant(feat, variant: Variant):
                         music_engage = 0
 
             if section:
-                band_onset = ((not applause) and (speech_frac < 0.78)
-                              and (lu_d[i] > -25.0))
+                band_onset = ((not applause)
+                              and (speech_frac < variant.band_onset_sf)
+                              and (lu_d[i] > variant.band_onset_lufs))
                 ambiguous = ((music_ctx >= 0.25) and (not applause)
                              and (0.25 <= score_env < 0.55))
+                if variant.ambiguous_sf_max is not None:
+                    ambiguous = ambiguous and (speech_frac < variant.ambiguous_sf_max)
+                if variant.ambiguous_lufs_min is not None:
+                    ambiguous = ambiguous and (lu_d[i] > variant.ambiguous_lufs_min)
                 rel_hold = (int(0.75 / step_s) if band_onset
                             else int(1.0 / step_s) if ambiguous
                             else sec_release_steps)

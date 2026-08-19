@@ -34,6 +34,30 @@ class AgcLoop
     // Section entry. Keep > 0.5 so the centerWeight floor cannot latch a
     // section on wide-stereo voice by itself (see updateDialogScoreState).
     static constexpr float kSectionEngageScore = 0.55f;
+    // Consecutive scoreEnv >= kSectionEngageScore required to enter a
+    // section. 1.5 s let Mosaic Pat (sung over pad after long prayer,
+    // musicCtx ≈ 0 so gap veto is off) latch on 1.57–2.00 s score bursts
+    // between 7:47 dump and 8:29 band-in. Keep-speech first runs are much
+    // longer (prayer 5.8 s+, Michaela 14.9 s, dry talk 26 s), so 2.5 s
+    // blocks those bursts. Cost is ~+1 s on a cold first-sentence latch.
+    static constexpr float kSectionEngageHoldSec = 2.5f;
+    // Band-onset used to fire at speechFrac < 0.78, which is inside the
+    // speech-over-pad flicker band (Aug 15 Michaela prayer: median 0.89,
+    // false dumps at 0.75–0.78 while still at show level). 0.74 is the
+    // same corner as beddedSpeechFrac — a real song start (Mosaic
+    // prechorus first 8 s, median ~0.70) still qualifies; a pad under
+    // prayer does not. The 1 s ambiguous exit additionally requires
+    // speechFrac below kAmbiguousExitSpeechFrac so high-sf prayer cannot
+    // take the sung-over-pad path. The same loudness floor is shared with
+    // the 1 s ambiguous exit: quiet post-song prayer (Mosaic Chaney→Pat
+    // 19:36) collapses speechFrac toward 0 at the noise floor, which is
+    // not sung-over-pad. Without this guard the section dumped in 1 s,
+    // music-quiet held him down, then a re-latch at 20:09 rode the next
+    // phrase up in one grab at 20:21. Show-level sung-over-pad still
+    // sits above −25 LUFS and still qualifies.
+    static constexpr float kBandOnsetSpeechFrac = 0.74f;
+    static constexpr float kBandOnsetLufs = -25.0f;
+    static constexpr float kAmbiguousExitSpeechFrac = 0.80f;
     // Bias amount is a 0.10-wide smoothstep around engage, not a linear
     // scoreEnv multiply. Linear parked the meter at half-scale whenever
     // score sat in the 0.25–0.55 ambiguous band (inherited music tails,
@@ -377,7 +401,7 @@ public:
         // up (measured: fingerpicked guitar hit 5.5 dB of transient bias).
         // Real speech re-opens the gate in well under a second — the flat
         // path re-primes on the first content frame and the 0.4 s gate
-        // smoothing is small against the 1.5 s section latch.
+        // smoothing is small against the 2.5 s section latch.
         harmGate     = 0.0f;
         extFlatness  = 1.0f;
         extContrast  = 1.0f;
@@ -648,7 +672,7 @@ private:
         // Bias asymptote — where lastBiasDb settles if the content keeps
         // sounding like it does right now: confidence-weighted DBIAS with
         // no section latch and no attack smoothing. Learn averages against
-        // this instead of lastBiasDb; the 1.5 s section latch plus the
+        // this instead of lastBiasDb; the 2.5 s section latch plus the
         // ~1.3 s bias attack otherwise make a spoken learn window read
         // mostly "no bias" and calibrate dialog to TRGT instead of SPEECH.
         lastBiasAsymptoteDb = effDialogBias * biasConf;
@@ -1180,8 +1204,8 @@ private:
     bool updateDialogSectionState (float speechFrac, float lufs) noexcept
     {
         // Dialog-section detection. Once voice has been confidently
-        // detected for ~1.5 s, enter "dialog section" — and stay in it
-        // through inter-phrase gaps up to ~20 s. Two complementary
+        // detected for kSectionEngageHoldSec, enter "dialog section" —
+        // and stay in it through inter-phrase gaps up to ~20 s. Two complementary
         // behaviors hang off this state:
         //
         //   1. Dialog floor (active when voice is sounding NOW within
@@ -1201,7 +1225,7 @@ private:
         // sustained silence, not on inter-syllable gaps.
         constexpr float sectionEngageScore  = kSectionEngageScore;   // keep > 0.5 centerWeight floor (see updateDialogScoreState) or wide-stereo voice gains a section path
         constexpr float sectionReleaseScore = 0.25f;
-        const int sectionEngageHoldSamps  = (int)(sr * 1.5);   // 1.5 s of confident voice → enter
+        const int sectionEngageHoldSamps  = (int)(sr * kSectionEngageHoldSec);   // confident voice → enter
         const int sectionReleaseHoldSamps = (int)(sr * 20.0);  // 20 s without voice → exit
         if (dialogSectionActive)
         {
@@ -1213,9 +1237,12 @@ private:
             // prior speech's boost and over-lifted the song's quiet
             // opening (the prechorus inversion). A prayer pause is quiet
             // pads (lufs low), so the loudness guard keeps it holding.
+            // speechFrac must actually leave the dialog band (0.74, not
+            // 0.78): light piano/pad under live prayer sits at −21 LUFS
+            // with sf flickering 0.75–0.78 and is not a band.
             const bool bandOnset   = ! applauseCandidateActive
-                                   && (speechFrac < 0.78f)
-                                   && (lufs > -25.0f);
+                                   && (speechFrac < kBandOnsetSpeechFrac)
+                                   && (lufs > kBandOnsetLufs);
             // Adaptive transition ballistics (v0.9.1, experimental): on the
             // RISING edge of a band onset, arm a ~1 s window during which the
             // gain smoother runs ~2× faster (see updateGainRide). The premise
@@ -1231,14 +1258,20 @@ private:
             // Ambiguous vocal-music release: sung voice over pads can sit in
             // the detector's mid-confidence band (above "gap", below confident
             // dialog) for a long time. Holding that as dialog pulls down-chorus
-            // moments up toward speech level. Real dialog/prayer stays above
-            // sectionEngageScore once active; true pauses stay on the long
-            // section-gap hold.
+            // moments up toward speech level. True pauses stay on the long
+            // section-gap hold. Speech-over-pad (prayer) keeps speechFrac in
+            // the high 0.80s while score dips — do not take this 1 s path
+            // unless the spectrum has also left the dialog band AND the
+            // passage is still at show level. Quiet post-song prayer
+            // collapses speechFrac at the noise floor; that is a pause,
+            // not sung-over-pad (see kBandOnsetLufs).
             const bool recentMusicContext = musicCtx >= 0.25f;
             const bool ambiguousVocalMusic = recentMusicContext
                                            && ! applauseCandidateActive
                                            && scoreEnv < sectionEngageScore
-                                           && scoreEnv >= sectionReleaseScore;
+                                           && scoreEnv >= sectionReleaseScore
+                                           && speechFrac < kAmbiguousExitSpeechFrac
+                                           && (lufs > kBandOnsetLufs);
             const int  releaseHold = bandOnset ? (int) (sr * 0.75)
                                    : ambiguousVocalMusic ? (int) (sr * 1.0)
                                                          : sectionReleaseHoldSamps;

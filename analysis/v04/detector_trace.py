@@ -248,7 +248,7 @@ def main():
 
     GATE_LUFS, GATE_HYST = -45.0, 3.0
     holdSteps = int(0.250 / step_s)
-    secEngageSteps  = int(1.5  / step_s)   # AgcLoop.h sectionEngageHoldSamps
+    secEngageSteps  = int(2.5  / step_s)   # AgcLoop.h kSectionEngageHoldSec
     secReleaseSteps = int(20.0 / step_s)
 
     gated = False; gatedSteps = 0
@@ -348,7 +348,9 @@ def main():
                 bandOnset = ((not applauseLike) and (speechFrac < 0.78)
                              and (luD[i] > -25.0))
                 ambiguous = ((musicCtx >= 0.25) and (not applauseLike)
-                             and (0.25 <= scoreEnv < 0.55))
+                             and (0.25 <= scoreEnv < 0.55)
+                             and (speechFrac < 0.80)
+                             and (luD[i] > -25.0))
                 relHold = (int(0.75 / step_s) if bandOnset
                            else int(1.0 / step_s) if ambiguous
                            else secReleaseSteps)
