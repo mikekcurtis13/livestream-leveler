@@ -171,6 +171,11 @@ class Variant:
     music_latch: bool = False
     meter_veto: bool = False
     f0_veto: bool = False
+    # 1.5 s + 4.5 s * musicCtx of consecutive scoreEnv >= 0.55 to enter.
+    ctx_section_engage: bool = False
+    # Don't collapse the post-song mod engage hold unless syllabic occupancy
+    # is actually high (held sung vowels look like a missing bed).
+    occ_bed: bool = False
 
 
 VARIANTS = (
@@ -184,8 +189,11 @@ VARIANTS = (
 )
 
 
-def extract_features(x, sr):
-    """Full-rate extractors + 1 ms grid used by every variant."""
+def extract_features(x, sr, pitch=True):
+    """Full-rate extractors + 1 ms grid used by every variant.
+
+    pitch=False skips YIN / meter (not used by current or ctx_engage).
+    """
     x = np.asarray(x, dtype=np.float64)
     if x.ndim == 1:
         x = np.column_stack([x, x])
@@ -304,9 +312,13 @@ def extract_features(x, sr):
     step = max(1, int(round(sr * 0.001)))
     step_s = step / sr
     idx = np.arange(0, len(x), step)
-    f0, f0_hop = yin_f0(x, sr)
-    f0_stable = f0_stable_series(f0, f0_hop, len(idx), step_s)
-    meter = meter_strength_series(env_fast[idx], step_s)
+    if pitch:
+        f0, f0_hop = yin_f0(x, sr)
+        f0_stable = f0_stable_series(f0, f0_hop, len(idx), step_s)
+        meter = meter_strength_series(env_fast[idx], step_s)
+    else:
+        f0_stable = np.zeros(len(idx))
+        meter = np.zeros(len(idx))
 
     return {
         "sr": sr,
@@ -353,6 +365,7 @@ def run_variant(feat, variant: Variant):
     harm_gate_coef = np.exp(-step_s / 0.4)
     bias_att = np.exp(-step_s / 1.3)
     bias_rel = np.exp(-step_s / 2.5)
+    occ_coef = np.exp(-step_s / 4.0)
 
     hold_steps = int(0.250 / step_s)
     sec_engage_steps = int(1.5 / step_s)
@@ -366,6 +379,7 @@ def run_variant(feat, variant: Variant):
     mod_warmup = int(1.0 / step_s)
     collapsed = False
     music_ctx = 0.0
+    syll_occ = 0.0
     mod_active = False
     mod_above = 0
     score_env = 0.0
@@ -386,6 +400,8 @@ def run_variant(feat, variant: Variant):
     out_raw = np.zeros(n)
     out_music = np.zeros(n, dtype=bool)
     out_sf = np.zeros(n)
+    out_ctx = np.zeros(n)
+    out_occ = np.zeros(n)
 
     for i in range(n):
         hf_peak = hf_env_d[i] if hf_env_d[i] > hf_peak else hf_peak_rel * hf_peak
@@ -422,7 +438,11 @@ def run_variant(feat, variant: Variant):
             looks_music = m_avg[i] < 0.20
             music_ctx = (music_ctx_coef * music_ctx
                          + (1 - music_ctx_coef) * (1.0 if looks_music else 0.0))
+            syll_occ = (occ_coef * syll_occ
+                        + (1 - occ_coef) * (1.0 if m_avg[i] > 0.35 else 0.0))
             bed_present = np.clip((0.86 - speech_frac) / (0.86 - 0.74), 0.0, 1.0)
+            if variant.occ_bed:
+                bed_present = max(bed_present, 1.0 - syll_occ)
             engage_hold = int((0.5 + 12.0 * music_ctx * bed_present) / step_s)
             warmup_blocking = mod_warmup > 0 and not section
             if mod_warmup > 0:
@@ -514,7 +534,10 @@ def run_variant(feat, variant: Variant):
                 blocked = variant.music_latch and music_section
                 if score_env >= 0.55 and not blocked:
                     sec_engage += 1
-                    if sec_engage >= sec_engage_steps:
+                    need = sec_engage_steps
+                    if variant.ctx_section_engage:
+                        need = max(1, int((1.5 + 4.5 * music_ctx) / step_s))
+                    if sec_engage >= need:
                         section = True
                         sec_engage = 0
                         sec_decay = 0
@@ -533,6 +556,8 @@ def run_variant(feat, variant: Variant):
         out_bias[i] = bias
         out_music[i] = music_section
         out_sf[i] = speech_frac
+        out_ctx[i] = music_ctx
+        out_occ[i] = syll_occ
 
     return {
         "section": out_section,
@@ -541,6 +566,8 @@ def run_variant(feat, variant: Variant):
         "raw": out_raw,
         "music_section": out_music,
         "speech_frac": out_sf,
+        "music_ctx": out_ctx,
+        "syll_occ": out_occ,
     }
 
 
