@@ -8,6 +8,7 @@
 #include "BetaConfig.h"
 #include "StandaloneDeviceLock.h"
 #include "TrialConfig.h"
+#include "TruePeakCeilings.h"
 
 #include <cmath>
 
@@ -156,15 +157,15 @@ namespace
                            (float) kBarBottomY, (float) kBarTopY);
     }
 
-    float readUiParamValue (juce::AudioProcessorValueTreeState& apvts,
+    float readUiParamValue (LivestreamLevelerProcessor& proc,
                             const char* id,
                             float fallback,
                             float minValue,
                             float maxValue) noexcept
     {
-        if (auto* raw = apvts.getRawParameterValue (id))
+        if (auto* param = proc.findParameter (id))
         {
-            const float value = raw->load (std::memory_order_relaxed);
+            const float value = param->convertFrom0to1 (param->getValue());
             if (std::isfinite (value))
                 return juce::jlimit (minValue, maxValue, value);
         }
@@ -769,8 +770,8 @@ namespace
         // their button text uppercased.
         //
         // Content-mode pill is special-cased via the "contentModePill"
-        // property (0 Mixed / 1 Dialog / 2 Music): Mixed = coral text on
-        // sage fill, Dialog = sage fill + cream text, Music = coral
+        // property (0 Mixed / 1 Voice / 2 Music): Mixed = coral text on
+        // sage fill, Voice = sage fill + cream text, Music = coral
         // fill + cream text.
         void drawToggleButton (juce::Graphics& g, juce::ToggleButton& b,
                                bool shouldDrawButtonAsHighlighted,
@@ -791,7 +792,7 @@ namespace
                     fill   = kCol_brandSage;
                     text   = kCol_brandCoral;
                 }
-                else if (mode == 1)     // Dialog — filled sage, cream text
+                else if (mode == 1)     // Voice — filled sage, cream text
                 {
                     stroke = kCol_brandSage;
                     fill   = kCol_brandSage;
@@ -913,17 +914,17 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
                                "Input Trim — static gain at the front of the chain. "
                                "Sets how hot the source hits the AGC. Aim the ring's "
                                "fill at the coral zone while music plays, the sage "
-                               "zone while someone speaks.")));
+                               "zone while a person is out front.")));
     targetKnob    .setTooltip (juce::String (juce::CharPointer_UTF8 (
                                "Target LUFS — the loudness the AGC drives toward. "
                                "−14 LUFS is a common streaming target. Drag the TRGT "
                                "line on the meter for a faster set.")));
     dialogBiasKnob.setTooltip (juce::String (juce::CharPointer_UTF8 (
-                               "Dialog Bias — when the detector hears spoken dialog, "
-                               "lowers the effective LUFS target by up to the knob "
-                               "value in LU (0–10) so a presenter doesn't punch "
-                               "over the music or crowd bed. Set it to 0 for "
-                               "talk-only streams.")));
+                               "Voice Bias — when a person is out front (talking or "
+                               "singing solo), lowers the effective LUFS target by "
+                               "up to the knob value in LU (0–10) so they sit even "
+                               "with each other and don't punch over the bed. "
+                               "Set it to 0 for voice-only streams.")));
 
     bypassButton  .setTooltip (juce::String (juce::CharPointer_UTF8 (
                                "Bypass — passes audio through untouched.")));
@@ -934,12 +935,12 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     learnButton   .setTooltip (juce::String (juce::CharPointer_UTF8 (
                                "Learn — listens for 10 seconds and sets Input Trim so "
                                "your program lands in the AGC's working range. Run it "
-                               "on real material (music or speech) and keep hands off "
+                               "on real material (music or a person out front) and keep hands off "
                                "the trim knob. Click again to cancel.")));
     contentModeButton.setTooltip (juce::String (juce::CharPointer_UTF8 (
-                               "Content mode — click to cycle Mixed / Dialog / Music. "
-                               "Mixed: dialog + music (Dialog Bias live). Dialog: "
-                               "talk-only. Music: music-only. Bias is pinned off "
+                               "Content mode — click to cycle Mixed / Voice / Music. "
+                               "Mixed: voice + music (Voice Bias live). Voice: "
+                               "voice-only. Music: music-only. Bias is pinned off "
                                "outside Mixed.")));
 
     addAndMakeVisible (bypassButton);
@@ -983,7 +984,7 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     // Labels — positioned manually in resized() so they sit below value text.
     styleLabel (inTrimLbl,     "Input Trim");
     styleLabel (targetLbl,     "Target LUFS");
-    styleLabel (dialogBiasLbl, "Dialog Bias");
+    styleLabel (dialogBiasLbl, "Voice Bias");
 
     for (auto* l : { &inTrimLbl, &targetLbl, &dialogBiasLbl })
         addAndMakeVisible (*l);
@@ -991,9 +992,10 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     // APVTS attachments — current parameter IDs match the on-screen labels.
     inTrimAtt     = std::make_unique<SAttach>(p.apvts, "inTrim",     inTrimKnob);
     targetAtt     = std::make_unique<SAttach>(p.apvts, "target",     targetKnob);
-    dialogBiasAtt = std::make_unique<SAttach>(p.apvts, "dialogBias", dialogBiasKnob);
+    dialogBiasAtt = std::make_unique<SAttach>(p.apvts, "voiceBias", dialogBiasKnob);
 
-    bypassAtt     = std::make_unique<BAttach>(p.apvts, "bypass",     bypassButton);
+    if (auto* bypass = dynamic_cast<juce::RangedAudioParameter*> (p.findParameter ("bypass")))
+        bypassAtt = std::make_unique<juce::ButtonParameterAttachment> (*bypass, bypassButton);
 
     // Sync mode pills + Dialog Bias enable from the restored APVTS
     // choice (default Mixed with current knob values on a fresh boot).
@@ -1456,16 +1458,16 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
                         juce::Justification::centredLeft);
         }
 
-        // SPEECH marker (sage, dashed) — the live effective target the
-        // AGC is steering toward right now: TRGT − (live dialog bias,
+        // VBIAS marker (sage, dashed) — the live effective target the
+        // AGC is steering toward right now: TRGT − (live voice bias,
         // from the detector). While the detector says music the bias is
         // ~0, the effective target IS the TRGT line, and this marker
-        // hides. When speech engages, the line walks down from TRGT by
-        // the engaged bias amount and labels itself — so an operator
-        // trimming input against spoken program sees the level land on
-        // a line that says SPEECH instead of an AGC that looks like
-        // it's undershooting TRGT. (v0.8.x drew this line at the knob
-        // value — a static goalpost. The DBIAS column still shows the
+        // hides. When a person is out front, the line walks down from
+        // TRGT by the engaged bias amount and labels itself — so an
+        // operator trimming input against a solo voice sees the level
+        // land on VBIAS instead of an AGC that looks like it's
+        // undershooting TRGT. (v0.8.x drew this line at the knob
+        // value — a static goalpost. The VBIAS column still shows the
         // live bias amount in LU; the Input Trim ring still shows the
         // knob-value goalpost zone for soundcheck aiming.)
         // Fades in/out over ~150 ms (speechFadeNorm) instead of popping
@@ -1480,14 +1482,13 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
                                                   lufsBar.getRight() + 2.0f, vy),
                               dashes, 2, 1.5f);
 
-            auto lf = sansFont (12.6f, true);
+            auto lf = sansFont (11.5f, true);
+            lf.setExtraKerningFactor (0.06f);
             g.setColour (kCol_brandSage.withAlpha (speechFadeNorm));
             g.setFont (lf);
-            // "SPEECH" is 6 chars where "TRGT" is 4 — drawFittedText
-            // shrinks it just enough to fit the same label box.
-            g.drawFittedText ("SPEECH",
-                              juce::Rectangle<int> (kLufsBarX + kLufsBarW + 4, (int) vy - 8, kTrgtSpaceW - 4, 16),
-                              juce::Justification::centredLeft, 1);
+            g.drawText ("VBIAS",
+                        juce::Rectangle<int> (kLufsBarX + kLufsBarW + 4, (int) vy - 8, kTrgtSpaceW - 4, 16),
+                        juce::Justification::centredLeft);
         }
     }
 
@@ -1579,7 +1580,7 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
         const float frac = juce::jlimit (0.0f, 1.0f, dispBiasDb / maxBiasDb);
         const auto dbiasStr = juce::String (readoutBiasDb, 1);
         const auto dbiasLabelCol = kCol_brandSage;
-        drawColLabel   (kDBiasColX, kThinColW, "DBIAS",  dbiasLabelCol);
+        drawColLabel   (kDBiasColX, kThinColW, "VBIAS",  dbiasLabelCol);
         drawColReadout (kDBiasColX, kThinColW, dbiasStr, dbiasLabelCol);
 
         const juce::Rectangle<float> rect ((float) kDBiasBarX, (float) kBarTopY,
@@ -1679,11 +1680,8 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
         }
 
         // CEILING marker (coral, dashed) — the True Peak limiter's
-        // brickwall, read straight from the truePeak param. There's no
-        // knob for it in v0.9: −1.0 dBTP is the right answer for every
-        // streaming destination, so it's reported instead of asked.
-        // Legacy sessions with a different stored ceiling draw at their
-        // actual value.
+        // brickwall. Click the CEILING readout on the Gain Activity
+        // banner to cycle −0.5 / −1 / −2 / −3 / −6 dBTP.
         {
             const float cy = peakToY (currentTruePeakDb);
             const float dashes[] = { 3.0f, 2.5f };
@@ -1879,17 +1877,18 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
         drawBanner (juce::Rectangle<float> (left, (float) kActivityBannerY, w, (float) kHeaderBarH),
                     "Gain Activity", kCol_brandSage);
 
-        // Limiter ceiling readout — right end of the banner. The True
-        // Peak ceiling has no knob in v0.9; this is where the promise
-        // is stated. Mirrors the dashed coral line on the PEAK meter.
+        // Limiter ceiling — click for the −1…−6 dBTP menu. Lives on
+        // the banner so it stays off the three-knob row.
         {
             auto f = sansFont (11.5f, true);
             f.setExtraKerningFactor (0.14f);
             g.setFont (f);
-            g.setColour (kCol_brandCream.withAlpha (0.55f));
+            g.setColour (kCol_brandCream.withAlpha (0.70f));
+            ceilingHitBounds = juce::Rectangle<int> ((int) left + knobAreaW - 154,
+                                                     kActivityBannerY,
+                                                     140, kHeaderBarH);
             g.drawText ("CEILING " + juce::String (currentTruePeakDb, 1) + " dBTP",
-                        juce::Rectangle<int> ((int) left, kActivityBannerY,
-                                              knobAreaW - 14, kHeaderBarH),
+                        ceilingHitBounds,
                         juce::Justification::centredRight);
         }
 
@@ -2288,8 +2287,8 @@ void LivestreamLevelerEditor::resized()
 void LivestreamLevelerEditor::applyShowModeLock()
 {
     const bool locked = showModeLocked;
-    // Dialog Bias is only interactive in Mixed mode — Content Mode
-    // pins it off for Dialog Only / Music Only even when unlocked.
+    // Voice Bias is only interactive in Mixed mode — Content Mode
+    // pins it off for Voice Only / Music Only even when unlocked.
     const bool biasLive = (lastContentMode == 0);
 
     auto guard = [locked] (juce::Component& c, bool enabled)
@@ -2317,7 +2316,7 @@ void LivestreamLevelerEditor::setContentMode (int index)
 {
     index = juce::jlimit (0, 2, index);
     if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (
-            proc.apvts.getParameter ("contentMode")))
+            proc.findParameter ("contentMode")))
     {
         choice->beginChangeGesture();
         *choice = index;
@@ -2330,17 +2329,17 @@ void LivestreamLevelerEditor::applyContentModeUi()
 {
     int mode = 0;
     if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (
-            proc.apvts.getParameter ("contentMode")))
+            proc.findParameter ("contentMode")))
         mode = choice->getIndex();
 
     lastContentMode = mode;
 
-    static constexpr const char* kModeLabels[] { "Mixed", "Dialog", "Music" };
+    static constexpr const char* kModeLabels[] { "Mixed", "Voice", "Music" };
     contentModeButton.setButtonText (kModeLabels[mode]);
     contentModeButton.getProperties().set ("contentModePill", mode);
     contentModeButton.repaint();
 
-    // Dialog mode: Input Trim's TRGT landing zone stays sage (talk-only
+    // Voice mode: Input Trim's TRGT landing zone stays sage (voice-only
     // target colour). Mixed/Music keep the coral music TRGT zone.
     inTrimKnob.getProperties().set ("trimTrgtSage", mode == 1);
     inTrimKnob.repaint();
@@ -2351,7 +2350,7 @@ void LivestreamLevelerEditor::applyContentModeUi()
     if (mode == 0)
     {
         if (dialogBiasAtt == nullptr)
-            dialogBiasAtt = std::make_unique<SAttach> (proc.apvts, "dialogBias", dialogBiasKnob);
+            dialogBiasAtt = std::make_unique<SAttach> (proc.apvts, "voiceBias", dialogBiasKnob);
     }
     else
     {
@@ -2378,7 +2377,7 @@ void LivestreamLevelerEditor::startLearn()
     learnInputEnergySum = 0.0;
     learnEffTargetSum   = 0.0;
     learnValidTicks     = 0;
-    learnStartTrim      = readUiParamValue (proc.apvts, "inTrim", 0.0f, -24.0f, 24.0f);
+    learnStartTrim      = readUiParamValue (proc, "inTrim", 0.0f, -24.0f, 24.0f);
     learnButton.setToggleState (true, juce::dontSendNotification);
     learnButton.setButtonText ("Learn 10s");
 }
@@ -2530,8 +2529,9 @@ void LivestreamLevelerEditor::mouseMove (const juce::MouseEvent& e)
 
     if (tArea.contains (e.position) || fArea.contains (e.position))
         setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
-    else if (integratedHalfBounds().contains (e.position))
-        setMouseCursor (juce::MouseCursor::PointingHandCursor);   // click resets INTEGRATED
+    else if (integratedHalfBounds().contains (e.position)
+             || ceilingHitBounds.toFloat().contains (e.position))
+        setMouseCursor (juce::MouseCursor::PointingHandCursor);
     else
         setMouseCursor (juce::MouseCursor::NormalCursor);
 }
@@ -2563,6 +2563,12 @@ void LivestreamLevelerEditor::mouseDown (const juce::MouseEvent& e)
     if (integratedHalfBounds().contains (e.position))
     {
         proc.resetIntegratedLoudness();
+        return;
+    }
+
+    if (ceilingHitBounds.contains (e.getPosition()))
+    {
+        showCeilingMenu();
         return;
     }
 
@@ -2629,6 +2635,35 @@ void LivestreamLevelerEditor::endMarkerGesture()
     activeDrag = Drag::None;
 }
 
+void LivestreamLevelerEditor::showCeilingMenu()
+{
+    auto* peakChoice = dynamic_cast<juce::AudioParameterChoice*> (
+        proc.apvts.getParameter ("truePeak"));
+    if (peakChoice == nullptr)
+        return;
+
+    juce::PopupMenu menu;
+    const int current = peakChoice->getIndex();
+    const auto names = mkc::TruePeakCeilings::labels();
+    for (int i = 0; i < names.size(); ++i)
+        menu.addItem (i + 1, names[i], true, i == current);
+
+    juce::Component::SafePointer<LivestreamLevelerEditor> safe (this);
+    menu.showMenuAsync (
+        juce::PopupMenu::Options().withTargetScreenArea (
+            localAreaToGlobal (ceilingHitBounds)),
+        [safe, peakChoice] (int result)
+        {
+            if (safe == nullptr || result <= 0)
+                return;
+            const int index = result - 1;
+            peakChoice->beginChangeGesture();
+            peakChoice->setValueNotifyingHost (
+                peakChoice->getNormalisableRange().convertTo0to1 ((float) index));
+            peakChoice->endChangeGesture();
+        });
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 
 void LivestreamLevelerEditor::timerCallback()
@@ -2681,7 +2716,7 @@ void LivestreamLevelerEditor::timerCallback()
     {
         int mode = 0;
         if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (
-                proc.apvts.getParameter ("contentMode")))
+                proc.findParameter ("contentMode")))
             mode = choice->getIndex();
         if (mode != lastContentMode)
             applyContentModeUi();
@@ -2707,8 +2742,8 @@ void LivestreamLevelerEditor::timerCallback()
     const float vba = proc.getDialogBiasAsymptoteDb();   // ungated/unsmoothed — Learn's aim, not the meter's
     const float cmp = proc.getVariGrDb();
     const float lim = proc.getLimiterGrDb();
-    const float tg  = readUiParamValue (proc.apvts, "target", -14.0f, -32.0f,  -8.0f);
-    const float gt  = readUiParamValue (proc.apvts, "floor",  -45.0f, -60.0f, -20.0f);
+    const float tg  = readUiParamValue (proc, "target", -14.0f, -32.0f,  -8.0f);
+    const float gt  = readUiParamValue (proc, "floor",  -45.0f, -60.0f, -20.0f);
     // Boost / cut zones on the LUFS meter mirror the AGC's actual reach.
     // The processor derives these from agcRange (×1.5 boost, ×2.4 cut as
     // of v0.4.2); re-derive them here with the same scaling so the visible
@@ -2716,15 +2751,18 @@ void LivestreamLevelerEditor::timerCallback()
     // 10 by default, possibly less in a legacy session. Cut stays signed
     // negative — the paint code uses (centerY − mc·pixPerDb) and
     // expects mc < 0 to walk downward.
-    const float ar  = readUiParamValue (proc.apvts, "agcRange", 10.0f, 0.0f, 10.0f);
+    const float ar  = readUiParamValue (proc, "agcRange", 10.0f, 0.0f, 10.0f);
     const float mb  =  ar * 1.5f;
     const float mc  = -ar * 2.4f;
     // Effective Dialog Bias matches processBlock: live in Mixed, pinned
     // to 0 in Dialog Only / Music Only so meter ticks and knob rings
     // don't advertise a bias the DSP isn't applying.
-    const float dbkStored = readUiParamValue (proc.apvts, "dialogBias", 7.0f, 0.0f, 10.0f);
+    const float dbkStored = readUiParamValue (proc, "voiceBias", 7.0f, 0.0f, 10.0f);
     const float dbk = (lastContentMode == 0) ? dbkStored : 0.0f;
-    const float tp  = readUiParamValue (proc.apvts, "truePeak", -1.0f, -6.0f, -0.5f);
+    float tp = mkc::TruePeakCeilings::dbFromIndex (mkc::TruePeakCeilings::defaultIndex);
+    if (auto* peakChoice = dynamic_cast<juce::AudioParameterChoice*> (
+            proc.apvts.getParameter ("truePeak")))
+        tp = mkc::TruePeakCeilings::dbFromIndex (peakChoice->getIndex());
     const bool  ga  = proc.isGateActive();
     const float il  = proc.getIntegratedLufs();
     const int   ils = proc.getIntegratedSeconds();
@@ -2735,7 +2773,7 @@ void LivestreamLevelerEditor::timerCallback()
     // gesture wins over the measurement.
     if (dataTick && learnTicksLeft > 0)
     {
-        const float trimNow = readUiParamValue (proc.apvts, "inTrim", 0.0f, -24.0f, 24.0f);
+        const float trimNow = readUiParamValue (proc, "inTrim", 0.0f, -24.0f, 24.0f);
         if (std::abs (trimNow - learnStartTrim) > 0.05f)
         {
             abortLearn ("Learn");

@@ -67,7 +67,7 @@ Your listener at home isn't in the room — they don't get the low end you feel 
 [signal flow] Input Trim → AGC → Vari Comp → Vari Sat → True Peak Limiter
 
 - **Input Trim** gets your levels in the ballpark and sets the plugin up to succeed.
-- **The AGC** drives long-term loudness and absorbs erratic swings like a champ — and it tells dialog from music, so a presenter sits where listeners expect instead of punching over the bed (that's the Dialog Bias knob).
+- **The AGC** drives long-term loudness and absorbs erratic swings like a champ — and it tells a person out front from music, so they sit where listeners expect instead of punching over the bed (that's the Voice Bias knob).
 - **Vari Comp** adapts on the fly to keep the punch while it smooths the mix, vari-mu style.
 - **Vari Sat** blends in subtle tube saturation so the low end still pops on phones, laptops, and car dashboards.
 - **The true-peak limiter** is the black knight at the end. Loud snare hits, presenters clapping into their lavs, dropped mics — no clip shall pass.
@@ -103,10 +103,10 @@ Anywhere a single stream bus has to balance presenters, music, and unpredictable
 Every control earns its place. Three knobs, a Learn button that sets the first one for you, and metering that tells you the truth.
 
 **Three knobs & Learn**
-Input Trim, Target LUFS, Dialog Bias — that's the whole panel. Click Learn, play real program for ten seconds, and Input Trim sets itself. The Gain Activity trace shows the rest: short coral dips = the AGC catching loud moments, brief sage lifts = it pulling up quiet ones, a long flat line = the trim's right and the chain is happy.
+Input Trim, Target LUFS, Voice Bias — that's the whole panel. Click Learn, play real program for ten seconds, and Input Trim sets itself. The Gain Activity trace shows the rest: short coral dips = the AGC catching loud moments, brief sage lifts = it pulling up quiet ones, a long flat line = the trim's right and the chain is happy.
 
-**Dialog Bias**
-The detector hears spoken word and lowers the effective target so a presenter sits where listeners expect — usually ~7 LU under a full chorus or a big video roll — instead of perceptually shouting over the bed.
+**Voice Bias**
+The detector hears a person out front — talking or singing solo — and lowers the effective target so they sit where listeners expect — usually ~7 LU under a full chorus or a big video roll — instead of perceptually shouting over the bed.
 
 **Vari Vibe**
 A coupled compressor and saturator that shift together between a music character and a dialog character based on what the leveler hears. Punch on the chorus, presence on the voice.
@@ -163,7 +163,7 @@ Open the plugin, click **Start 14-day trial**, and run the full chain for two we
 - AU, VST3 & Standalone — macOS & Windows
 - Two machine activations — brief internet for activation and deactivation
 - Learn auto-calibration & Show-mode Lock
-- Dialog-aware leveling with Dialog Bias
+- Voice-aware leveling with Voice Bias
 - True-peak limiting to BS.1770-4
 - No subscription, no expiration
 

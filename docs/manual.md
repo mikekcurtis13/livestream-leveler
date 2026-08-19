@@ -12,7 +12,7 @@ While you mix FOH, Livestream Leveler helps you wrangle:
 - Corporate Keynote pin-drop moment --> Enter Sandman Walk-On Stinger
 - WAY TOO EXCITED ANNOUNCEMENT GIRL --> way too many charts guy
 
-**Three knobs, one job.** Input Trim lands the source, Target LUFS says where the feed should sit, and Dialog Bias keeps a presenter from perceptually shouting over the band. Everything else — the adaptive compressor, the saturation stage, the true-peak limiter — is tuned under the hood and just works.
+**Three knobs, one job.** Input Trim lands the source, Target LUFS says where the feed should sit, and Voice Bias keeps a person out front from perceptually shouting over the band. Everything else — the adaptive compressor, the saturation stage, the true-peak limiter — is tuned under the hood and just works.
 
 ---
 ## Contents
@@ -22,7 +22,7 @@ While you mix FOH, Livestream Leveler helps you wrangle:
 - [The three knobs](#the-three-knobs)
   - [Input Trim](#input-trim)
   - [Target LUFS](#target-lufs)
-  - [Dialog Bias](#dialog-bias)
+  - [Voice Bias](#voice-bias)
 - [Content mode](#content-mode)
 - [Under the hood](#under-the-hood)
 - [Reading the meters](#reading-the-meters)
@@ -57,7 +57,7 @@ The defaults are tuned to sound great on most live program. Setup is three moves
 2. **Click Learn and play real program** — a full-energy chorus, a keynote intro, whatever the show actually sounds like. Learn listens for about 10 seconds and sets Input Trim for you. Keep your hands off the trim knob while it listens.
 3. **Set Target LUFS** for your destination — `−14 LUFS` is a common streaming target, and it's the default. Drag the coral **TRGT** line on the meter or turn the knob.
 
-That's the whole setup. Leave **Content mode** on **Mixed** for a feed that has both dialog and music. For a talk-only stream pick **Dialog**; for music-only pick **Music** — Dialog Bias is pinned off in those modes so you don't have to think about it.
+That's the whole setup. Leave **Content mode** on **Mixed** for a feed that has both voice and music. For a voice-only stream pick **Voice**; for music-only pick **Music** — Voice Bias is pinned off in those modes so you don't have to think about it.
 
 Before the show goes live:
 
@@ -76,7 +76,7 @@ Livestream Leveler is bumper bowling — it keeps the feed off the edges, but it
 
 Static gain at the front of the chain. Sets how hot the source hits the AGC — land the program in the leveler's working range and everything downstream has an easy night. The **Learn** pill under this knob will set it for you from real program (see [Learn](#learn)).
 
-**Inner-ring meter.** The ring around the knob mirrors the LUFS bar at higher resolution — the cream fill sweeps clockwise as IN-side loudness rises. Aim the fill at the **coral wash** (the TRGT zone) while music plays at show level, and the **sage wash** (the dialog zone) while someone speaks. A sage **LOW** pulse means the input is far under target and needs more level; a coral **HOT** pulse means the fill is pegged and the chain is being asked to cut hard.
+**Inner-ring meter.** The ring around the knob mirrors the LUFS bar at higher resolution — the cream fill sweeps clockwise as IN-side loudness rises. Aim the fill at the **coral wash** (the TRGT zone) while music plays at show level, and the **sage wash** (the voice zone) while a person is out front. A sage **LOW** pulse means the input is far under target and needs more level; a coral **HOT** pulse means the fill is pegged and the chain is being asked to cut hard.
 
 **Anchoring by hand.** If you'd rather set it manually: while the program plays its loudest, most spectrally complete moment — a full-energy chorus, the climax of a keynote video, a peak musical cue — adjust Input Trim until the **IN half of the LUFS bar** sits on the coral TRGT line. If that's where it lands, the AGC has almost no work to do.
 
@@ -86,31 +86,31 @@ Static gain at the front of the chain. Sets how hot the source hits the AGC — 
 
 The loudness the AGC drives toward — the "where I want this to land" knob. The coral **TRGT** line on the LUFS meter shows where it sits, and you can drag that line directly on the meter for a faster set. `−14 LUFS` is a common streaming target; traditional broadcast delivery often wants `−24`.
 
-The knob's inner ring maps the LUFS scale around the dial: a coral tick marks your target, a teal tick marks the effective dialog target (target − Dialog Bias), and the fill tracks the live program against both.
+The knob's inner ring maps the LUFS scale around the dial: a coral tick marks your target, a teal tick marks the effective voice target (target − Voice Bias), and the fill tracks the live program against both.
 
-### Dialog Bias
+### Voice Bias
 
 *Range: 0 to 10 LU · default 7 · active in Mixed mode only*
 
-When the leveler's detector hears spoken dialog, this lowers the effective LUFS target by up to the knob value in LU. Same measured loudness reads perceptually louder on a lone voice than on a full mix — without this, a presenter punches over the music or crowd bed. At the default 7, dialog is steered about 7 LU below the music target, which is where stream listeners expect spoken word to sit.
+When the leveler's detector hears a person out front — talking or singing solo — this lowers the effective LUFS target by up to the knob value in LU. Same measured loudness reads perceptually louder on a lone voice than on a full mix — without this, a presenter or an anthem solo punches over the music or crowd bed. At the default 7, that voice is steered about 7 LU below the music target, so spoken word and solo singing sit even with each other on the stream.
 
-In **Dialog** or **Music** content mode the knob is greyed out and bias is pinned to 0 — switch back to **Mixed** to adjust it (your Mixed setting is remembered).
+In **Voice** or **Music** content mode the knob is greyed out and bias is pinned to 0 — switch back to **Mixed** to adjust it (your Mixed setting is remembered).
 
-The dashed sage **SPEECH** line on the LUFS meter shows the live effective target while dialog is detected; the **DBIAS** column meter shows how much bias is actually being applied right now (0 on music, rising into dialog). The knob's inner disc fills as the bias engages — full means your knob's full value is in play.
+The dashed sage **VBIAS** line on the LUFS meter shows the live effective target while a person is detected; the **VBIAS** column meter shows how much bias is actually being applied right now (0 on music, rising into voice). The knob's inner disc fills as the bias engages — full means your knob's full value is in play.
 
 ---
 
 ## Content mode
 
-A single pill under the Dialog Bias knob — click to cycle Mixed → Dialog → Music:
+A single pill under the Voice Bias knob — click to cycle Mixed → Voice → Music:
 
-| Mode | Use when | Dialog Bias | Pill look |
+| Mode | Use when | Voice Bias | Pill look |
 |------|----------|-------------|-----------|
-| **Mixed** | Dialog and music on the same feed (default) | Live — default 7 | Coral text on sage |
-| **Dialog** | Talk-only streams — podcasts, sermons, conference feeds | Pinned off | Sage fill |
-| **Music** | Music or bed with no spoken dialog | Pinned off | Coral fill |
+| **Mixed** | Voice and music on the same feed (default) | Live — default 7 | Coral text on sage |
+| **Voice** | Voice-only streams — podcasts, sermons, conference feeds | Pinned off | Sage fill |
+| **Music** | Music or bed with no solo voice | Pinned off | Coral fill |
 
-Default boot is **Mixed** with the usual knob defaults. The choice is saved with the session, so a talk-only stream reopens talk-only. Mixed also lets the adaptive compressor follow the detector; Dialog / Music force the matching compressor character.
+Default boot is **Mixed** with the usual knob defaults. The choice is saved with the session, so a voice-only stream reopens voice-only. Mixed also lets the adaptive compressor follow the detector; Voice / Music force the matching compressor character.
 
 ---
 
@@ -122,8 +122,8 @@ The chain is fixed and tuned — nothing here needs (or takes) adjustment, but i
 Input Trim → Loudness AGC → Adaptive Compressor → Saturation → True-Peak Limiter
 ```
 
-- **The AGC** drives long-term loudness toward your target and absorbs erratic swings. Its detector distinguishes dialog from music (that's what Dialog Bias rides on), and a harmonicity gate keeps solo tonal instruments — a flute line, a sustained synth — from being mistaken for speech. It also stops chasing during dead silence, so it never pulls a noise floor up to target between sets.
-- **The adaptive compressor** handles short-term dynamics, vari-mu style — its detector tuning shifts between a music character and a dialog character based on what the leveler hears, so it keeps punch on the chorus and presence on the voice.
+- **The AGC** drives long-term loudness toward your target and absorbs erratic swings. Its detector distinguishes a person out front from music (that's what Voice Bias rides on), and a harmonicity gate keeps solo tonal instruments — a flute line, a sustained synth — from being mistaken for voice. It also stops chasing during dead silence, so it never pulls a noise floor up to target between sets.
+- **The adaptive compressor** handles short-term dynamics, vari-mu style — its detector tuning shifts between a music character and a voice character based on what the leveler hears, so it keeps punch on the chorus and presence on the voice.
 - **The saturation stage** blends in subtle harmonics so the low end still reads on phones, laptops, and car dashboards that can't reproduce the fundamental.
 - **The true-peak limiter** is the brickwall at the end — 4× oversampled with about a millisecond of lookahead, catching inter-sample peaks per ITU-R BS.1770-4 Annex 2. Loud snare hits, presenters clapping into their lavs, dropped mics: no clip shall pass.
 
@@ -145,7 +145,7 @@ Short-term loudness (3 s integration), split into two halves on the same scale:
 Three markers span both halves:
 
 - **TRGT** (coral) — where you want the loudness to land. Drag to set.
-- **SPEECH** (dashed sage) — the live effective target while dialog is detected (target − Dialog Bias). It appears when the detector engages and fades out when the program returns to music.
+- **VBIAS** (dashed sage) — the live effective target while a person is detected (target − Voice Bias). It appears when the detector engages and fades out when the program returns to music.
 - **FLOOR** (sage) — the level below which the AGC stops chasing, so silence and noise floors don't get boosted. Drag the FLOOR label to set it; it brightens when active.
 
 ### SHORT TERM / INTEGRATED readouts
@@ -155,19 +155,19 @@ The two big numbers below the meters. **SHORT TERM** (sage, 3 s) is the operator
 ### Column meters
 
 - **AGC** — live leveler gain. Sage up = boosting, coral down = cutting.
-- **DBIAS** — dialog bias currently applied, 0–10 LU. Stays at 0 on music.
+- **VBIAS** — voice bias currently applied, 0–10 LU. Stays at 0 on music.
 - **LIM** — true-peak limiter gain reduction. Occasional flickers are normal; if it's constantly active, the AGC target is asking more than the ceiling allows — lower Target LUFS.
-- **PEAK** — output peak with hold, plus the read-only **true-peak ceiling** readout the limiter is enforcing.
+- **PEAK** — output peak with hold. The dashed coral line is the true-peak brickwall. Click **CEILING** on the Gain Activity banner to pick −1.0 to −6.0 dBTP in 0.5 dB steps (default −1).
 
 ### Gain Activity panel
 
-The right-hand panel shows the last 8 seconds of gain decomposed by stage: the leveling unit on top (AGC boost/cut, with the compressor's gain reduction banded under its cut curve), the limiter alone below. It's the quick visual answer to "what has the chain been doing?" — and the banner above it carries the ceiling readout and, in trial, the ACTIVATE pill.
+The right-hand panel shows the last 8 seconds of gain decomposed by stage: the leveling unit on top (AGC boost/cut, with the compressor's gain reduction banded under its cut curve), the limiter alone below. It's the quick visual answer to "what has the chain been doing?" — and the banner above it carries the clickable ceiling menu and, in trial, the ACTIVATE pill.
 
 ---
 
 ## Learn
 
-The pill under the Input Trim knob. Click it, play real program — music or speech, whatever the show actually is — and it listens for about **10 seconds**, then sets Input Trim so the measured input lands where the AGC will settle for that content. A spoken soundcheck calibrates against the SPEECH line; music calibrates against TRGT — so it does the right thing either way.
+The pill under the Input Trim knob. Click it, play real program — music or a person out front, whatever the show actually is — and it listens for about **10 seconds**, then sets Input Trim so the measured input lands where the AGC will settle for that content. A voice soundcheck calibrates against the VBIAS line; music calibrates against TRGT — so it does the right thing either way.
 
 - Keep your hands off the trim knob while it listens — moving it cancels the pass (your gesture wins).
 - Click the pill again to cancel.
@@ -227,7 +227,9 @@ Inbound (control):
 | `/ll/1/bypass` | 0 / 1 |
 | `/ll/1/knob/inTrim` | dB, −24 to +24 |
 | `/ll/1/knob/target` | LUFS, −32 to −8 |
-| `/ll/1/knob/dialogBias` | LU, 0 to 10 |
+| `/ll/1/knob/voiceBias` | LU, 0 to 10 |
+| `/ll/1/knob/floor` | LUFS, −60 to −20 |
+| `/ll/1/knob/truePeak` | dBTP: −1.0 to −6.0 in 0.5 steps |
 
 Outbound (feedback, 10 Hz): `/ll/1/agc/gr` (AGC gain, dB, positive = cutting), `/ll/1/meter/lufsS` (short-term LUFS), `/ll/1/meter/limGr` (limiter GR, dB), `/ll/1/alarm/agc` (0/1 — engages when the limiter has been working hard over the last 10 s), and `/ll/1/license/state` (`pending` / `demo` / `licensed` / `expired`). Knob values echo back on change to the same `/ll/1/knob/…` addresses.
 
@@ -245,6 +247,7 @@ Values are plain floats (int accepted inbound) in real units, not normalized.
 | Internal processing | 32-bit float |
 | Loudness measurement | ITU-R BS.1770-4 (K-weighted): short-term, gated integrated |
 | True-peak limiting | 4× oversampled, inter-sample peaks per BS.1770-4 Annex 2 |
+| Host-mappable parameters | Input Trim, Target LUFS, Floor, Voice Bias, Ceiling (−1 to −6 dBTP) |
 | Latency | A few milliseconds (limiter lookahead + oversampling), reported to the host and compensated automatically |
 | System requirements | macOS 10.15+ (Apple Silicon & Intel, universal) · Windows 10+ (x64) |
 | Activation | Per-machine license (`MKCL-` key); brief internet for activation and deactivation — never for audio |
@@ -256,7 +259,7 @@ Values are plain floats (int accepted inbound) in real units, not normalized.
 
 **The OUT meter won't reach my target.** The input is probably landing too low — run **Learn** on real program, or raise Input Trim until the IN half of the LUFS bar sits on TRGT during the loudest sustained content.
 
-**Dialog sounds quiet compared to the music.** That's Dialog Bias doing its job — spoken word at the same measured loudness reads perceptually louder, so it's seated below the music target on purpose. If you genuinely want dialog at the full target (talk-only stream), set Dialog Bias to 0.
+**Voice sounds quiet compared to the music.** That's Voice Bias doing its job — a lone voice at the same measured loudness reads perceptually louder, so it's seated below the music target on purpose. If you genuinely want voice at the full target (voice-only stream), set Voice Bias to 0.
 
 **The LIM meter is always working.** Your target is asking for more level than the true-peak ceiling allows on this material. Lower Target LUFS.
 

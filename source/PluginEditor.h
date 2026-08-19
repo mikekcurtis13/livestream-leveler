@@ -25,6 +25,7 @@ public:
 
 private:
     void timerCallback() override;
+    void showCeilingMenu();
 
     LivestreamLevelerProcessor& proc;
     std::unique_ptr<juce::LookAndFeel> brandLnF;
@@ -48,12 +49,10 @@ private:
     };
     DeviceRemovedOverlay deviceRemovedOverlay;
 
-    // v0.9: the visible surface is three knobs — Input Trim, Target
-    // LUFS, Dialog Bias. Every other parameter still exists in the
-    // APVTS (sessions, presets, host automation, and the OSC bridge
-    // all keep working) but has no on-screen control; it runs at its
-    // stored value under the hood. True Peak became a read-only
-    // ceiling readout on the PEAK meter + Gain Activity banner.
+    //     v0.9: the visible surface is three knobs — Input Trim, Target
+    // LUFS, Voice Bias — plus Floor on the meter and a clickable
+    // Ceiling menu on the Gain Activity banner. Tuning knobs are not
+    // host parameters.
     juce::Slider inTrimKnob, targetKnob, dialogBiasKnob;
     juce::Label  inTrimLbl,  targetLbl,  dialogBiasLbl;
 
@@ -77,8 +76,8 @@ private:
     bool               showModeLocked { false };
     void applyShowModeLock();
 
-    // Content mode — single cycling pill under Dialog Bias. APVTS
-    // choice `contentMode` (default Mixed). Outside Mixed, Dialog Bias
+    // Content mode — single cycling pill under Voice Bias. APVTS
+    // choice `contentMode` (default Mixed). Outside Mixed, Voice Bias
     // is pinned to 0 in the DSP and the knob is greyed out so a
     // talk-only or music-only operator never has to reason about bias.
     // Visual: Mixed = coral text on sage fill; Dialog = sage fill /
@@ -93,7 +92,7 @@ private:
     // real program for 10 seconds, and trim is set so the measured
     // input lands on the effective target the AGC will settle at for
     // that content (target − mean bias asymptote — so a spoken
-    // soundcheck calibrates against the SPEECH line and music against
+    // soundcheck calibrates against the VBIAS line and music against
     // TRGT, even when the slow live bias hasn't caught up yet).
     // Editor-local state machine driven by the timer's 30 Hz data
     // tick; the only DSP involvement is the meters it already polls. Cancels if the
@@ -111,9 +110,8 @@ private:
     void   finishLearn();
 
     using SAttach = juce::AudioProcessorValueTreeState::SliderAttachment;
-    using BAttach = juce::AudioProcessorValueTreeState::ButtonAttachment;
     std::unique_ptr<SAttach> inTrimAtt, targetAtt, dialogBiasAtt;
-    std::unique_ptr<BAttach> bypassAtt;
+    std::unique_ptr<juce::ButtonParameterAttachment> bypassAtt;
 
     float currentLufs       {-100.0f};   // short-term (3 s) post-chain — drives OUT half of LUFS bar + AGC reference
     float currentInputLufs  {-100.0f};   // short-term (3 s) post-trim/pre-AGC — drives IN half of LUFS bar
@@ -132,7 +130,8 @@ private:
     // Mixed, where the DSP pins the bias). Written only alongside the
     // property write, so it stays a record of what the ring last saw.
     float currentDialogBiasLu{7.0f};
-    float currentTruePeakDb  {-1.0f};  // limiter ceiling (read-only in v0.9 UI)
+    float currentTruePeakDb  {-1.0f};  // limiter ceiling; click CEILING for the menu
+    juce::Rectangle<int> ceilingHitBounds;
     bool  currentFloorActive {false};
 
     // Dialog Bias knob inner-disc state. Magnitude meter, sage. Fill is

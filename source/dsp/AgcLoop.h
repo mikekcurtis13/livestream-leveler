@@ -31,6 +31,17 @@ class AgcLoop
     // and floor. Sung vocal over pads often lives in the gap between these.
     static constexpr float kSectionGapVoiceActive = 0.30f;
     static constexpr float kDialogRideVoiceActive = 0.45f;
+    // Section entry. Keep > 0.5 so the centerWeight floor cannot latch a
+    // section on wide-stereo voice by itself (see updateDialogScoreState).
+    static constexpr float kSectionEngageScore = 0.55f;
+    // Bias amount is a 0.10-wide smoothstep around engage, not a linear
+    // scoreEnv multiply. Linear parked the meter at half-scale whenever
+    // score sat in the 0.25–0.55 ambiguous band (inherited music tails,
+    // 27:52-style holds). Below kBiasUnsureScore the meter stays dark;
+    // at/above kBiasSureScore it is full DBIAS. Spoken/sermon scoreEnv
+    // already sits well above 0.60, so they snap on rather than hang.
+    static constexpr float kBiasUnsureScore = 0.50f;
+    static constexpr float kBiasSureScore = 0.60f;
 
     static float finiteOr (float value, float fallback) noexcept
     {
@@ -631,7 +642,8 @@ private:
             params.dialogBias * (1.0f - sparseness * 0.55f),
             0.0f);
         const float sectionBiasGate = dialogSectionActive ? 1.0f : 0.0f;
-        const float biasTargetDb = effDialogBias * scoreEnv * sectionBiasGate;
+        const float biasConf = smoothstep01 (scoreEnv, kBiasUnsureScore, kBiasSureScore);
+        const float biasTargetDb = effDialogBias * biasConf * sectionBiasGate;
 
         // Bias asymptote — where lastBiasDb settles if the content keeps
         // sounding like it does right now: confidence-weighted DBIAS with
@@ -639,7 +651,7 @@ private:
         // this instead of lastBiasDb; the 1.5 s section latch plus the
         // ~1.3 s bias attack otherwise make a spoken learn window read
         // mostly "no bias" and calibrate dialog to TRGT instead of SPEECH.
-        lastBiasAsymptoteDb = effDialogBias * scoreEnv;
+        lastBiasAsymptoteDb = effDialogBias * biasConf;
 
         // DBIAS = 0 short-circuits to a hard zero offset — no smoothing
         // tail, no detector influence on the AGC target. Pull the knob
@@ -1187,7 +1199,7 @@ private:
         // scoreEnv has 1.5 s release, so it stays high for ~1.5 s
         // after voice stops. Section-gap freeze kicks in only after
         // sustained silence, not on inter-syllable gaps.
-        constexpr float sectionEngageScore  = 0.55f;   // keep > 0.5 centerWeight floor (see updateDialogScoreState) or wide-stereo voice gains a section path
+        constexpr float sectionEngageScore  = kSectionEngageScore;   // keep > 0.5 centerWeight floor (see updateDialogScoreState) or wide-stereo voice gains a section path
         constexpr float sectionReleaseScore = 0.25f;
         const int sectionEngageHoldSamps  = (int)(sr * 1.5);   // 1.5 s of confident voice → enter
         const int sectionReleaseHoldSamps = (int)(sr * 20.0);  // 20 s without voice → exit

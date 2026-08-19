@@ -22,8 +22,8 @@ namespace mkc {
 //                         in the last 10 s. Hysteresis built in so a
 //                         single transient peak doesn't trip it.
 //   /ll/1/knob/<name>     float (real param value, not 0..1)       on-change
-//     names: inTrim, target, range, pull, speed,
-//            dialogBias, floor, variComp, variSat, truePeak
+//     names: inTrim, target, voiceBias, floor, truePeak
+//            (truePeak is dBTP: −1.0 … −6.0 in 0.5 steps)
 //
 // Inbound (UDP 9000, 127.0.0.1 only — remote Companion machines need
 // an explicit opt-in that does not exist yet):
@@ -102,12 +102,10 @@ private:
     bool alarmEngaged   { false };
     bool lastAlarmSent  { false };     // sentinel: first tick always emits
 
-    // Knob feedback table — each entry maps an OSC address (the
-    // Companion-facing name, taken from the on-screen label) to the
-    // matching APVTS parameter id. Layout matches the plugin's two rows
-    // of five knobs.
+    // Knob feedback table — operator-facing controls only. Hidden
+    // APVTS params (Speed, Range, Pull, Vari, …) are not on this surface.
     struct KnobMapping { const char* address; const char* paramId; };
-    static constexpr int kNumKnobs = 10;
+    static constexpr int kNumKnobs = 5;
     static const KnobMapping kKnobs[kNumKnobs];
     float lastKnobValues[kNumKnobs];   // initialised to NaN so first tick always fires
 

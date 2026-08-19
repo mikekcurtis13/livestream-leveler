@@ -2,6 +2,7 @@
 #include "LicenseGate.h"
 #include "PluginProcessor.h"
 #include "TrialConfig.h"
+#include "TruePeakCeilings.h"
 #include "dsp/AgcLoop.h"
 #include "dsp/KWeighting.h"
 #include "dsp/LoudnessMeter.h"
@@ -93,7 +94,7 @@ namespace
                                 const char* id,
                                 float value)
     {
-        if (auto* param = processor.apvts.getParameter (id))
+        if (auto* param = processor.findParameter (id))
         {
             const auto norm = param->getNormalisableRange().convertTo0to1 (value);
             param->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, norm));
@@ -103,12 +104,23 @@ namespace
         return false;
     }
 
+    bool setTruePeakDb (LivestreamLevelerProcessor& processor, float db)
+    {
+        return setProcessorParameter (
+            processor, "truePeak",
+            (float) mkc::TruePeakCeilings::indexFromDb (db));
+    }
+
     float readProcessorParameter (LivestreamLevelerProcessor& processor,
                                   const char* id,
                                   float fallback)
     {
-        if (auto* raw = processor.apvts.getRawParameterValue (id))
-            return raw->load();
+        if (auto* param = processor.findParameter (id))
+        {
+            const float value = param->convertFrom0to1 (param->getValue());
+            if (std::isfinite (value))
+                return value;
+        }
 
         return fallback;
     }
@@ -2002,6 +2014,40 @@ namespace
         CHECK_LT (std::abs (agc.getDiagnostics().dialogBiasDb), 1.0e-6f);
     }
 
+    void testAgcDialogBiasIsDecisiveOnConfidentSpeech()
+    {
+        // Bias is a 0.10-wide smoothstep around section-engage (0.50–0.60),
+        // not a linear scoreEnv multiply. Confident speech still has to
+        // reach near the knob; a parked mid-score hang must not sit at
+        // half DBIAS.
+        mkc::dsp::AgcLoop agc;
+        agc.prepare (kSampleRate, 2);
+
+        auto params = defaultAgcParams();
+        params.gateLufs = -80.0f;
+        agc.setParams (params);
+
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        double phase = 0.0;
+        constexpr int speechBlocks = (int) (kSampleRate * 5.0 / kBlockSize);
+        for (int block = 0; block < speechBlocks; ++block)
+        {
+            fillSpeechLike (buffer, phase, dbToGain (-24.0f));
+            agc.setSpectralFlatness (0.15f);
+            processAgcBlock (agc, buffer);
+        }
+
+        const auto d = agc.getDiagnostics();
+        CHECK_GT (d.voiceScore, 0.90f);
+        CHECK (d.dialogSectionActive);
+        // Isolated speechLike reads sparse, so v0.5 already shrinks DBIAS
+        // (more lift on intimate). The knee must not dim further on a
+        // score that is already ~1: bias should sit near that reduced
+        // knob, not at half-scale.
+        const float sparseScale = 1.0f - agc.getSparseness() * 0.55f;
+        CHECK_GT (d.dialogBiasDb, 0.65f * params.dialogBias * sparseScale);
+    }
+
     void testAgcGateAndCollapseFreezeGainRide()
     {
         {
@@ -2732,7 +2778,7 @@ namespace
         LivestreamLevelerProcessor processor;
         processor.prepareToPlay (kSampleRate, 128);
 
-        if (auto* bypass = processor.apvts.getParameter ("bypass"))
+        if (auto* bypass = processor.findParameter ("bypass"))
             bypass->setValueNotifyingHost (0.0f);
 
         const int blockSizes[] { 0, 1, 2, 7, 64, 129, 512, 2048 };
@@ -2759,7 +2805,7 @@ namespace
                 if (blockSize > 7)
                     buffer.setSample (0, 7, -1.0e30f);
 
-                if (auto* bypass = processor.apvts.getParameter ("bypass"))
+                if (auto* bypass = processor.findParameter ("bypass"))
                     bypass->setValueNotifyingHost (((round + i) & 1) ? 1.0f : 0.0f);
 
                 if (((round + i) % 3) == 0)
@@ -2790,8 +2836,8 @@ namespace
         CHECK (setProcessorParameter (processor, "agcRange", 10.0f));
         CHECK (setProcessorParameter (processor, "pull", 7.0f));
         CHECK (setProcessorParameter (processor, "speed", 5.0f));
-        CHECK (setProcessorParameter (processor, "dialogBias", 7.0f));
-        CHECK (setProcessorParameter (processor, "truePeak", -1.0f));
+        CHECK (setProcessorParameter (processor, "voiceBias", 7.0f));
+        CHECK (setTruePeakDb (processor, -1.0f));
         CHECK (setProcessorParameter (processor, "variComp", 5.0f));
         CHECK (setProcessorParameter (processor, "variSat", 3.0f));
         CHECK (setProcessorParameter (processor, "bypass", 0.0f));
@@ -2962,7 +3008,7 @@ namespace
         CHECK (setProcessorParameter (processor, "vocalRider", 1.0f));
         // Dialog bias off so the speech fixture is levelled against the
         // full Target LUFS — the point here is gain magnitude, not bias.
-        CHECK (setProcessorParameter (processor, "dialogBias", 0.0f));
+        CHECK (setProcessorParameter (processor, "voiceBias", 0.0f));
 
         juce::MidiBuffer midi;
         double phase = 0.0, speechPhase = 0.0;
@@ -3287,20 +3333,91 @@ namespace
 
         const char* currentIds[] {
             "inTrim", "target", "speed", "floor", "agcRange",
-            "pull", "dialogBias", "truePeak", "outTrim", "variComp",
+            "pull", "voiceBias", "truePeak", "outTrim", "variComp",
             "variSat", "bypass", "vocalRider", "variMode", "contentMode"
         };
 
         for (const auto* id : currentIds)
+            CHECK (processor.findParameter (id) != nullptr);
+
+        const char* hostIds[] {
+            "inTrim", "target", "floor", "voiceBias", "truePeak"
+        };
+        for (const auto* id : hostIds)
             CHECK (processor.apvts.getParameter (id) != nullptr);
 
+        const char* internalIds[] {
+            "speed", "agcRange", "pull", "outTrim", "variComp",
+            "variSat", "bypass", "vocalRider", "variMode", "contentMode"
+        };
+        for (const auto* id : internalIds)
+        {
+            CHECK (processor.findParameter (id) != nullptr);
+            CHECK (processor.apvts.getParameter (id) == nullptr);
+        }
+
         const char* staleIds[] {
-            "gate", "depth", "voiceBias", "ceiling", "glue",
+            "gate", "depth", "dialogBias", "ceiling", "glue",
             "pop", "tandemMode", "maxGain", "maxCut"
         };
 
         for (const auto* id : staleIds)
-            CHECK (processor.apvts.getParameter (id) == nullptr);
+            CHECK (processor.findParameter (id) == nullptr);
+    }
+
+    void testTruePeakCeilingsAreHalfDbSteps()
+    {
+        CHECK (mkc::TruePeakCeilings::count == 11);
+        CHECK (mkc::TruePeakCeilings::defaultIndex == 0);
+        CHECK (std::abs (mkc::TruePeakCeilings::dbFromIndex (0) - -1.0f) < 1.0e-6f);
+        CHECK (std::abs (mkc::TruePeakCeilings::dbFromIndex (10) - -6.0f) < 1.0e-6f);
+        CHECK (mkc::TruePeakCeilings::indexFromDb (-1.0f) == 0);
+        CHECK (mkc::TruePeakCeilings::indexFromDb (-3.5f) == 5);
+        CHECK (mkc::TruePeakCeilings::indexFromDb (-6.0f) == 10);
+        CHECK (mkc::TruePeakCeilings::indexFromDb (-0.5f) == 0);
+    }
+
+    void testHostExposesOnlyOperatorParameters()
+    {
+        LivestreamLevelerProcessor processor;
+
+        const char* exposed[] {
+            "inTrim", "target", "floor", "voiceBias", "truePeak"
+        };
+
+        CHECK (processor.getParameters().size() == 5);
+
+        for (auto* param : processor.getParameters())
+        {
+            auto* ranged = dynamic_cast<juce::AudioProcessorParameterWithID*> (param);
+            CHECK (ranged != nullptr);
+            if (ranged == nullptr)
+                continue;
+
+            const auto id = ranged->getParameterID();
+            bool shouldExpose = false;
+            for (const auto* exposedId : exposed)
+                if (id == exposedId)
+                    shouldExpose = true;
+
+            CHECK (shouldExpose);
+            CHECK (param->isAutomatable());
+        }
+
+        const char* hidden[] {
+            "speed", "agcRange", "pull", "outTrim", "variComp",
+            "variSat", "bypass", "vocalRider", "variMode", "contentMode"
+        };
+        for (const auto* id : hidden)
+        {
+            CHECK (processor.findParameter (id) != nullptr);
+            for (auto* param : processor.getParameters())
+            {
+                auto* ranged = dynamic_cast<juce::AudioProcessorParameterWithID*> (param);
+                if (ranged != nullptr)
+                    CHECK (ranged->getParameterID() != id);
+            }
+        }
     }
 
     struct AudioWindowMetrics
@@ -3772,6 +3889,7 @@ int main()
     testAgcNoiseFloorDoesNotCrawlUp();
     testAgcSectionGapFreezesGainRide();
     testAgcDialogBiasZeroLeavesNoTail();
+    testAgcDialogBiasIsDecisiveOnConfidentSpeech();
     testAgcGateAndCollapseFreezeGainRide();
     testVariCompAndSatGeneratedSafety();
     testVariCompOffClearsStaleState();
@@ -3793,6 +3911,8 @@ int main()
     testProcessorRejectsMalformedState();
     testProcessorClampsRestoredParameterState();
     testProcessorParameterIdsAreCurrent();
+    testTruePeakCeilingsAreHalfDbSteps();
+    testHostExposesOnlyOperatorParameters();
     testOptionalMosaicGoldenWindows();
     testOptionalDrumStemDoesNotReadAsDialogOrApplause();
     testOptionalGoogleStressAudioSections();
