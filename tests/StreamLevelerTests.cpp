@@ -2002,6 +2002,34 @@ namespace
         CHECK_LT (std::abs (agc.getDiagnostics().dialogBiasDb), 1.0e-6f);
     }
 
+    void testAgcDialogBiasIsDecisiveOnConfidentSpeech()
+    {
+        // Bias is a smoothstep from section-engage (0.55) to 0.85, not a
+        // linear scoreEnv multiply. Confident speech still has to reach
+        // near the knob; a mid-score hang must not sit at half DBIAS.
+        mkc::dsp::AgcLoop agc;
+        agc.prepare (kSampleRate, 2);
+
+        auto params = defaultAgcParams();
+        params.gateLufs = -80.0f;
+        agc.setParams (params);
+
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        double phase = 0.0;
+        constexpr int speechBlocks = (int) (kSampleRate * 5.0 / kBlockSize);
+        for (int block = 0; block < speechBlocks; ++block)
+        {
+            fillSpeechLike (buffer, phase, dbToGain (-24.0f));
+            agc.setSpectralFlatness (0.15f);
+            processAgcBlock (agc, buffer);
+        }
+
+        const auto d = agc.getDiagnostics();
+        CHECK_GT (d.voiceScore, 0.80f);
+        CHECK (d.dialogSectionActive);
+        CHECK_GT (d.dialogBiasDb, 0.80f * params.dialogBias);
+    }
+
     void testAgcGateAndCollapseFreezeGainRide()
     {
         {
@@ -3772,6 +3800,7 @@ int main()
     testAgcNoiseFloorDoesNotCrawlUp();
     testAgcSectionGapFreezesGainRide();
     testAgcDialogBiasZeroLeavesNoTail();
+    testAgcDialogBiasIsDecisiveOnConfidentSpeech();
     testAgcGateAndCollapseFreezeGainRide();
     testVariCompAndSatGeneratedSafety();
     testVariCompOffClearsStaleState();

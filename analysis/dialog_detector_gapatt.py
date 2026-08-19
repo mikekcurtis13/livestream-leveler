@@ -204,6 +204,14 @@ class Variant:
     # (voice_pad keep) has shallow valleys too, but its bed keeps
     # bed_present high; bed-absent shallow valleys = held sung vowels.
     gap_need_nobed: bool = True
+    # How scoreEnv becomes bias while a section is held.
+    # linear — pre-1.0.4: bias = knob * scoreEnv (mid score → mid meter)
+    # square — bias = knob * scoreEnv^2
+    # step   — Hermite smoothstep between bias_lo and bias_hi (0 below, 1 above).
+    #          Shipped C++ uses step 0.55/0.85 (section-engage → sure).
+    bias_map: str = "linear"
+    bias_lo: float = 0.55
+    bias_hi: float = 0.85
 
 
 VARIANTS = (
@@ -617,7 +625,14 @@ def run_variant(feat, variant: Variant):
         if variant.latch_bias:
             target = KNOB_LU if section else 0.0
         else:
-            target = KNOB_LU * score_env * (1.0 if section else 0.0)
+            conf = score_env
+            if variant.bias_map == "square":
+                conf = score_env * score_env
+            elif variant.bias_map == "step":
+                span = max(variant.bias_hi - variant.bias_lo, 1e-6)
+                t = min(1.0, max(0.0, (score_env - variant.bias_lo) / span))
+                conf = t * t * (3.0 - 2.0 * t)
+            target = KNOB_LU * conf * (1.0 if section else 0.0)
         coef = bias_att if target > bias else bias_rel
         bias = coef * bias + (1.0 - coef) * target
 
@@ -651,6 +666,16 @@ def window_metrics(feat, run, t0, t1):
     bias = run["bias"][w]
     edges = np.diff(section.astype(np.int8), prepend=int(section[0]))
     n_eng = int(np.sum(edges == 1) + (1 if section[0] else 0))
+    lag = max(1, int(round(0.4 / max(feat["step_s"], 1e-6))))
+    score_full = run["score"]
+    idx = np.flatnonzero(w)
+    lagged = np.where(idx >= lag, score_full[idx - lag], score_full[idx])
+    in_section = section.astype(bool)
+    mid_score = (score >= 0.35) & (score < 0.80)
+    release_mid = in_section & mid_score & (lagged >= 0.80)
+    parked_mid = in_section & mid_score & (lagged < 0.80)
+    attack_mid = in_section & mid_score & (lagged < 0.35)
+    parked_mid = parked_mid & ~attack_mid
     return {
         "section_frac": float(np.mean(section)),
         "n_engages": n_eng,
@@ -660,6 +685,12 @@ def window_metrics(feat, run, t0, t1):
         "bias_mean": float(np.mean(bias)),
         "bias_std": float(np.std(bias)),
         "bias_p90": float(np.quantile(bias, 0.90)),
+        "bias_visible": float(np.mean(bias >= 1.0)),
+        "high_frac": float(np.mean(in_section & (score >= 0.80))),
+        "parked_mid_frac": float(np.mean(parked_mid)),
+        "release_mid_frac": float(np.mean(release_mid)),
+        "attack_mid_frac": float(np.mean(attack_mid)),
+        "mid_bias_frac": float(np.mean(in_section & (bias >= 1.5) & (bias <= 5.0))),
         "meter_median": float(np.median(feat["meter"][w])),
         "f0_stable_median": float(np.median(feat["f0_stable"][w])),
         "mod_median": float(np.median(feat["mod_avg"][w])),
