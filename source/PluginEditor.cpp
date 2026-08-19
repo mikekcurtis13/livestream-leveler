@@ -105,9 +105,15 @@ namespace
 
     constexpr int kLufsColX     = kColGroupX;                                     // 20
     constexpr int kLufsTickX    = kLufsColX;                                      // 20
-    constexpr int kLufsBarX     = kLufsTickX + kLufsTickW;                        // 46
+    constexpr int kLufsBarX     = kLufsTickX + kLufsTickW;                        // 54
+    // Sit-line labels live in the gutter right of the LUFS bar. TRGT
+    // (4 letters) fits in kTrgtSpaceW; VBIAS (5) borrows the AGC
+    // column's empty left padding so it doesn't ellipsize to "VBI…".
+    constexpr int kSitLineLabelX = kLufsBarX + kLufsBarW + 4;
+    constexpr int kTrgtLabelW    = kTrgtSpaceW - 4;
+    constexpr int kVbiasLabelW   = kTrgtSpaceW + (kThinColW - kThinBarW) / 2 - 5;
 
-    constexpr int kAgcColX      = kLufsBarX + kLufsBarW + kTrgtSpaceW;            // 142
+    constexpr int kAgcColX      = kLufsBarX + kLufsBarW + kTrgtSpaceW;            // 150
     constexpr int kDBiasColX    = kAgcColX + kThinColW + kColGap;                 // 180
     constexpr int kLimColX      = kDBiasColX + kThinColW + kColGap;               // 218
     constexpr int kPeakColX     = kLimColX + kThinColW + kColGap;                 // 256
@@ -911,27 +917,26 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     // Hover tooltips. Plain-English one-liners — enough to orient a
     // first-time user without making them open the docs page.
     inTrimKnob    .setTooltip (juce::String (juce::CharPointer_UTF8 (
-                               "Input Trim — static gain at the front of the chain. "
-                               "Sets how hot the source hits the AGC. Aim the ring's "
-                               "fill at the coral zone while music plays, the sage "
-                               "zone while a person is out front.")));
+                               "Input Trim — static gain at the front of the chain that "
+                               "sets how hot the source hits the leveler. Adjust trim "
+                               "to have music content hit the coral zone and voice "
+                               "content hit the teal zone.")));
     targetKnob    .setTooltip (juce::String (juce::CharPointer_UTF8 (
-                               "Target LUFS — the loudness the AGC drives toward. "
-                               "−14 LUFS is a common streaming target. Drag the TRGT "
-                               "line on the meter for a faster set.")));
+                               "Target LUFS — the loudness the automatic gain control "
+                               "drives toward. −14 LUFS is a common streaming target. "
+                               "You can also drag the TRGT dotted line on the loudness "
+                               "meter to set this.")));
     dialogBiasKnob.setTooltip (juce::String (juce::CharPointer_UTF8 (
                                "Voice Bias — when a person is out front (talking or "
                                "singing solo), lowers the effective LUFS target by "
-                               "up to the knob value in LU (0–10) so they sit even "
-                               "with each other and don't punch over the bed. "
-                               "Set it to 0 for voice-only streams.")));
+                               "up to the knob value in LU (0–10) so the perceived "
+                               "loudness matches full, musical content.")));
 
     bypassButton  .setTooltip (juce::String (juce::CharPointer_UTF8 (
                                "Bypass — passes audio through untouched.")));
     showModeButton.setTooltip (juce::String (juce::CharPointer_UTF8 (
                                "Show-mode Lock — locks every interactive control so a "
-                               "tester or operator can't bump a setting mid-show. "
-                               "Mouse only: OSC / Companion still works while locked.")));
+                               "tester or operator can't bump a setting mid-show.")));
     learnButton   .setTooltip (juce::String (juce::CharPointer_UTF8 (
                                "Learn — listens for 10 seconds and sets Input Trim so "
                                "your program lands in the AGC's working range. Run it "
@@ -940,8 +945,11 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     contentModeButton.setTooltip (juce::String (juce::CharPointer_UTF8 (
                                "Content mode — click to cycle Mixed / Voice / Music. "
                                "Mixed: voice + music (Voice Bias live). Voice: "
-                               "voice-only. Music: music-only. Bias is pinned off "
-                               "outside Mixed.")));
+                               "voice-only, moves voice to loudness target. Music: "
+                               "music-only. Bias is pinned off outside Mixed.")));
+    // Floor has no knob. Hover copy lives in getTooltip() so it only
+    // appears on the existing FLOOR meter label — nothing extra to
+    // discover on the AGC panel.
 
     addAndMakeVisible (bypassButton);
 
@@ -1454,7 +1462,7 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
             g.setColour (kCol_brandCoral);
             g.setFont (lf);
             g.drawText ("TRGT",
-                        juce::Rectangle<int> (kLufsBarX + kLufsBarW + 4, (int) ty - 8, kTrgtSpaceW - 4, 16),
+                        juce::Rectangle<int> (kSitLineLabelX, (int) ty - 8, kTrgtLabelW, 16),
                         juce::Justification::centredLeft);
         }
 
@@ -1482,13 +1490,12 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
                                                   lufsBar.getRight() + 2.0f, vy),
                               dashes, 2, 1.5f);
 
-            auto lf = sansFont (11.5f, true);
-            lf.setExtraKerningFactor (0.06f);
+            auto lf = sansFont (12.0f, true);
             g.setColour (kCol_brandSage.withAlpha (speechFadeNorm));
             g.setFont (lf);
-            g.drawText ("VBIAS",
-                        juce::Rectangle<int> (kLufsBarX + kLufsBarW + 4, (int) vy - 8, kTrgtSpaceW - 4, 16),
-                        juce::Justification::centredLeft);
+            g.drawFittedText ("VBIAS",
+                              juce::Rectangle<int> (kSitLineLabelX, (int) vy - 8, kVbiasLabelW, 16),
+                              juce::Justification::centredLeft, 1);
         }
     }
 
@@ -2505,6 +2512,20 @@ void LivestreamLevelerEditor::confirmAndDeactivate()
         });
 }
 
+juce::String LivestreamLevelerEditor::getTooltip()
+{
+    // Painted markers aren't child components, so JUCE asks the editor.
+    // Only the FLOOR label answers — empty everywhere else so the
+    // window chrome doesn't grow a tooltip.
+    const auto pos = getMouseXYRelative().toFloat();
+    if (floorMarkerHitArea (lufsToY (currentFloorLufs)).contains (pos))
+        return juce::String (juce::CharPointer_UTF8 (
+            "Floor — below this line the automatic gain control stops "
+            "adjusting levels, so room noise and dead air don't get "
+            "boosted. Drag the label to move it above your show's noise floor."));
+    return {};
+}
+
 void LivestreamLevelerEditor::mouseMove (const juce::MouseEvent& e)
 {
     // Paid license tag stays clickable even when show-mode is locked —
@@ -2784,7 +2805,7 @@ void LivestreamLevelerEditor::timerCallback()
             {
                 learnInputEnergySum += std::pow (10.0, (double) li / 10.0);
                 // Aim at the bias ASYMPTOTE, not the live bias: the live
-                // value trails speech onset by the 1.5 s section latch plus
+                // value trails speech onset by the 2.5 s section latch plus
                 // the ~1.3 s attack, so a spoken window averaged against it
                 // calibrates most of the way to TRGT. The asymptote follows
                 // voice confidence instantly; the 10 s mean supplies the

@@ -1,0 +1,232 @@
+# UI copy
+
+Edit the **Current** lines. Leave the IDs alone. When you're done, say apply and I'll put them in the plugin.
+
+Hover delay is 600 ms. Floor is hover-only on the existing sage **FLOOR** label — there is no Floor knob, and there won't be.
+
+---
+
+## Hover tooltips (wired)
+
+### Input Trim
+
+`inTrimKnob`
+
+Current:
+
+> Input Trim — static gain at the front of the chain that sets how hot the source hits the leveler. Adjust trim to have music content hit the coral zone and voice content hit the teal zone.
+
+### Target LUFS
+
+`targetKnob`
+
+Current:
+
+> Target LUFS — the loudness the automatic gain control drives toward. −14 LUFS is a common streaming target. You can also drag the TRGT dotted line on the loudness meter to set this.
+
+
+
+### Voice Bias
+
+`dialogBiasKnob` (param id `voiceBias`)
+
+Current:
+
+> Voice Bias — when a person is out front (talking or singing solo), lowers the effective LUFS target by up to the knob value in LU (0–10) so the perceived loudness matches full, musical content.
+
+
+
+### Floor
+
+`FLOOR` label on the LUFS meter (no knob)
+
+Current:
+
+> Floor — below this line the automatic gain control stops adjusting levels, so room noise and dead air don't get boosted. Drag the label to move it above your show's noise floor.
+
+
+
+### Bypass
+
+`bypassButton`
+
+Current:
+
+> Bypass — passes audio through untouched.
+
+
+
+### Show-mode Lock
+
+`showModeButton`
+
+Current:
+
+> Show-mode Lock — locks every interactive control so a operator can't bump a setting mid-show.
+
+
+
+### Learn
+
+`learnButton`
+
+Current:
+
+> Learn — listens for 10 seconds and sets Input Trim so your program lands in the AGC's working range. Run it on real material (music or a person out front) and keep hands off the trim knob. Click again to cancel.
+
+
+
+### Content mode
+
+`contentModeButton`
+
+Current:
+
+> Content mode — click to cycle Mixed / Voice / Music. Mixed: voice + music (Voice Bias live). Voice: voice-only, moves voice to loudness target. Music: music-only. Bias is pinned off outside Mixed.
+
+
+
+### Activate
+
+`activatePillBtn` (trial only)
+
+Current:
+
+> Activate your license
+
+---
+
+
+
+## Hover tooltips (not wired yet)
+
+Write copy here if you want hover on these. They're painted, not knobs, so they work the same way Floor does.
+
+### TRGT
+
+Coral sit-line / drag handle on the LUFS bar.
+
+Current: *(none)*
+
+### VBIAS sit-line
+
+Dashed sage line on the LUFS bar (the live effective target).
+
+Current: *(none)*
+
+### SHORT TERM
+
+Left hero number (3 s loudness, same as the OUT half of the bar).
+
+Current: *(none)*
+
+### INTEGRATED
+
+Right hero number. Click resets the measurement.
+
+Current: *(none)*
+
+### AGC / VBIAS / LIM / PEAK columns
+
+The four thin meters.
+
+Current: *(none)*
+
+### CEILING
+
+`CEILING −1.0 dBTP` on the Gain Activity banner. Click opens the menu.
+
+Current: *(none)*
+
+---
+
+
+
+## On-screen labels
+
+
+
+### Header
+
+
+| ID              | Current                 |
+| --------------- | ----------------------- |
+| Product name    | Livestream Leveler      |
+| Version         | v{version}              |
+| Licensed tag    | LICENSED / {NAME}       |
+| Trial tag       | TRIAL · {N} DAYS LEFT   |
+| Seat tag        | … · {n} OF {m} MACHINES |
+| Over-limit      | … · OVER LIMIT          |
+| Deactivating    | … · DEACTIVATING        |
+| Bypass off / on | Bypass / BYPASSED       |
+| Lock off / on   | Lock / LOCKED           |
+
+
+
+
+### Meters panel
+
+
+| ID              | Current                  |
+| --------------- | ------------------------ |
+| Banner          | METERS                   |
+| Bar heading     | LUFS                     |
+| Bar halves      | IN / OUT                 |
+| Sit-lines       | TRGT / VBIAS / FLOOR     |
+| Columns         | AGC / VBIAS / LIM / PEAK |
+| Hero left       | SHORT TERM               |
+| Hero right      | INTEGRATED               |
+| Silence readout | -inf                     |
+
+
+
+
+### AGC panel
+
+
+| ID              | Current                               |
+| --------------- | ------------------------------------- |
+| Banner          | AUTOMATIC GAIN CONTROL                |
+| Knob labels     | Input Trim / Target LUFS / Voice Bias |
+| Learn idle      | Learn                                 |
+| Learn listening | Learn 10s / Learn {n}s                |
+| Learn result    | Set +{n} / Set {n}                    |
+| Learn abort     | No Signal                             |
+| Content pill    | Mixed / Voice / Music                 |
+| Trim off-scale  | LOW / HOT                             |
+| Trial pill      | ACTIVATE                              |
+
+
+
+
+### Gain Activity panel
+
+
+| ID           | Current          |
+| ------------ | ---------------- |
+| Banner       | GAIN ACTIVITY    |
+| Ceiling      | CEILING {n} dBTP |
+| Lane 1       | AGC + COMP       |
+| Lane 2       | LIMITER          |
+| Lane 1 scale | BOOST / CUT      |
+| Lane 2 scale | 0 / -12          |
+
+
+---
+
+
+
+## Host-visible names (Gig Performer / DAW)
+
+These are the five mapped parameters. Floor shows up here even though the plugin has no Floor knob.
+
+
+| Param id    | Current name |
+| ----------- | ------------ |
+| `inTrim`    | Input Trim   |
+| `target`    | Target LUFS  |
+| `floor`     | Floor        |
+| `voiceBias` | Voice Bias   |
+| `truePeak`  | Ceiling      |
+
+

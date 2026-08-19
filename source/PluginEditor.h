@@ -10,6 +10,7 @@
 class StandaloneDeviceLock;
 
 class LivestreamLevelerEditor final : public juce::AudioProcessorEditor,
+                                   public juce::SettableTooltipClient,
                                    private juce::Timer
 {
 public:
@@ -22,6 +23,7 @@ public:
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp   (const juce::MouseEvent&) override;
+    juce::String getTooltip() override;
 
 private:
     void timerCallback() override;
