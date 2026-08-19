@@ -9,6 +9,7 @@
 #include <juce_core/juce_core.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace mkc::dsp
@@ -277,6 +278,13 @@ public:
         harmGateCoef   = timeCoef (sampleRate, 0.4);
         transBoostWindowSamps = (int) (sampleRate * 1.0);
 
+        // Gap-depth veto (v1.0.4): envFast is sampled on a ~1 ms grid into a
+        // 1.5 s history; gapDepth = 1 − min/max over that window, smoothed
+        // ~1 s at the grid rate. The window length in GRID slots is sample-
+        // rate independent (kGapHistLen); only the decimation stride scales.
+        gapBlockSamples = std::max (1, (int) std::lround (sampleRate * 0.001));
+        gapAvgCoef      = timeCoef (1000.0, 1.0);
+
         reset();
         updateBallistics();
         updateHold();
@@ -362,6 +370,13 @@ public:
         harmGate     = 0.0f;
         extFlatness  = 1.0f;
         extContrast  = 1.0f;
+        gapSampleCount = 0;
+        gapHistWrite   = 0;
+        gapHistFill    = 0;
+        // gapDepth starts at 0 ("no gaps seen"). Harmless at cold start:
+        // musicCtx is also 0, so the veto has zero weight until real music
+        // context accumulates, by which time the 1.5 s window is long full.
+        gapDepthAvg    = 0.0f;
         diagnostics  = Diagnostics {};
         updateDiagnostics (0.0f);
     }
@@ -1081,7 +1096,25 @@ private:
         const float harmTarget = std::max (flatGate, crestGate * contrastGate);
         harmGate = smoothToward (harmGate, harmGateCoef, harmTarget);
 
-        const float rawScore = modNorm * musicGate * centerWeight * harmGate;
+        // Gap-depth veto (v1.0.4): after recent music, require speech-like
+        // envelope valleys before dialog evidence counts. Post-song a
+        // cappella singing passes mod/speechFrac/center (it IS a solo,
+        // centered, syllabically-modulated voice) but held vowels + room
+        // tail keep the envelope floor up: gapDepth ≈ 0.79 on the Aug 15
+        // a cappella verse vs ≈ 0.97 on the scripture/sermon that follows,
+        // with every measured plain-speech window ≥ 0.93. Scaled by
+        // musicCtx so ordinary dialog (no recent music) is untouched.
+        // Bench (analysis/dialog_detector_gapatt.py): a cappella false
+        // engages 6 → 0–1 (bias 1.9 → ≤0.15 LU); sermon entry +0.19 s;
+        // TMM walk-on +0.04 s; full-capture section diff < 1% on both
+        // TMM and Mosaic.
+        constexpr float gapDepthLow  = 0.82f;
+        constexpr float gapDepthHigh = 0.92f;
+        const float gapOpen = normalise01 (gapDepthAvg, gapDepthLow, gapDepthHigh);
+        const float gapCtxW = normalise01 (musicCtx, 0.15f, 0.35f);
+        const float gapGate = 1.0f - gapCtxW * (1.0f - gapOpen);
+
+        const float rawScore = modNorm * musicGate * centerWeight * harmGate * gapGate;
 
         // Applause / broadband-noise detector. Applause crashes the
         // score because it has low speechFrac (broadband, not speech-
@@ -1393,6 +1426,34 @@ private:
         const float modIndex = modRms / std::max (modSlowEnv, 1.0e-9f);
         modAvg = smoothToward (modAvg, modAvgCoef, modIndex);
 
+        // Gap depth (v1.0.4): trailing 1.5 s valley/peak of envFast on a
+        // ~1 ms grid. Speech articulation leaves near-silent inter-syllable
+        // valleys (gapDepth → 1); held sung vowels, room tail, and beds keep
+        // the envelope floor up (gapDepth → 0). Feeds the gap-depth veto in
+        // updateDialogScoreState. The TRUE sliding-window min/max is load-
+        // bearing: decay-tracker approximations were bench-tested and
+        // collapse the speech/sung separation (sermon slid into the veto
+        // range). Cost: 2×1500 comparisons per ms, ~60 compares per sample.
+        // Runs every sample, independent of the gate, like hfPeakEnv, so
+        // the reading is warm when the score path unfreezes.
+        if (++gapSampleCount >= gapBlockSamples)
+        {
+            gapSampleCount = 0;
+            gapHist[(size_t) gapHistWrite] = envFast;
+            gapHistWrite = (gapHistWrite + 1) % kGapHistLen;
+            if (gapHistFill < kGapHistLen) ++gapHistFill;
+            float gapMin = gapHist[0];
+            float gapMax = gapHist[0];
+            for (int i = 1; i < gapHistFill; ++i)
+            {
+                const float v = gapHist[(size_t) i];
+                gapMin = std::min (gapMin, v);
+                gapMax = std::max (gapMax, v);
+            }
+            const float gapInst = 1.0f - gapMin / std::max (gapMax, 1.0e-12f);
+            gapDepthAvg = smoothToward (gapDepthAvg, gapAvgCoef, gapInst);
+        }
+
         return { lufsFromMeanSquare (envMs), lufsFromMeanSquare (gateEnvMs) };
     }
 
@@ -1581,6 +1642,17 @@ private:
     float musicCtxOneMinusCoef {0};   // stores (1−coef); see smoothTowardOM
     float musicCtx     {0.0f};
     int   modAboveSamples {0};
+
+    // Gap-depth veto state (v1.0.4): 1.5 s of envFast on a ~1 ms grid.
+    // 1500 slots regardless of sample rate; gapBlockSamples is the stride.
+    static constexpr int kGapHistLen = 1500;
+    std::array<float, kGapHistLen> gapHist {};
+    int   gapBlockSamples {48};
+    int   gapSampleCount  {0};
+    int   gapHistWrite    {0};
+    int   gapHistFill     {0};
+    float gapAvgCoef      {0};
+    float gapDepthAvg     {0.0f};
     // Mod-cascade warmup (v0.9.1): blocks NEW modActive latching for ~1 s
     // after reset or after the gate reopens from ≥1 s of silence, while
     // the modulation detector's DC reference re-converges. See
