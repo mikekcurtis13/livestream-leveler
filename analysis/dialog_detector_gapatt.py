@@ -205,13 +205,13 @@ class Variant:
     # bed_present high; bed-absent shallow valleys = held sung vowels.
     gap_need_nobed: bool = True
     # How scoreEnv becomes bias while a section is held.
-    # linear — pre-1.0.4: bias = knob * scoreEnv (mid score → mid meter)
+    # linear — v1.0.4 and earlier: bias = knob * scoreEnv (mid score → mid meter)
     # square — bias = knob * scoreEnv^2
     # step   — Hermite smoothstep between bias_lo and bias_hi (0 below, 1 above).
-    #          Shipped C++ uses step 0.55/0.85 (section-engage → sure).
+    #          Shipped C++ uses step 0.50/0.60 (dark below unsure, full at sure).
     bias_map: str = "linear"
-    bias_lo: float = 0.55
-    bias_hi: float = 0.85
+    bias_lo: float = 0.50
+    bias_hi: float = 0.60
 
 
 VARIANTS = (

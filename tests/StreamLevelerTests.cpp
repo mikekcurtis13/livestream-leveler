@@ -2004,9 +2004,10 @@ namespace
 
     void testAgcDialogBiasIsDecisiveOnConfidentSpeech()
     {
-        // Bias is a smoothstep from section-engage (0.55) to 0.85, not a
-        // linear scoreEnv multiply. Confident speech still has to reach
-        // near the knob; a mid-score hang must not sit at half DBIAS.
+        // Bias is a 0.10-wide smoothstep around section-engage (0.50–0.60),
+        // not a linear scoreEnv multiply. Confident speech still has to
+        // reach near the knob; a parked mid-score hang must not sit at
+        // half DBIAS.
         mkc::dsp::AgcLoop agc;
         agc.prepare (kSampleRate, 2);
 
@@ -2025,9 +2026,14 @@ namespace
         }
 
         const auto d = agc.getDiagnostics();
-        CHECK_GT (d.voiceScore, 0.80f);
+        CHECK_GT (d.voiceScore, 0.90f);
         CHECK (d.dialogSectionActive);
-        CHECK_GT (d.dialogBiasDb, 0.80f * params.dialogBias);
+        // Isolated speechLike reads sparse, so v0.5 already shrinks DBIAS
+        // (more lift on intimate). The knee must not dim further on a
+        // score that is already ~1: bias should sit near that reduced
+        // knob, not at half-scale.
+        const float sparseScale = 1.0f - agc.getSparseness() * 0.55f;
+        CHECK_GT (d.dialogBiasDb, 0.65f * params.dialogBias * sparseScale);
     }
 
     void testAgcGateAndCollapseFreezeGainRide()

@@ -31,14 +31,17 @@ class AgcLoop
     // and floor. Sung vocal over pads often lives in the gap between these.
     static constexpr float kSectionGapVoiceActive = 0.30f;
     static constexpr float kDialogRideVoiceActive = 0.45f;
-    // Section entry / "sure enough to show DBIAS" live at the same score.
-    // Linear scoreEnv * DBIAS parked the meter at half-scale whenever the
-    // detector hovered in the 0.25–0.55 ambiguous band (whisper-like speech,
-    // inherited sections decaying over music). Smoothstep from engage to
-    // kBiasSureScore dims that mid band and still snaps to full when the
-    // score is actually high. Spoken/sermon scoreEnv sits at ~1, unchanged.
+    // Section entry. Keep > 0.5 so the centerWeight floor cannot latch a
+    // section on wide-stereo voice by itself (see updateDialogScoreState).
     static constexpr float kSectionEngageScore = 0.55f;
-    static constexpr float kBiasSureScore = 0.85f;
+    // Bias amount is a 0.10-wide smoothstep around engage, not a linear
+    // scoreEnv multiply. Linear parked the meter at half-scale whenever
+    // score sat in the 0.25–0.55 ambiguous band (inherited music tails,
+    // 27:52-style holds). Below kBiasUnsureScore the meter stays dark;
+    // at/above kBiasSureScore it is full DBIAS. Spoken/sermon scoreEnv
+    // already sits well above 0.60, so they snap on rather than hang.
+    static constexpr float kBiasUnsureScore = 0.50f;
+    static constexpr float kBiasSureScore = 0.60f;
 
     static float finiteOr (float value, float fallback) noexcept
     {
@@ -639,7 +642,7 @@ private:
             params.dialogBias * (1.0f - sparseness * 0.55f),
             0.0f);
         const float sectionBiasGate = dialogSectionActive ? 1.0f : 0.0f;
-        const float biasConf = smoothstep01 (scoreEnv, kSectionEngageScore, kBiasSureScore);
+        const float biasConf = smoothstep01 (scoreEnv, kBiasUnsureScore, kBiasSureScore);
         const float biasTargetDb = effDialogBias * biasConf * sectionBiasGate;
 
         // Bias asymptote — where lastBiasDb settles if the content keeps
