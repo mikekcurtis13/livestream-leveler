@@ -76,7 +76,6 @@ namespace
     constexpr int kKnobPanelBodyH  = 196;
     constexpr int kPanelGap        = 12;
     constexpr int kActivityBannerY = kKnobAreaY + kHeaderBarH + kKnobPanelBodyH + kPanelGap;   // 310
-    constexpr int kActivityBodyY   = kActivityBannerY + kHeaderBarH;                           // 338
     // Show Mode reuses the knob-panel band for a status strip so the
     // Gain Activity graph can grow without calling setSize() (hosts
     // such as Waves SuperRack Performer are unstable when a hosted
@@ -2554,9 +2553,12 @@ void LivestreamLevelerEditor::applyShowModeLock()
     // Setup controls vanish in Show Mode — the right column is a
     // monitor, not a mixer. Bypass stays visible (and locked) so a
     // BYPASSED feed is still obvious from the header.
-    for (auto* c : { (juce::Component*) &inTrimKnob, &targetKnob, &dialogBiasKnob,
-                     &inTrimLbl, &targetLbl, &dialogBiasLbl,
-                     &learnButton, &contentModeButton })
+    juce::Component* hide[] = {
+        &inTrimKnob, &targetKnob, &dialogBiasKnob,
+        &inTrimLbl, &targetLbl, &dialogBiasLbl,
+        &learnButton, &contentModeButton
+    };
+    for (auto* c : hide)
         c->setVisible (! locked);
 
     auto guard = [locked] (juce::Component& c, bool enabled)
