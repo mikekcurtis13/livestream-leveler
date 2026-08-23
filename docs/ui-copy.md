@@ -56,13 +56,13 @@ Current:
 
 
 
-### Show Mode
+### Show
 
 `showModeButton`
 
 Current:
 
-> Show Mode — locks every control so a bump can't change the feed, and replaces the knobs with a live monitor of the chain. Loudness stays on the left meters.
+> Show — locks every interactive control so an operator can't bump a setting mid-show.
 
 
 
@@ -159,7 +159,7 @@ Current: *(none)*
 | Over-limit      | … · OVER LIMIT          |
 | Deactivating    | … · DEACTIVATING        |
 | Bypass off / on | Bypass / BYPASSED       |
-| Show Mode off / on | Show Mode / SHOW MODE |
+| Show off / on   | Show / SHOW             |
 
 
 
