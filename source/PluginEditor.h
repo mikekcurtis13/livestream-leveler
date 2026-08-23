@@ -67,16 +67,18 @@ private:
     // don't leak across DAWs that host multiple plugin editors at once.
     juce::TooltipWindow tooltipWindow { this, 600 };
 
-    // Show-mode lock — pill in the header that disables knob/button
-    // interaction while engaged so a tester or operator can't bump a
-    // setting mid-show. Editor-local state, not an APVTS parameter:
-    // it's a UI affordance (intercept mouse, dim controls) rather than
-    // a DSP parameter, and we don't want host-automation lanes for the
-    // lock itself. Resets on editor reopen — start each session
-    // unlocked, re-engage when the show goes live.
-    juce::ToggleButton showModeButton { "Lock" };
+    // Show Mode — QLab-style operator view. Engaged, the knobs and
+    // Learn / Content pills hide, every remaining control locks
+    // (including Floor / Target drag and Ceiling), and the right
+    // column becomes a larger monitor: IN/OUT heroes plus a taller
+    // Gain Activity graph. Editor-local, not an APVTS parameter —
+    // no host-automation lane for the mode itself. Resets on editor
+    // reopen: start each session in setup, engage when the show
+    // goes live.
+    juce::ToggleButton showModeButton { "Show Mode" };
     bool               showModeLocked { false };
     void applyShowModeLock();
+    void paintShowModeStrip (juce::Graphics&, juce::Rectangle<float> strip);
 
     // Content mode — single cycling pill under Voice Bias. APVTS
     // choice `contentMode` (default Mixed). Outside Mixed, Voice Bias
@@ -235,7 +237,7 @@ private:
 
     // TRGT / FLOOR marker drag on the LUFS bar. Target's handle sits
     // to the right of the bar; Floor's sits on the FLOOR label to the
-    // left. Show-mode lock disables both.
+    // left. Show Mode disables both.
     enum class Drag { None, Target, Floor };
     Drag  activeDrag {Drag::None};
     float dragOffsetY {0.0f};

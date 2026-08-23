@@ -10,6 +10,7 @@
 #include "TrialConfig.h"
 #include "TruePeakCeilings.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace
@@ -48,14 +49,13 @@ namespace
     constexpr int kHeaderH      = 64;
     constexpr int kPadX         = 22;
 
-    // Header right-stack pills (Bypass, Lock). Bypass keeps the wider
-    // kHeaderBtnW; Lock gets its own width — "LOCKED" is short enough
-    // to use a narrower pill, which keeps the show-mode affordance
-    // visually distinct from Bypass.
+    // Header right-stack pills (Bypass, Show Mode). Bypass keeps the
+    // wider kHeaderBtnW; Show Mode is wide enough for "SHOW MODE" so
+    // the engaged label doesn't ellipsize.
     constexpr int kHeaderBtnW    = 90;
     constexpr int kHeaderBtnH    = 34;
     constexpr int kHeaderBtnGap  = 10;
-    constexpr int kShowModeBtnW  = 70;
+    constexpr int kShowModeBtnW  = 118;
 
     constexpr int kMeterPanelX  = 14;
     constexpr int kMeterPanelY  = 74;
@@ -77,6 +77,11 @@ namespace
     constexpr int kPanelGap        = 12;
     constexpr int kActivityBannerY = kKnobAreaY + kHeaderBarH + kKnobPanelBodyH + kPanelGap;   // 310
     constexpr int kActivityBodyY   = kActivityBannerY + kHeaderBarH;                           // 338
+    // Show Mode reuses the knob-panel band for a status strip so the
+    // Gain Activity graph can grow without calling setSize() (hosts
+    // such as Waves SuperRack Performer are unstable when a hosted
+    // editor resizes at runtime).
+    constexpr int kShowModeStatusH = 112;
 
     constexpr int kBarH         = 300;
     constexpr int kBarTopOffset = 76;     // panel top → banner (28) + col label (15) + readout (16) + gaps
@@ -205,6 +210,58 @@ namespace
     {
         const auto box = heroBoxBounds();
         return box.withLeft (box.getCentreX());   // INTEGRATED lives in the right half
+    }
+
+    // Gain Activity geometry — setup view parks the graph under the
+    // three knobs; Show Mode claims that band for a status strip and
+    // stretches both lanes into the freed height. Lane proportion
+    // matches the shipped 116 : 50 split (~70 / 30 of graph pixels).
+    struct ActivityGeom
+    {
+        int   bannerY     { 0 };
+        int   bodyY       { 0 };
+        int   bodyBottom  { 0 };
+        int   bodyH       { 0 };
+        int   statusH     { 0 };
+        float lane1CapY   { 0.0f };
+        float lane1Top    { 0.0f };
+        float lane1H      { 0.0f };
+        float lane2CapY   { 0.0f };
+        float lane2Top    { 0.0f };
+        float lane2H      { 0.0f };
+    };
+
+    inline ActivityGeom makeActivityGeom (bool showMode)
+    {
+        ActivityGeom g;
+        g.bannerY    = showMode ? kKnobAreaY : kActivityBannerY;
+        g.bodyY      = g.bannerY + kHeaderBarH;
+        g.bodyBottom = kWinH - kKnobAreaB;
+        g.bodyH      = g.bodyBottom - g.bodyY;
+        g.statusH    = showMode ? kShowModeStatusH : 0;
+
+        const float lanesTop   = (float) g.bodyY + (float) g.statusH + 6.0f;
+        const float avail      = (float) g.bodyH - (float) g.statusH - 16.0f;
+        const float graphAvail = juce::jmax (80.0f, avail - 44.0f);
+        g.lane1H    = graphAvail * 0.68f;
+        g.lane2H    = graphAvail * 0.32f;
+        g.lane1CapY = lanesTop;
+        g.lane1Top  = lanesTop + 14.0f;
+        g.lane2CapY = g.lane1Top + g.lane1H + 16.0f;
+        g.lane2Top  = g.lane2CapY + 14.0f;
+        return g;
+    }
+
+    inline juce::String formatLufsReadout (float lufs)
+    {
+        return lufs > -90.0f ? juce::String (lufs, 1) : juce::String ("-inf");
+    }
+
+    inline juce::String formatSignedDb (float db)
+    {
+        if (std::abs (db) < 0.05f)
+            return juce::String ("0.0");
+        return (db > 0.0f ? juce::String ("+") : juce::String()) + juce::String (db, 1);
     }
 
     // ── Gain Activity curve helpers ────────────────────────────────────────
@@ -842,7 +899,6 @@ namespace
 
             const auto raw = b.getButtonText();
             const auto label = (raw == "Bypass" && on) ? juce::String ("BYPASSED")
-                             : (raw == "Lock"   && on) ? juce::String ("LOCKED")
                              : raw.toUpperCase();
             g.drawText (label, bounds.toNearestInt(), juce::Justification::centred);
         }
@@ -935,8 +991,9 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     bypassButton  .setTooltip (juce::String (juce::CharPointer_UTF8 (
                                "Bypass — passes audio through untouched.")));
     showModeButton.setTooltip (juce::String (juce::CharPointer_UTF8 (
-                               "Show-mode Lock — locks every interactive control so a "
-                               "tester or operator can't bump a setting mid-show.")));
+                               "Show Mode — hides the knobs and locks every control so a "
+                               "bump can't change the feed mid-show. The right side becomes "
+                               "a larger monitor view of IN, OUT, and gain activity.")));
     learnButton   .setTooltip (juce::String (juce::CharPointer_UTF8 (
                                "Learn — listens for 10 seconds and sets Input Trim so "
                                "your program lands in the AGC's working range. Run it "
@@ -965,10 +1022,10 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     };
     addAndMakeVisible (learnButton);
 
-    // Show-mode lock — toggle pill that intercepts mouse on every
-    // interactive control while engaged. Teal so it reads as a different
-    // category from the coral Bypass pill. Same drawToggleButton path as
-    // Bypass (LookAndFeel handles the LOCK → LOCKED label swap).
+    // Show Mode — teal so it reads as a different category from the
+    // coral Bypass pill. Engaged: hide knobs, lock remaining controls,
+    // expand the Gain Activity monitor. LookAndFeel uppercases the
+    // "Show Mode" label; the filled pill is the engaged state.
     showModeButton.setColour (juce::TextButton::buttonOnColourId, kCol_brandTeal);
     showModeButton.onClick = [this]
     {
@@ -1236,7 +1293,7 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
         g.setColour (kCol_border);
         g.fillRect (juce::Rectangle<int> (0, kHeaderH, kWinW, 1));
 
-        // Logo (right of header, just left of the Lock / Bypass stack)
+        // Logo (right of header, just left of the Show Mode / Bypass stack)
         if (logoImage.isValid())
         {
             const float logoH = 39.33f;
@@ -1806,8 +1863,9 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
         drawHalf (rightHalf, "INTEGRATED", elapsed,        kCol_brandCoral, currentIntegratedLufs);
     }
 
-    // ── Right side: knob panel + Gain Activity panel ──────────────────────
+    // ── Right side: knob panel (setup) + Gain Activity panel ──────────────
     const int knobAreaW = kWinW - kKnobAreaX - kKnobAreaR;
+    const auto act = makeActivityGeom (showModeLocked);
 
     // Helper: draw a banner header bar with teal background, accent
     // stripe, and title text.
@@ -1835,12 +1893,14 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
     };
 
     // ── Automatic Gain Control panel (the three knobs) ───────────────────
-    // Clip-guarded like the header — static chrome, out of the 60 Hz
-    // loop. Knob repaints (their own bounds) still intersect this rect,
-    // so the body keeps painting beneath them.
-    if (g.clipRegionIntersects (juce::Rectangle<int> (kKnobAreaX, kKnobAreaY,
-                                                      knobAreaW,
-                                                      kHeaderBarH + kKnobPanelBodyH)))
+    // Hidden in Show Mode — that band becomes the Gain Activity status
+    // strip. Clip-guarded like the header so the 60 Hz meter tick
+    // doesn't redraw the chrome; knob repaints still intersect this
+    // rect and keep the body painting beneath them.
+    if (! showModeLocked
+        && g.clipRegionIntersects (juce::Rectangle<int> (kKnobAreaX, kKnobAreaY,
+                                                        knobAreaW,
+                                                        kHeaderBarH + kKnobPanelBodyH)))
     {
         const float left  = (float) kKnobAreaX;
         const float w     = (float) knobAreaW;
@@ -1872,8 +1932,8 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
     {
         const float left  = (float) kKnobAreaX;
         const float w     = (float) knobAreaW;
-        const float bodyT = (float) kActivityBodyY;
-        const float bodyB = (float) (kWinH - kKnobAreaB);
+        const float bodyT = (float) act.bodyY;
+        const float bodyB = (float) act.bodyBottom;
 
         const juce::Rectangle<float> body (left, bodyT, w, bodyB - bodyT);
         g.setColour (kCol_well);
@@ -1881,23 +1941,28 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
         g.setColour (kCol_brandCream.withAlpha (0.28f));
         g.drawRect (body, 1.5f);
 
-        drawBanner (juce::Rectangle<float> (left, (float) kActivityBannerY, w, (float) kHeaderBarH),
+        drawBanner (juce::Rectangle<float> (left, (float) act.bannerY, w, (float) kHeaderBarH),
                     "Gain Activity", kCol_brandSage);
 
-        // Limiter ceiling — click for the −1…−6 dBTP menu. Lives on
-        // the banner so it stays off the three-knob row.
+        // Limiter ceiling — click for the −1…−6 dBTP menu in setup.
+        // Show Mode locks it (mouseDown returns early) so a mid-show
+        // bump can't move the brickwall. Lives on the banner so it
+        // stays off the three-knob row.
         {
             auto f = sansFont (11.5f, true);
             f.setExtraKerningFactor (0.14f);
             g.setFont (f);
-            g.setColour (kCol_brandCream.withAlpha (0.70f));
+            g.setColour (kCol_brandCream.withAlpha (showModeLocked ? 0.50f : 0.70f));
             ceilingHitBounds = juce::Rectangle<int> ((int) left + knobAreaW - 154,
-                                                     kActivityBannerY,
+                                                     act.bannerY,
                                                      140, kHeaderBarH);
             g.drawText ("CEILING " + juce::String (currentTruePeakDb, 1) + " dBTP",
                         ceilingHitBounds,
                         juce::Justification::centredRight);
         }
+
+        if (showModeLocked && act.statusH > 0)
+            paintShowModeStrip (g, juce::Rectangle<float> (left, bodyT, w, (float) act.statusH));
 
         constexpr float kSparkInsetX = 24.0f;
         const float sLeft  = left + kSparkInsetX;
@@ -1918,10 +1983,10 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
             constexpr float kMaxBoostDb = 15.0f;   // ar*1.5 at ar=10
             constexpr float kMaxCutDb   = 24.0f;   // ar*2.4 at ar=10
 
-            drawLaneCaption ("AGC + COMP", bodyT + 6.0f);
+            drawLaneCaption ("AGC + COMP", act.lane1CapY);
 
-            const float sTop  = bodyT + 22.0f;
-            const float sH    = 116.0f;
+            const float sTop  = act.lane1Top;
+            const float sH    = act.lane1H;
             const float sMid  = sTop + sH * 0.5f;
             const float sHalf = sH * 0.5f;
 
@@ -2062,10 +2127,10 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
         {
             constexpr float kLaneCeilingDb = 12.0f;   // matches the LIM column scale
 
-            drawLaneCaption ("LIMITER", bodyT + 146.0f);
+            drawLaneCaption ("LIMITER", act.lane2CapY);
 
-            const float lTop = bodyT + 162.0f;
-            const float lH   = 50.0f;
+            const float lTop = act.lane2Top;
+            const float lH   = act.lane2H;
 
             // Zero line across the top; end caps frame the lane so an
             // empty stretch reads as "the meter, currently flat".
@@ -2126,6 +2191,187 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
         }
     }
 
+}
+
+void LivestreamLevelerEditor::paintShowModeStrip (juce::Graphics& g, juce::Rectangle<float> strip)
+{
+    // Show Mode monitor row — large IN / OUT / AGC heroes plus a
+    // read-only chip strip of the setpoints the knobs used to hold.
+    // Nothing here is interactive; the point is "what's going on"
+    // from across the room.
+    const float padX = 16.0f;
+    const float padT = 10.0f;
+    const float heroH = 70.0f;
+    const float gap   = 8.0f;
+    const float cardW = (strip.getWidth() - 2.0f * padX - 2.0f * gap) / 3.0f;
+
+    auto drawHero = [&] (juce::Rectangle<float> card,
+                         const juce::String& caption,
+                         const juce::String& value,
+                         juce::Colour accent,
+                         juce::Colour fillCol,
+                         float barNorm,
+                         float targetNorm,
+                         float dbiasNorm,
+                         bool  drawDbias,
+                         bool  bipolar = false)
+    {
+        g.setColour (kCol_deepBlack);
+        g.fillRoundedRectangle (card, 4.0f);
+        g.setColour (kCol_brandCream.withAlpha (0.16f));
+        g.drawRoundedRectangle (card, 4.0f, 1.0f);
+
+        g.setColour (accent);
+        g.fillRect (juce::Rectangle<float> (card.getX() + 8.0f, card.getY() + 10.0f,
+                                            3.0f, card.getHeight() - 20.0f));
+
+        auto capF = sansFont (11.0f, true);
+        capF.setExtraKerningFactor (0.14f);
+        g.setFont (capF);
+        g.setColour (kCol_brandCream.withAlpha (0.88f));
+        g.drawText (caption,
+                    juce::Rectangle<int> ((int) card.getX() + 16, (int) card.getY() + 6,
+                                          (int) card.getWidth() - 24, 14),
+                    juce::Justification::centredLeft);
+
+        g.setFont (monoFont (26.0f));
+        g.setColour (kCol_brandCream);
+        g.drawText (value,
+                    juce::Rectangle<int> ((int) card.getX() + 12, (int) card.getY() + 20,
+                                          (int) card.getWidth() - 20, 28),
+                    juce::Justification::centredLeft);
+
+        const auto bar = juce::Rectangle<float> (card.getX() + 16.0f,
+                                                 card.getBottom() - 14.0f,
+                                                 card.getWidth() - 28.0f,
+                                                 6.0f);
+        g.setColour (kCol_nearBlack);
+        g.fillRoundedRectangle (bar, 2.0f);
+
+        {
+            juce::Graphics::ScopedSaveState s (g);
+            juce::Path clip;
+            clip.addRoundedRectangle (bar, 2.0f);
+            g.reduceClipRegion (clip);
+            g.setColour (fillCol);
+            if (bipolar)
+            {
+                const float mid = bar.getX() + bar.getWidth() * 0.5f;
+                const float end = bar.getX() + bar.getWidth() * juce::jlimit (0.0f, 1.0f, barNorm);
+                g.fillRect (juce::Rectangle<float> (std::min (mid, end), bar.getY(),
+                                                    std::abs (end - mid), bar.getHeight()));
+            }
+            else
+            {
+                g.fillRect (bar.withWidth (bar.getWidth() * juce::jlimit (0.0f, 1.0f, barNorm)));
+            }
+
+            const float tx = bar.getX() + bar.getWidth() * juce::jlimit (0.0f, 1.0f, targetNorm);
+            g.setColour (kCol_brandCoral);
+            g.fillRect (juce::Rectangle<float> (tx - 0.75f, bar.getY() - 1.0f, 1.5f, bar.getHeight() + 2.0f));
+
+            if (drawDbias)
+            {
+                const float dx = bar.getX() + bar.getWidth() * juce::jlimit (0.0f, 1.0f, dbiasNorm);
+                g.setColour (kCol_brandSage);
+                g.fillRect (juce::Rectangle<float> (dx - 0.75f, bar.getY() - 1.0f, 1.5f, bar.getHeight() + 2.0f));
+            }
+        }
+
+        g.setColour (kCol_border);
+        g.drawRoundedRectangle (bar, 2.0f, 1.0f);
+    };
+
+    constexpr float kBarLo = -48.0f;
+    constexpr float kBarHi = 0.0f;
+    auto lufsNorm = [] (float lufs) -> float
+    {
+        return juce::jlimit (0.0f, 1.0f, (juce::jlimit (kBarLo, kBarHi, lufs) - kBarLo) / (kBarHi - kBarLo));
+    };
+
+    const float targetN = lufsNorm (currentTargetLufs);
+    const float dbiasN  = lufsNorm (currentTargetLufs - currentDialogBiasLu);
+    const bool  showDbiasTick = (lastContentMode == 0 && currentDialogBiasLu > 0.25f);
+
+    const float inX  = strip.getX() + padX;
+    const float outX = inX + cardW + gap;
+    const float agcX = outX + cardW + gap;
+    const float heroY = strip.getY() + padT;
+
+    drawHero ({ inX,  heroY, cardW, heroH },
+              "IN", formatLufsReadout (currentInputLufs),
+              kCol_brandTan, kCol_brandTan.withAlpha (0.85f),
+              lufsNorm (currentInputLufs), targetN, dbiasN, showDbiasTick);
+
+    drawHero ({ outX, heroY, cardW, heroH },
+              "OUT", formatLufsReadout (currentLufs),
+              kCol_brandSage, kCol_brandSage.withAlpha (0.85f),
+              lufsNorm (currentLufs), targetN, dbiasN, showDbiasTick);
+
+    const float agcDb = readoutAgcDb;
+    const juce::Colour agcAccent = (agcDb >  0.15f) ? kCol_brandSage
+                                 : (agcDb < -0.15f) ? kCol_brandCoral
+                                                    : kCol_brandCream;
+    // AGC bar: 0.5 is unity. Boost fills right of center (sage), cut
+    // fills left (coral). Scale ±12 dB so typical show motion reads.
+    const float agcNorm = 0.5f + juce::jlimit (-0.5f, 0.5f, agcDb / 24.0f);
+    drawHero ({ agcX, heroY, cardW, heroH },
+              (agcDb > 0.15f) ? "AGC  BOOST" : (agcDb < -0.15f) ? "AGC  CUT" : "AGC",
+              formatSignedDb (agcDb) + " dB",
+              agcAccent, agcAccent.withAlpha (0.85f),
+              agcNorm, 0.5f, 0.0f, false, true);
+
+    // Read-only setpoint chips — the values the hidden knobs still hold.
+    const float chipY = heroY + heroH + 6.0f;
+    const float chipH = 20.0f;
+    const float chipGap = 6.0f;
+    const float chipsW = strip.getWidth() - 2.0f * padX;
+    constexpr int kNChips = 5;
+    const float chipW = (chipsW - chipGap * (float) (kNChips - 1)) / (float) kNChips;
+
+    static constexpr const char* kModeLabels[] { "MIXED", "VOICE", "MUSIC" };
+    const int modeIdx = juce::jlimit (0, 2, lastContentMode);
+
+    const juce::String chips[kNChips][2] = {
+        { "TARGET", formatLufsReadout (currentTargetLufs) },
+        { "FLOOR",  formatLufsReadout (currentFloorLufs) },
+        { "TRIM",   formatSignedDb ((float) inTrimKnob.getValue()) },
+        { "MODE",   juce::String (kModeLabels[modeIdx]) },
+        { "VBIAS",  (modeIdx == 0) ? formatSignedDb (currentDialogBiasLu) : juce::String ("OFF") },
+    };
+    const juce::Colour chipAccent[kNChips] = {
+        kCol_brandCoral, kCol_brandSage, kCol_brandTan,
+        kCol_brandCream, kCol_brandSage
+    };
+
+    for (int i = 0; i < kNChips; ++i)
+    {
+        const auto chip = juce::Rectangle<float> (strip.getX() + padX + (float) i * (chipW + chipGap),
+                                                  chipY, chipW, chipH);
+        g.setColour (kCol_deepBlack);
+        g.fillRoundedRectangle (chip, 3.0f);
+        g.setColour (kCol_brandCream.withAlpha (0.14f));
+        g.drawRoundedRectangle (chip, 3.0f, 1.0f);
+        g.setColour (chipAccent[i]);
+        g.fillRect (juce::Rectangle<float> (chip.getX() + 5.0f, chip.getY() + 4.0f,
+                                            2.0f, chip.getHeight() - 8.0f));
+
+        auto labF = sansFont (8.8f, true);
+        labF.setExtraKerningFactor (0.10f);
+        g.setFont (labF);
+        g.setColour (kCol_dimText);
+        g.drawText (chips[i][0],
+                    juce::Rectangle<int> ((int) chip.getX() + 10, (int) chip.getY(),
+                                          (int) chip.getWidth() - 16, (int) chip.getHeight()),
+                    juce::Justification::centredLeft);
+
+        g.setFont (monoFont (11.0f));
+        g.setColour (kCol_brandCream.withAlpha (0.90f));
+        g.drawText (chips[i][1],
+                    juce::Rectangle<int> ((int) chip.getX() + 10, (int) chip.getY(),
+                                          (int) chip.getWidth() - 16, (int) chip.getHeight()),
+                    juce::Justification::centredRight);
+    }
 }
 
 // Standalone I/O lock cover — painted by the child overlay component so it sits
@@ -2265,22 +2511,26 @@ void LivestreamLevelerEditor::resized()
     }
 
     // Header right-stack pills, laid out right-to-left:
-    //   Bypass — far right
-    //   Lock   — left of Bypass
+    //   Bypass    — far right
+    //   Show Mode — left of Bypass
     const int btnY    = (kHeaderH - kHeaderBtnH) / 2;
     const int bypassX = kWinW - kPadX - kHeaderBtnW;
-    const int lockX   = bypassX - kHeaderBtnGap - kShowModeBtnW;
+    const int showX   = bypassX - kHeaderBtnGap - kShowModeBtnW;
 
     bypassButton  .setBounds (bypassX, btnY, kHeaderBtnW,   kHeaderBtnH);
-    showModeButton.setBounds (lockX,   btnY, kShowModeBtnW, kHeaderBtnH);
+    showModeButton.setBounds (showX,   btnY, kShowModeBtnW, kHeaderBtnH);
 
-    // "Activate" pill, centred over the Dialog Bias knob column in the
-    // AGC banner. Banner top = kKnobAreaY, banner height = kHeaderBarH.
+    // "Activate" pill. Setup: centred over the Dialog Bias knob column
+    // in the AGC banner. Show Mode: same banner row, now the Gain
+    // Activity banner, parked left of the CEILING readout.
     constexpr int kPillW = 118;
     constexpr int kPillH = 24;
     const int biasCellCx = kKnobAreaX + 2 * cellW + cellW / 2;
-    const int pillX = biasCellCx - kPillW / 2;
-    const int pillY = kKnobAreaY + (kHeaderBarH - kPillH) / 2;
+    const int pillY = (showModeLocked ? makeActivityGeom (true).bannerY : kKnobAreaY)
+                    + (kHeaderBarH - kPillH) / 2;
+    const int pillX = showModeLocked
+        ? (kKnobAreaX + (knobAreaW / 2) - kPillW / 2)
+        : (biasCellCx - kPillW / 2);
     if (activatePillBtn != nullptr)
         activatePillBtn->setBounds (pillX, pillY, kPillW, kPillH);
 
@@ -2298,6 +2548,17 @@ void LivestreamLevelerEditor::applyShowModeLock()
     // pins it off for Voice Only / Music Only even when unlocked.
     const bool biasLive = (lastContentMode == 0);
 
+    if (locked && learnTicksLeft > 0)
+        abortLearn ("Learn");
+
+    // Setup controls vanish in Show Mode — the right column is a
+    // monitor, not a mixer. Bypass stays visible (and locked) so a
+    // BYPASSED feed is still obvious from the header.
+    for (auto* c : { (juce::Component*) &inTrimKnob, &targetKnob, &dialogBiasKnob,
+                     &inTrimLbl, &targetLbl, &dialogBiasLbl,
+                     &learnButton, &contentModeButton })
+        c->setVisible (! locked);
+
     auto guard = [locked] (juce::Component& c, bool enabled)
     {
         const bool clickable = enabled && ! locked;
@@ -2305,18 +2566,23 @@ void LivestreamLevelerEditor::applyShowModeLock()
         c.setAlpha (clickable ? 1.0f : 0.55f);
     };
 
-    guard (inTrimKnob,     true);
-    guard (targetKnob,     true);
-    guard (dialogBiasKnob, biasLive);
-    guard (dialogBiasLbl,  biasLive);
+    if (! locked)
+    {
+        guard (inTrimKnob,     true);
+        guard (targetKnob,     true);
+        guard (dialogBiasKnob, biasLive);
+        guard (dialogBiasLbl,  biasLive);
+        guard (learnButton,       true);
+        guard (contentModeButton, true);
+    }
 
-    guard (bypassButton,      true);
-    guard (learnButton,       true);   // a learn already running keeps ticking; lock only blocks start/cancel
-    guard (contentModeButton, true);
+    guard (bypassButton, true);
 
-    // showModeButton itself stays full-brightness and clickable so the
-    // lock can be released. The Target marker drag and the INTEGRATED
-    // reset on the LUFS hero are gated separately in mouseDown().
+    // showModeButton itself stays full-brightness and clickable so
+    // Show Mode can be released. Floor / Target drag, Ceiling, and
+    // the INTEGRATED reset are gated separately in mouseDown().
+    resized();
+    repaint();
 }
 
 void LivestreamLevelerEditor::setContentMode (int index)
@@ -2519,16 +2785,21 @@ juce::String LivestreamLevelerEditor::getTooltip()
     // window chrome doesn't grow a tooltip.
     const auto pos = getMouseXYRelative().toFloat();
     if (floorMarkerHitArea (lufsToY (currentFloorLufs)).contains (pos))
+    {
+        if (showModeLocked)
+            return juce::String (juce::CharPointer_UTF8 (
+                "Floor — locked in Show Mode. Leave Show Mode to move it."));
         return juce::String (juce::CharPointer_UTF8 (
             "Floor — below this line the automatic gain control stops "
             "adjusting levels, so room noise and dead air don't get "
             "boosted. Drag the label to move it above your show's noise floor."));
+    }
     return {};
 }
 
 void LivestreamLevelerEditor::mouseMove (const juce::MouseEvent& e)
 {
-    // Paid license tag stays clickable even when show-mode is locked —
+    // Paid license tag stays clickable even in Show Mode —
     // deactivate is confirm-gated and rare. Marker/INTEGRATED stay locked.
     if (isPaidLicenseActive()
         && ! proc.isDeactivationBusy()
@@ -2538,7 +2809,8 @@ void LivestreamLevelerEditor::mouseMove (const juce::MouseEvent& e)
         return;
     }
 
-    // While locked the markers aren't draggable, so don't hint that they are.
+    // In Show Mode the markers, Ceiling, and INTEGRATED reset aren't
+    // interactive, so don't hint that they are.
     if (showModeLocked)
     {
         setMouseCursor (juce::MouseCursor::NormalCursor);
@@ -2559,7 +2831,7 @@ void LivestreamLevelerEditor::mouseMove (const juce::MouseEvent& e)
 
 void LivestreamLevelerEditor::mouseDown (const juce::MouseEvent& e)
 {
-    // Deactivate is available while locked (confirm dialog is the gate).
+    // Deactivate is available in Show Mode (confirm dialog is the gate).
     if (isPaidLicenseActive()
         && ! proc.isDeactivationBusy()
         && licensedTagBounds().contains (e.getPosition()))
@@ -2578,9 +2850,9 @@ void LivestreamLevelerEditor::mouseDown (const juce::MouseEvent& e)
     if (activeDrag != Drag::None) return;
 
     // Click the INTEGRATED hero half to restart its measurement —
-    // gated by the show-mode lock above: losing the stream's
-    // integrated number mid-show is exactly the kind of bump the
-    // lock exists to prevent.
+    // gated by Show Mode above: losing the stream's integrated
+    // number mid-show is exactly the kind of bump the mode exists
+    // to prevent.
     if (integratedHalfBounds().contains (e.position))
     {
         proc.resetIntegratedLoudness();
@@ -3082,11 +3354,13 @@ void LivestreamLevelerEditor::timerCallback()
     currentFloorActive = ga;
 
     // Meter panel (columns + hero callout), then the Gain Activity
-    // banner + body (the banner's CEILING readout included). paint()'s
-    // clip guards keep the header and knob-panel chrome out of these.
+    // banner + body (the banner's CEILING readout included). In Show
+    // Mode that region starts at the knob-panel band. paint()'s clip
+    // guards keep the header and (setup-only) knob-panel chrome out.
+    const auto act = makeActivityGeom (showModeLocked);
     repaint (kMeterPanelX, kMeterPanelY,
              kMeterPanelW, kWinH - kMeterPanelY - kMeterPanelB);
-    repaint (kKnobAreaX, kActivityBannerY,
+    repaint (kKnobAreaX, act.bannerY,
              kWinW - kKnobAreaX - kKnobAreaR,
-             kWinH - kActivityBannerY - kKnobAreaB);
+             kWinH - act.bannerY - kKnobAreaB);
 }

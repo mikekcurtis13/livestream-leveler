@@ -27,7 +27,7 @@ While you mix FOH, Livestream Leveler helps you wrangle:
 - [Under the hood](#under-the-hood)
 - [Reading the meters](#reading-the-meters)
 - [Learn](#learn)
-- [Bypass & Show-mode Lock](#bypass--show-mode-lock)
+- [Bypass & Show Mode](#bypass--show-mode)
 - [Demo & activation](#demo--activation)
 - [Standalone notes](#standalone-notes)
 - [OSC / Bitfocus Companion](#osc--bitfocus-companion)
@@ -177,19 +177,19 @@ Learn is the fast path for the whole setup: insert, Learn on real program, confi
 
 ---
 
-## Bypass & Show-mode Lock
+## Bypass & Show Mode
 
 ### BYPASS
 
 Passes audio through untouched. The chain keeps running internally so the detectors stay warm, and the output is bit-perfect dry (latency-matched) — the crossfade on toggle won't pop.
 
-### LOCK (Show-mode Lock)
+### SHOW MODE
 
-Click to lock every interactive control — knobs, pills, Bypass, the TRGT drag on the meter. Engaged state shows a filled `LOCKED` pill; controls dim and stop responding to the mouse.
+Click **Show Mode** when the show goes live — same idea as QLab. The knobs, Learn, and Content Mode hide so there is nothing to bump. Floor, Target, Ceiling, Bypass, and the INTEGRATED reset lock. The right column becomes a larger monitor: IN / OUT / AGC heroes on top, and a taller Gain Activity graph underneath. A chip row still shows Target, Floor, Trim, content mode, and Voice Bias so you can read the setpoints without being able to change them.
 
-Use it during a live show to prevent accidental bumps. Click again to release. The lock is editor-local and resets when you reopen the plugin — start each session unlocked, re-engage when the show goes live.
+The filled `SHOW MODE` pill is the engaged state. Click it again to return to setup. Show Mode is editor-local and resets when you reopen the plugin — start each session in setup, engage when the feed is live.
 
-**Lock blocks mouse only.** OSC / Bitfocus Companion can still move knobs and Bypass while Lock is engaged — that's intentional so a Stream Deck stays usable with the UI locked.
+**Show Mode blocks the mouse only.** OSC / Bitfocus Companion can still move knobs and Bypass while Show Mode is engaged — that's intentional so a Stream Deck stays usable with the UI locked.
 
 ---
 
