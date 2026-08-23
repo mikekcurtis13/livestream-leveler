@@ -62,7 +62,7 @@ Current:
 
 Current:
 
-> Show Mode — hides the knobs and locks every control so a bump can't change the feed mid-show. The right side becomes a larger monitor view of IN, OUT, and gain activity.
+> Show Mode — locks every control so a bump can't change the feed, and replaces the knobs with a live monitor of what the chain is doing.
 
 
 

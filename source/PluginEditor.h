@@ -70,7 +70,8 @@ private:
     // Show Mode — QLab-style operator view. Engaged, the knobs and
     // Learn / Content pills hide, every remaining control locks
     // (including Floor / Target drag and Ceiling), and the right
-    // column becomes a larger monitor: IN/OUT heroes plus a taller
+    // column becomes a larger monitor: a live headline of what the
+    // chain is doing, IN/OUT/AGC heroes, activity chips, and a taller
     // Gain Activity graph. Editor-local, not an APVTS parameter —
     // no host-automation lane for the mode itself. Resets on editor
     // reopen: start each session in setup, engage when the show

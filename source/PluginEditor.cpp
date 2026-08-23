@@ -80,7 +80,7 @@ namespace
     // Gain Activity graph can grow without calling setSize() (hosts
     // such as Waves SuperRack Performer are unstable when a hosted
     // editor resizes at runtime).
-    constexpr int kShowModeStatusH = 112;
+    constexpr int kShowModeStatusH = 132;
 
     constexpr int kBarH         = 300;
     constexpr int kBarTopOffset = 76;     // panel top → banner (28) + col label (15) + readout (16) + gaps
@@ -2194,13 +2194,15 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
 
 void LivestreamLevelerEditor::paintShowModeStrip (juce::Graphics& g, juce::Rectangle<float> strip)
 {
-    // Show Mode monitor row — large IN / OUT / AGC heroes plus a
-    // read-only chip strip of the setpoints the knobs used to hold.
-    // Nothing here is interactive; the point is "what's going on"
-    // from across the room.
+    // Show Mode monitor — lock is the function; this strip is the
+    // reason to look. A one-line headline of what the chain is doing,
+    // large IN / OUT / AGC heroes, then live activity chips (voice,
+    // bias engagement, comp, limiter, floor). Setpoints stay on the
+    // left meters. Nothing here is interactive.
     const float padX = 16.0f;
-    const float padT = 10.0f;
-    const float heroH = 70.0f;
+    const float padT = 8.0f;
+    const float headH = 20.0f;
+    const float heroH = 68.0f;
     const float gap   = 8.0f;
     const float cardW = (strip.getWidth() - 2.0f * padX - 2.0f * gap) / 3.0f;
 
@@ -2292,22 +2294,106 @@ void LivestreamLevelerEditor::paintShowModeStrip (juce::Graphics& g, juce::Recta
     const float dbiasN  = lufsNorm (currentTargetLufs - currentDialogBiasLu);
     const bool  showDbiasTick = (lastContentMode == 0 && currentDialogBiasLu > 0.25f);
 
-    const float inX  = strip.getX() + padX;
-    const float outX = inX + cardW + gap;
-    const float agcX = outX + cardW + gap;
-    const float heroY = strip.getY() + padT;
+    const bool  haveProgram = currentInputLufs > -90.0f || currentLufs > -90.0f;
+    const float effTarget   = currentTargetLufs - dispBiasDb;
+    const float outDelta    = currentLufs - effTarget;
+    const float inDelta     = currentInputLufs - currentTargetLufs;
+    const float agcDb       = readoutAgcDb;
+    const float limDb       = readoutLimGr;
+    const bool  voiceNow    = speechFadeNorm > 0.35f && lastContentMode == 0;
+
+    juce::String headline;
+    juce::Colour headAccent = kCol_brandCream;
+    if (bypassButton.getToggleState())
+    {
+        headline   = "BYPASSED";
+        headAccent = kCol_brandCoral;
+    }
+    else if (! haveProgram)
+    {
+        headline   = "SILENCE";
+        headAccent = kCol_dimText;
+    }
+    else if (currentFloorActive)
+    {
+        headline   = "AT FLOOR  ·  NOT BOOSTING NOISE";
+        headAccent = kCol_floorActive;
+    }
+    else if (limDb > 0.4f)
+    {
+        headline   = "LIMITING  " + formatSignedDb (-limDb);
+        headAccent = kCol_brandCoral;
+    }
+    else if (agcDb > 0.25f)
+    {
+        headline   = "BOOSTING  " + formatSignedDb (agcDb);
+        headAccent = kCol_brandSage;
+    }
+    else if (agcDb < -0.25f)
+    {
+        headline   = "CUTTING  " + formatSignedDb (agcDb);
+        headAccent = kCol_brandCoral;
+    }
+    else
+    {
+        headline   = "HOLDING";
+        headAccent = kCol_brandCream;
+    }
+
+    if (haveProgram && ! bypassButton.getToggleState())
+    {
+        if (voiceNow)
+            headline += "  ·  VOICE";
+        if (currentLufs > -90.0f)
+        {
+            headline += "  ·  OUT ";
+            headline += (std::abs (outDelta) < 0.5f)
+                ? juce::String ("ON TARGET")
+                : formatSignedDb (outDelta);
+        }
+    }
+
+    const auto head = juce::Rectangle<float> (strip.getX() + padX, strip.getY() + padT,
+                                              strip.getWidth() - 2.0f * padX, headH);
+    g.setColour (kCol_deepBlack);
+    g.fillRoundedRectangle (head, 3.0f);
+    g.setColour (headAccent.withAlpha (0.22f));
+    g.drawRoundedRectangle (head, 3.0f, 1.0f);
+    g.setColour (headAccent);
+    g.fillRect (juce::Rectangle<float> (head.getX() + 6.0f, head.getY() + 4.0f,
+                                        2.0f, head.getHeight() - 8.0f));
+    auto headF = sansFont (11.5f, true);
+    headF.setExtraKerningFactor (0.12f);
+    g.setFont (headF);
+    g.setColour (headAccent.withAlpha (0.95f));
+    g.drawText (headline,
+                juce::Rectangle<int> ((int) head.getX() + 14, (int) head.getY(),
+                                      (int) head.getWidth() - 22, (int) head.getHeight()),
+                juce::Justification::centredLeft);
+
+    const float inX   = strip.getX() + padX;
+    const float outX  = inX + cardW + gap;
+    const float agcX  = outX + cardW + gap;
+    const float heroY = head.getBottom() + 6.0f;
+
+    const juce::String inCap = (! haveProgram || currentInputLufs <= -90.0f)
+        ? juce::String ("IN")
+        : juce::String ("IN  ") + formatSignedDb (inDelta);
+    const juce::String outCap = (! haveProgram || currentLufs <= -90.0f)
+        ? juce::String ("OUT")
+        : (std::abs (outDelta) < 0.5f ? juce::String ("OUT  ON TRGT")
+                                      : juce::String ("OUT  ") + formatSignedDb (outDelta));
 
     drawHero ({ inX,  heroY, cardW, heroH },
-              "IN", formatLufsReadout (currentInputLufs),
+              inCap, formatLufsReadout (currentInputLufs),
               kCol_brandTan, kCol_brandTan.withAlpha (0.85f),
               lufsNorm (currentInputLufs), targetN, dbiasN, showDbiasTick);
 
     drawHero ({ outX, heroY, cardW, heroH },
-              "OUT", formatLufsReadout (currentLufs),
+              outCap, formatLufsReadout (currentLufs),
               kCol_brandSage, kCol_brandSage.withAlpha (0.85f),
               lufsNorm (currentLufs), targetN, dbiasN, showDbiasTick);
 
-    const float agcDb = readoutAgcDb;
     const juce::Colour agcAccent = (agcDb >  0.15f) ? kCol_brandSage
                                  : (agcDb < -0.15f) ? kCol_brandCoral
                                                     : kCol_brandCream;
@@ -2320,7 +2406,9 @@ void LivestreamLevelerEditor::paintShowModeStrip (juce::Graphics& g, juce::Recta
               agcAccent, agcAccent.withAlpha (0.85f),
               agcNorm, 0.5f, 0.0f, false, true);
 
-    // Read-only setpoint chips — the values the hidden knobs still hold.
+    // Live activity chips — what the chain is doing, not the hidden
+    // knob values. Voice / bias engagement, the two cut stages, and
+    // whether the floor hold is parked on dead air.
     const float chipY = heroY + heroH + 6.0f;
     const float chipH = 20.0f;
     const float chipGap = 6.0f;
@@ -2328,19 +2416,36 @@ void LivestreamLevelerEditor::paintShowModeStrip (juce::Graphics& g, juce::Recta
     constexpr int kNChips = 5;
     const float chipW = (chipsW - chipGap * (float) (kNChips - 1)) / (float) kNChips;
 
-    static constexpr const char* kModeLabels[] { "MIXED", "VOICE", "MUSIC" };
     const int modeIdx = juce::jlimit (0, 2, lastContentMode);
+    juce::String voiceVal;
+    if (! haveProgram)
+        voiceVal = "IDLE";
+    else if (modeIdx == 1)
+        voiceVal = "VOICE";
+    else if (modeIdx == 2)
+        voiceVal = "MUSIC";
+    else
+        voiceVal = voiceNow ? juce::String ("VOICE") : juce::String ("MUSIC");
+
+    juce::String biasVal;
+    if (modeIdx != 0)
+        biasVal = "OFF";
+    else
+        biasVal = formatSignedDb (dispBiasDb) + " / " + formatSignedDb (currentDialogBiasLu);
 
     const juce::String chips[kNChips][2] = {
-        { "TARGET", formatLufsReadout (currentTargetLufs) },
-        { "FLOOR",  formatLufsReadout (currentFloorLufs) },
-        { "TRIM",   formatSignedDb ((float) inTrimKnob.getValue()) },
-        { "MODE",   juce::String (kModeLabels[modeIdx]) },
-        { "VBIAS",  (modeIdx == 0) ? formatSignedDb (currentDialogBiasLu) : juce::String ("OFF") },
+        { "DETECT", voiceVal },
+        { "VBIAS",  biasVal },
+        { "COMP",   formatSignedDb (-std::max (currentCompGr, 0.0f)) },
+        { "LIM",    (limDb > 0.05f) ? formatSignedDb (-limDb) : juce::String ("0.0") },
+        { "FLOOR",  currentFloorActive ? juce::String ("HOLD") : juce::String ("OPEN") },
     };
     const juce::Colour chipAccent[kNChips] = {
-        kCol_brandCoral, kCol_brandSage, kCol_brandTan,
-        kCol_brandCream, kCol_brandSage
+        voiceNow ? kCol_brandSage : kCol_brandTan,
+        (dispBiasDb > 0.35f) ? kCol_brandSage : kCol_dimText,
+        (currentCompGr > 0.15f) ? kCol_brandTan : kCol_dimText,
+        (limDb > 0.15f) ? kCol_brandCoral : kCol_dimText,
+        currentFloorActive ? kCol_floorActive : kCol_dimText
     };
 
     for (int i = 0; i < kNChips; ++i)
