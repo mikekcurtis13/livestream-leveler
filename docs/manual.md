@@ -185,7 +185,7 @@ Passes audio through untouched. The chain keeps running internally so the detect
 
 ### SHOW MODE
 
-Click **Show Mode** when the show goes live — same idea as QLab. The knobs, Learn, and Content Mode hide so there is nothing to bump. Floor, Target, Ceiling, Bypass, and the INTEGRATED reset lock. Loudness stays on the left meters. The right column is the chain: a headline (boosting, cutting, at floor, limiting, silence), large AGC and limiter readouts, live chips for the detector / Voice Bias engagement / compressor / floor hold, and a taller Gain Activity graph.
+Click **Show Mode** when the show goes live — same idea as QLab. The knobs, Learn, and Content Mode hide so there is nothing to bump. Floor, Target, Ceiling, Bypass, and the INTEGRATED reset lock. The left meters keep loudness, AGC, Voice Bias, limiter, and peak. The right column is the chain over time: a headline (boosting, cutting, at floor, limiting, silence), chips for the detector / Voice Bias engagement / compressor / floor hold, and a taller Gain Activity graph.
 
 The filled `SHOW MODE` pill is the engaged state. Click it again to return to setup. Show Mode is editor-local and resets when you reopen the plugin — start each session in setup, engage when the feed is live.
 

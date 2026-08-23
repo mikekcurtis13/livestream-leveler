@@ -80,7 +80,7 @@ namespace
     // Gain Activity graph can grow without calling setSize() (hosts
     // such as Waves SuperRack Performer are unstable when a hosted
     // editor resizes at runtime).
-    constexpr int kShowModeStatusH = 124;
+    constexpr int kShowModeStatusH = 58;
 
     constexpr int kBarH         = 300;
     constexpr int kBarTopOffset = 76;     // panel top → banner (28) + col label (15) + readout (16) + gaps
@@ -2189,81 +2189,15 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
 
 void LivestreamLevelerEditor::paintShowModeStrip (juce::Graphics& g, juce::Rectangle<float> strip)
 {
-    // Show Mode monitor — lock is the function; this strip is the
-    // process view. Loudness already lives on the left (LUFS bar +
-    // SHORT TERM / INTEGRATED). Here: a headline of what the chain
-    // is doing, large AGC / limiter heroes, then detector / bias /
-    // comp / floor chips. Nothing here is interactive.
+    // Show Mode monitor — lock is the function; this strip is status,
+    // not a second meter bridge. Loudness, AGC, VBIAS, LIM, and PEAK
+    // already live on the left. Here: a headline of what the chain is
+    // doing, then chips the left columns don't spell out (detector,
+    // bias engagement vs the knob, compressor, floor hold). The rest
+    // of the right column is the taller Gain Activity graph.
     const float padX  = 16.0f;
-    const float padT  = 8.0f;
+    const float padT  = 7.0f;
     const float headH = 20.0f;
-    const float heroH = 68.0f;
-    const float gap   = 8.0f;
-    const float cardW = (strip.getWidth() - 2.0f * padX - gap) * 0.5f;
-
-    auto drawProcessHero = [&] (juce::Rectangle<float> card,
-                                const juce::String& caption,
-                                const juce::String& value,
-                                juce::Colour accent,
-                                float barNorm,
-                                bool bipolar)
-    {
-        g.setColour (kCol_deepBlack);
-        g.fillRoundedRectangle (card, 4.0f);
-        g.setColour (kCol_brandCream.withAlpha (0.16f));
-        g.drawRoundedRectangle (card, 4.0f, 1.0f);
-
-        g.setColour (accent);
-        g.fillRect (juce::Rectangle<float> (card.getX() + 8.0f, card.getY() + 10.0f,
-                                            3.0f, card.getHeight() - 20.0f));
-
-        auto capF = sansFont (11.0f, true);
-        capF.setExtraKerningFactor (0.14f);
-        g.setFont (capF);
-        g.setColour (kCol_brandCream.withAlpha (0.88f));
-        g.drawText (caption,
-                    juce::Rectangle<int> ((int) card.getX() + 16, (int) card.getY() + 6,
-                                          (int) card.getWidth() - 24, 14),
-                    juce::Justification::centredLeft);
-
-        g.setFont (monoFont (26.0f));
-        g.setColour (kCol_brandCream);
-        g.drawText (value,
-                    juce::Rectangle<int> ((int) card.getX() + 12, (int) card.getY() + 20,
-                                          (int) card.getWidth() - 20, 28),
-                    juce::Justification::centredLeft);
-
-        const auto bar = juce::Rectangle<float> (card.getX() + 16.0f,
-                                                 card.getBottom() - 14.0f,
-                                                 card.getWidth() - 28.0f,
-                                                 6.0f);
-        g.setColour (kCol_nearBlack);
-        g.fillRoundedRectangle (bar, 2.0f);
-
-        {
-            juce::Graphics::ScopedSaveState s (g);
-            juce::Path clip;
-            clip.addRoundedRectangle (bar, 2.0f);
-            g.reduceClipRegion (clip);
-            g.setColour (accent.withAlpha (0.85f));
-            if (bipolar)
-            {
-                const float mid = bar.getX() + bar.getWidth() * 0.5f;
-                const float end = bar.getX() + bar.getWidth() * juce::jlimit (0.0f, 1.0f, barNorm);
-                g.fillRect (juce::Rectangle<float> (std::min (mid, end), bar.getY(),
-                                                    std::abs (end - mid), bar.getHeight()));
-                g.setColour (kCol_brandCream.withAlpha (0.35f));
-                g.fillRect (juce::Rectangle<float> (mid - 0.5f, bar.getY() - 1.0f, 1.0f, bar.getHeight() + 2.0f));
-            }
-            else
-            {
-                g.fillRect (bar.withWidth (bar.getWidth() * juce::jlimit (0.0f, 1.0f, barNorm)));
-            }
-        }
-
-        g.setColour (kCol_border);
-        g.drawRoundedRectangle (bar, 2.0f, 1.0f);
-    };
 
     const bool  haveProgram = currentInputLufs > -90.0f || currentLufs > -90.0f;
     const float agcDb       = readoutAgcDb;
@@ -2329,28 +2263,7 @@ void LivestreamLevelerEditor::paintShowModeStrip (juce::Graphics& g, juce::Recta
                                       (int) head.getWidth() - 22, (int) head.getHeight()),
                 juce::Justification::centredLeft);
 
-    const float heroY = head.getBottom() + 6.0f;
-    const float agcX  = strip.getX() + padX;
-    const float limX  = agcX + cardW + gap;
-
-    const juce::Colour agcAccent = (agcDb >  0.15f) ? kCol_brandSage
-                                 : (agcDb < -0.15f) ? kCol_brandCoral
-                                                    : kCol_brandCream;
-    const float agcNorm = 0.5f + juce::jlimit (-0.5f, 0.5f, agcDb / 24.0f);
-    drawProcessHero ({ agcX, heroY, cardW, heroH },
-                     (agcDb > 0.15f) ? "AGC  BOOST" : (agcDb < -0.15f) ? "AGC  CUT" : "AGC",
-                     formatSignedDb (agcDb) + " dB",
-                     agcAccent, agcNorm, true);
-
-    const juce::Colour limAccent = (limDb > 0.15f) ? kCol_brandCoral : kCol_brandCream;
-    drawProcessHero ({ limX, heroY, cardW, heroH },
-                     "LIMITER",
-                     formatSignedDb (-std::max (limDb, 0.0f)) + " dB",
-                     limAccent,
-                     juce::jlimit (0.0f, 1.0f, limDb / 12.0f),
-                     false);
-
-    const float chipY   = heroY + heroH + 6.0f;
+    const float chipY   = head.getBottom() + 6.0f;
     const float chipH   = 20.0f;
     const float chipGap = 6.0f;
     const float chipsW  = strip.getWidth() - 2.0f * padX;
