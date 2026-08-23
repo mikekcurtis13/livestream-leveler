@@ -987,7 +987,7 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     showModeButton.setTooltip (juce::String (juce::CharPointer_UTF8 (
                                "Show Mode — hides the knobs and locks every control so a "
                                "bump can't change the feed mid-show. The right side becomes "
-                               "a larger monitor view of IN, OUT, and gain activity.")));
+                               "a larger monitor of what the chain is doing.")));
     learnButton   .setTooltip (juce::String (juce::CharPointer_UTF8 (
                                "Learn — listens for 10 seconds and sets Input Trim so "
                                "your program lands in the AGC's working range. Run it "

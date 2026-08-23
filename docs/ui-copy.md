@@ -62,7 +62,7 @@ Current:
 
 Current:
 
-> Show Mode — locks every control so a bump can't change the feed, and replaces the knobs with a live monitor of what the chain is doing.
+> Show Mode — locks every control so a bump can't change the feed, and replaces the knobs with a live monitor of the chain. Loudness stays on the left meters.
 
 
 
