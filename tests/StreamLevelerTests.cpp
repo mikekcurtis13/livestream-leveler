@@ -2478,6 +2478,131 @@ namespace
         CHECK_GT (riderPickup, 1.2f);
     }
 
+    void testAgcSpokenRideSurvivesSilentPause()
+    {
+        // The latched fast-dialogue ballistics arm after 2.5 s of confirmed
+        // speech. This pins WHY a pause between sentences doesn't cost that
+        // arming, because the reason is indirect and easy to break: a pause
+        // drops below the floor, the gate closes, and a closed gate skips
+        // the whole detector update. scoreEnv and the arming both freeze
+        // rather than decaying, so the next sentence resumes at full speed.
+        //
+        // Without the freeze this would be a real problem. scoreEnv releases
+        // over 1.5 s, so from a sermon's ~0.9 only about 0.6 s of decay
+        // crosses the engage corner — well inside a normal beat between
+        // sentences — and every sentence would re-earn the full 2.5 s.
+        mkc::dsp::AgcLoop agc;
+        agc.prepare (kSampleRate, 2);
+
+        auto params = defaultAgcParams();
+        params.targetLufs = -14.0f;
+        params.depth = 0.8f;
+        params.dialogBias = 5.0f;
+        params.gateLufs = -80.0f;
+        agc.setParams (params);
+
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        double speechPhase = 0.0;
+
+        auto runSpeech = [&] (double seconds, float levelDb)
+        {
+            const int blocks = (int) (kSampleRate * seconds / kBlockSize);
+            for (int b = 0; b < blocks; ++b)
+            {
+                fillSpeechLike (buffer, speechPhase, dbToGain (levelDb));
+                agc.setSpectralFlatness (0.15f);
+                processAgcBlock (agc, buffer);
+            }
+        };
+
+        runSpeech (7.0, -24.0f);
+        const auto armed = agc.getDiagnostics();
+        CHECK (armed.dialogSectionActive);
+        CHECK_GT (armed.spokenRideW, 0.9f);
+
+        // 1.5 s of pause — well past the ~0.6 s that would cross the engage
+        // corner if the score were free to decay.
+        const int pauseBlocks = (int) (kSampleRate * 1.5 / kBlockSize);
+        for (int b = 0; b < pauseBlocks; ++b)
+        {
+            buffer.clear();
+            agc.setSpectralFlatness (0.15f);
+            processAgcBlock (agc, buffer);
+        }
+        const auto paused = agc.getDiagnostics();
+
+        std::cout << "spoken ride across a silent pause: armed=" << armed.spokenRideW
+                  << " paused=" << paused.spokenRideW
+                  << " (score " << paused.voiceScore
+                  << ", gate " << paused.gateActive
+                  << ", section " << paused.dialogSectionActive << ")" << std::endl;
+
+        // The gate must be what protects this. If a future change keeps the
+        // detector live through pauses, this is the assertion that fires.
+        CHECK (paused.gateActive);
+        CHECK (paused.dialogSectionActive);
+        CHECK_GT (paused.spokenRideW, 0.9f);
+    }
+
+    void testAgcSpokenRideEasesOffRatherThanStepping()
+    {
+        // Leaving the fast ballistics is a ramp, not a latch flip. Gain stays
+        // continuous either way, but stepping the cascade coefficients
+        // changes the SLOPE of a ride already in flight, which reads as an
+        // inflection. Music arriving under the last word is the live-content
+        // path (the gate never closes), so the ride eases out over ~400 ms.
+        mkc::dsp::AgcLoop agc;
+        agc.prepare (kSampleRate, 2);
+
+        auto params = defaultAgcParams();
+        params.targetLufs = -14.0f;
+        params.depth = 0.8f;
+        params.dialogBias = 5.0f;
+        params.gateLufs = -80.0f;
+        agc.setParams (params);
+
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        double speechPhase = 0.0, musicClock = 0.0;
+
+        const int armBlocks = (int) (kSampleRate * 7.0 / kBlockSize);
+        for (int b = 0; b < armBlocks; ++b)
+        {
+            fillSpeechLike (buffer, speechPhase, dbToGain (-24.0f));
+            agc.setSpectralFlatness (0.15f);
+            processAgcBlock (agc, buffer);
+        }
+        CHECK_GT (agc.getDiagnostics().spokenRideW, 0.9f);
+
+        // Sample every block so a single-block collapse can't hide.
+        //
+        // Only the first half second is measurable: piano keeps
+        // applauseCandidateActive latched, and that hits the section-gap /
+        // applause early return above this block, which stalls the gain
+        // integrator AND leaves spokenRideEnv frozen wherever it got to.
+        // Harmless — nothing rides while the integrator is stalled, and the
+        // first live sample re-evaluates — but it means a longer window here
+        // would be measuring a freeze and calling it a ramp.
+        float prev = agc.getDiagnostics().spokenRideW;
+        float worstStep = 0.0f;
+        const int musicBlocks = (int) (kSampleRate * 0.5 / kBlockSize);
+        for (int b = 0; b < musicBlocks; ++b)
+        {
+            fillPianoLike (buffer, musicClock, dbToGain (-20.0f));
+            agc.setSpectralFlatness (0.45f);
+            processAgcBlock (agc, buffer);
+            const float now = agc.getDiagnostics().spokenRideW;
+            worstStep = std::max (worstStep, prev - now);
+            prev = now;
+        }
+
+        std::cout << "spoken ride easing out: end=" << prev
+                  << " worst per-block drop=" << worstStep << std::endl;
+
+        // Ramped out, not snapped. A 400 ms one-pole at this block rate moves
+        // well under 0.1 per block; the old latch dropped 1.0 in one block.
+        CHECK_LT (worstStep, 0.5f);
+    }
+
     void testAgcSpokenWordHolesDoNotGate()
     {
         // Floor at −50 is the right place. The 4 ms detector still sees
@@ -4743,6 +4868,8 @@ int main()
     testAgcSectionDoesNotSuckUpWhileScoreFalls();
     testAgcSpokenIntensityDropCatchesUp();
     testAgcSpokenRideNeverSlowerThanOperatorSpeed();
+    testAgcSpokenRideSurvivesSilentPause();
+    testAgcSpokenRideEasesOffRatherThanStepping();
     testAgcSpokenWordHolesDoNotGate();
     testAgcQuietDialogGapsStillClimb();
     testAgcDialogBiasZeroLeavesNoTail();

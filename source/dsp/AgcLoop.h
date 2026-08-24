@@ -193,6 +193,9 @@ public:
         bool  spectrallyCollapsed = false;
         bool  dialogSectionActive = false;
         float gapDepth            = 0.0f;
+        // Latched spoken-ride weight, 0 = configured Speed, 1 = the faster
+        // dialogue ballistics. Ramped, so mid values are a real state.
+        float spokenRideW         = 0.0f;
         // Floor is holding the ride without the gate being closed: the
         // spoken word-hole hang. Separate from gateActive so the gate's
         // own meaning stays "closed", but the UI can show both as
@@ -341,6 +344,13 @@ public:
         musicAnchorAttCoef = timeCoef (sampleRate, 0.40);
         musicAnchorRelOneMinusCoef = oneMinusTimeCoef (sampleRate, 90.0);
         spokenRideHoldSamps = (int) (sampleRate * 2.5);
+        // Ramp the latched ride in and out instead of stepping the cascade
+        // coefficients. Gain stays continuous either way, but a step changes
+        // the SLOPE of a ride already in flight, which reads as an
+        // inflection. In is quick — the 2.5 s arming already supplies the
+        // deliberation; out is slower so returning to music eases off.
+        spokenRideAttCoef = timeCoef (sampleRate, 0.20);
+        spokenRideRelCoef = timeCoef (sampleRate, 0.40);
         // Spoken floor hang: stay ungated through syllable/word holes so
         // a −50 Floor doesn't chatter. Split from 400 ms so intimate
         // prayer pauses actually close the gate. Real pauses still close
@@ -976,25 +986,34 @@ private:
         // partially clears sungVoiceW (Mosaic 14:28 still had rideW
         // ~0.14 and grabbed +10 dB on the new Speed-10 path). Require
         // sungVoiceW near 0.
-        const float spokenWanted = (dialogSectionActive
-                                    && sungVoiceW < 0.12f
-                                    && scoreEnv >= kBiasSureScore)
-                                   ? 1.0f : 0.0f;
+        const bool spokenEngage = dialogSectionActive
+                               && sungVoiceW < 0.12f
+                               && scoreEnv >= kBiasSureScore;
         if (! dialogSectionActive || sungVoiceW > 0.20f)
         {
             spokenRideEnv = 0.0f;
             spokenRideSamps = 0;
         }
-        else if (spokenWanted > 0.5f)
+        else if (spokenEngage)
         {
             if (spokenRideSamps < spokenRideHoldSamps)
                 ++spokenRideSamps;
-            spokenRideEnv = (spokenRideSamps >= spokenRideHoldSamps) ? 1.0f : 0.0f;
+            if (spokenRideSamps >= spokenRideHoldSamps)
+                spokenRideEnv = smoothToward (spokenRideEnv, spokenRideAttCoef, 1.0f);
         }
         else
         {
+            // Live content that no longer scores as spoken — instrumental
+            // coming up under the last word, or an ambiguous handoff. Re-arm
+            // from scratch, but ease the ballistics back rather than
+            // stepping them: gain is continuous either way, so a step
+            // changes the SLOPE of a ride already in flight.
+            //
+            // Note this is NOT the path a pause takes. A real pause closes
+            // the gate, which freezes the detector, so scoreEnv and the
+            // arming both hold — see testAgcSpokenRideSurvivesSilentPause.
             spokenRideSamps = 0;
-            spokenRideEnv = 0.0f;
+            spokenRideEnv = smoothToward (spokenRideEnv, spokenRideRelCoef, 0.0f);
         }
         // Quiet intimate prayer sits far under the band with a pad under
         // it. Speed-10 was grabbing those whispers so the next piano hit
@@ -1849,6 +1868,7 @@ private:
     {
         diagnostics.modulationIndex     = modAvg;
         diagnostics.voiceScore          = scoreEnv;
+        diagnostics.spokenRideW         = spokenRideEnv;
         diagnostics.dialogBiasDb        = lastBiasDb;
         diagnostics.presence            = presenceEma;
         diagnostics.applauseEvidence    = applauseEvidence;
@@ -2028,6 +2048,8 @@ private:
     float spokenRideEnv {0.0f};
     int   spokenRideSamps {0};
     int   spokenRideHoldSamps {0};
+    float spokenRideAttCoef {0};
+    float spokenRideRelCoef {0};
     int   spokenBelowFloorSamps {0};
     int   spokenGateHangSamps {0};
     bool  holdGainForSpokenFloor {false};
