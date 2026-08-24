@@ -1441,7 +1441,8 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
                                                 kLufsBarW + 4.0f, th));
 
             // Label sits in the tick-strip column. Tick numbers are on integer
-            // 10-dB rows; floor defaults to -45, so the two don't collide.
+            // 10-dB rows; default −40 sits on the −40 tick — the sage
+            // FLOOR word is wider than the numeral and reads on top.
             auto lf = sansFont (12.0f, true);
             g.setFont (lf);
             g.drawFittedText ("FLOOR",
@@ -1913,7 +1914,7 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
 
         // ── Lane 1: AGC + COMP (the leveling unit) ────────────────────
         {
-            constexpr float kMaxBoostDb = 15.0f;   // ar*1.5 at ar=10
+            constexpr float kMaxBoostDb = 20.0f;   // ar*2.0 at ar=10
             constexpr float kMaxCutDb   = 24.0f;   // ar*2.4 at ar=10
 
             drawLaneCaption ("AGC + COMP", bodyT + 6.0f);
@@ -2762,16 +2763,16 @@ void LivestreamLevelerEditor::timerCallback()
     const float cmp = proc.getVariGrDb();
     const float lim = proc.getLimiterGrDb();
     const float tg  = readUiParamValue (proc, "target", -14.0f, -32.0f,  -8.0f);
-    const float gt  = readUiParamValue (proc, "floor",  -45.0f, -60.0f, -20.0f);
+    const float gt  = readUiParamValue (proc, "floor",  -40.0f, -60.0f, -20.0f);
     // Boost / cut zones on the LUFS meter mirror the AGC's actual reach.
-    // The processor derives these from agcRange (×1.5 boost, ×2.4 cut as
-    // of v0.4.2); re-derive them here with the same scaling so the visible
-    // zones reflect whatever the (now under-the-hood) Range param holds —
+    // The processor derives these from agcRange (×2.0 boost, ×2.4 cut);
+    // re-derive them here with the same scaling so the visible zones
+    // reflect whatever the (now under-the-hood) Range param holds —
     // 10 by default, possibly less in a legacy session. Cut stays signed
     // negative — the paint code uses (centerY − mc·pixPerDb) and
     // expects mc < 0 to walk downward.
     const float ar  = readUiParamValue (proc, "agcRange", 10.0f, 0.0f, 10.0f);
-    const float mb  =  ar * 1.5f;
+    const float mb  =  ar * 2.0f;
     const float mc  = -ar * 2.4f;
     // Effective Dialog Bias matches processBlock: live in Mixed, pinned
     // to 0 in Dialog Only / Music Only so meter ticks and knob rings

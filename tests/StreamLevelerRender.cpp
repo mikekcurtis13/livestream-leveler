@@ -37,6 +37,15 @@ namespace
         return fallback;
     }
 
+    bool hasArg (int argc, char* argv[], const char* name)
+    {
+        for (int i = 3; i + 1 < argc; ++i)
+            if (std::string (argv[i]) == name)
+                return true;
+
+        return false;
+    }
+
     struct RenderStats
     {
         float maxAbs = 0.0f;
@@ -46,6 +55,8 @@ namespace
         float maxLevelerBoostDb = 0.0f;
         float maxDialogBiasDb = 0.0f;
         float maxVariGrDb = 0.0f;
+        int blocks = 0;
+        int gateBlocks = 0;
     };
 
     void updateStats (RenderStats& stats,
@@ -65,6 +76,9 @@ namespace
         stats.maxLevelerBoostDb = std::max (stats.maxLevelerBoostDb, -processor.getLevelerGrDb());
         stats.maxDialogBiasDb = std::max (stats.maxDialogBiasDb, processor.getDialogBiasDb());
         stats.maxVariGrDb = std::max (stats.maxVariGrDb, processor.getVariGrDb());
+        ++stats.blocks;
+        if (processor.isGateActive())
+            ++stats.gateBlocks;
     }
 
     void printUsage()
@@ -72,7 +86,8 @@ namespace
         std::cerr << "Usage: StreamLevelerRender <input-audio> <output-wav>"
                   << " [--target -14] [--in-trim 0] [--range 10] [--pull 7]"
                   << " [--speed 5] [--voice-bias 7] [--true-peak -1]"
-                  << " [--vari-comp 5] [--vari-sat 3]\n";
+                  << " [--vari-comp 5] [--vari-sat 3]"
+                  << " [--floor -40] [--max-boost 20]\n";
     }
 }
 
@@ -137,7 +152,10 @@ int main (int argc, char* argv[])
                                parseFloatArg (argc, argv, "--true-peak", -1.0f)));
     setProcessorParameter (processor, "variComp", parseFloatArg (argc, argv, "--vari-comp", 5.0f));
     setProcessorParameter (processor, "variSat", parseFloatArg (argc, argv, "--vari-sat", 3.0f));
+    setProcessorParameter (processor, "floor", parseFloatArg (argc, argv, "--floor", -40.0f));
     setProcessorParameter (processor, "bypass", 0.0f);
+    if (hasArg (argc, argv, "--max-boost"))
+        processor.setOfflineMaxBoostDb (parseFloatArg (argc, argv, "--max-boost", 20.0f));
 
     juce::AudioBuffer<float> buffer (2, kBlockSize);
     juce::MidiBuffer midi;
@@ -174,6 +192,9 @@ int main (int argc, char* argv[])
               << " maxLevelerBoostDb=" << stats.maxLevelerBoostDb
               << " maxDialogBiasDb=" << stats.maxDialogBiasDb
               << " maxVariGrDb=" << stats.maxVariGrDb
+              << " gateFraction=" << (stats.blocks > 0
+                    ? (double) stats.gateBlocks / (double) stats.blocks
+                    : 0.0)
               << '\n';
 
     return 0;

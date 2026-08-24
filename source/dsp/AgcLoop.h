@@ -57,6 +57,14 @@ class AgcLoop
     // sits above −25 LUFS and still qualifies.
     static constexpr float kBandOnsetSpeechFrac = 0.74f;
     static constexpr float kBandOnsetLufs = -25.0f;
+    // After a long spoken section (musicCtx low), a quiet piano/pad intro
+    // will not reach the show-level −25 LUFS guard on the slow detector
+    // (Springdale 1:02 first piano I=−25.5, LRA low −31.5; the loudest
+    // left-hand hit is what finally crossed −25 and dumped 0.75 s later
+    // into the right-hand register). −33 catches that intro. Post-song
+    // prayer keeps musicCtx high and still uses kBandOnsetLufs, so a
+    // collapsed-sf pause at the noise floor cannot take this path.
+    static constexpr float kPostSpeechBandOnsetLufs = -33.0f;
     static constexpr float kAmbiguousExitSpeechFrac = 0.80f;
     // Bias amount is a 0.10-wide smoothstep around engage, not a linear
     // scoreEnv multiply. Linear parked the meter at half-scale whenever
@@ -1240,9 +1248,22 @@ private:
             // speechFrac must actually leave the dialog band (0.74, not
             // 0.78): light piano/pad under live prayer sits at −21 LUFS
             // with sf flickering 0.75–0.78 and is not a band.
+            // Post-speech (musicCtx low): also accept a quieter
+            // instrumental — harmGate closed, or sf already out of the
+            // dialog band — so a piano intro after sermon is the band
+            // coming back, not a 20 s hold then a dump on the next
+            // register. Live prayer keeps harmGate open, so −21 pad
+            // under voice still cannot take this path.
+            const bool postSpeech = musicCtx < 0.25f;
+            const float onsetLufs = postSpeech ? kPostSpeechBandOnsetLufs
+                                               : kBandOnsetLufs;
+            const bool spectralOnset = (speechFrac < kBandOnsetSpeechFrac)
+                                    && (lufs > onsetLufs);
+            const bool instrumentOnset = postSpeech
+                                      && (lufs > kPostSpeechBandOnsetLufs)
+                                      && (harmGate < kDialogRideVoiceActive);
             const bool bandOnset   = ! applauseCandidateActive
-                                   && (speechFrac < kBandOnsetSpeechFrac)
-                                   && (lufs > kBandOnsetLufs);
+                                   && (spectralOnset || instrumentOnset);
             // Adaptive transition ballistics (v0.9.1, experimental): on the
             // RISING edge of a band onset, arm a ~1 s window during which the
             // gain smoother runs ~2× faster (see updateGainRide). The premise
@@ -1275,7 +1296,11 @@ private:
             const int  releaseHold = bandOnset ? (int) (sr * 0.75)
                                    : ambiguousVocalMusic ? (int) (sr * 1.0)
                                                          : sectionReleaseHoldSamps;
-            if (scoreEnv >= sectionEngageScore && ! bandOnset)
+            // Piano/pad after sermon can flicker scoreEnv above engage
+            // (low-register hammers) without being voice. Only a
+            // harmGate-open re-engage — real speech — resets the hold.
+            if (scoreEnv >= sectionEngageScore && ! bandOnset
+                && harmGate >= kDialogRideVoiceActive)
                 sectionDecaySamps = 0;
             else
             {
