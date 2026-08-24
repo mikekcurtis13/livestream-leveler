@@ -48,13 +48,13 @@ namespace
     constexpr int kHeaderH      = 64;
     constexpr int kPadX         = 22;
 
-    // Header right-stack pills (Bypass, Show). Bypass keeps the wider
-    // kHeaderBtnW; Show is a narrower pill so it stays visually
-    // distinct from Bypass.
+    // Header right-stack pills (Bypass, Show Mode). Bypass stays at
+    // kHeaderBtnW; Show Mode is wider so "SHOW MODE" fits the same
+    // 12.75 pt / 0.10 kerning as the other header pills.
     constexpr int kHeaderBtnW    = 90;
     constexpr int kHeaderBtnH    = 34;
     constexpr int kHeaderBtnGap  = 10;
-    constexpr int kShowModeBtnW  = 70;
+    constexpr int kShowModeBtnW  = 118;
 
     constexpr int kMeterPanelX  = 14;
     constexpr int kMeterPanelY  = 74;
@@ -933,7 +933,7 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     bypassButton  .setTooltip (juce::String (juce::CharPointer_UTF8 (
                                "Bypass — passes audio through untouched.")));
     showModeButton.setTooltip (juce::String (juce::CharPointer_UTF8 (
-                               "Show — locks every interactive control so an operator "
+                               "Show Mode — locks every interactive control so an operator "
                                "can't bump a setting mid-show.")));
     learnButton   .setTooltip (juce::String (juce::CharPointer_UTF8 (
                                "Learn — listens for 10 seconds and sets Input Trim so "
@@ -963,7 +963,7 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     };
     addAndMakeVisible (learnButton);
 
-    // Show — toggle pill that intercepts mouse on every interactive
+    // Show Mode — toggle pill that intercepts mouse on every interactive
     // control while engaged. Teal so it reads as a different category
     // from the coral Bypass pill. LookAndFeel uppercases the label;
     // the filled pill is the engaged state.
@@ -1234,7 +1234,7 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
         g.setColour (kCol_border);
         g.fillRect (juce::Rectangle<int> (0, kHeaderH, kWinW, 1));
 
-        // Logo (right of header, just left of the Show / Bypass stack)
+        // Logo (right of header, just left of the Show Mode / Bypass stack)
         if (logoImage.isValid())
         {
             const float logoH = 39.33f;
@@ -2264,7 +2264,7 @@ void LivestreamLevelerEditor::resized()
 
     // Header right-stack pills, laid out right-to-left:
     //   Bypass — far right
-    //   Show   — left of Bypass
+    //   Show Mode — left of Bypass
     const int btnY    = (kHeaderH - kHeaderBtnH) / 2;
     const int bypassX = kWinW - kPadX - kHeaderBtnW;
     const int lockX   = bypassX - kHeaderBtnGap - kShowModeBtnW;
