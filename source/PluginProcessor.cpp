@@ -1242,7 +1242,6 @@ void LivestreamLevelerProcessor::releaseResources()
     limiterGrDb.store (0.0f, std::memory_order_relaxed);
     variSatLevel.store (0.0f, std::memory_order_relaxed);
     gateActive.store (false, std::memory_order_relaxed);
-    floorHolding.store (false, std::memory_order_relaxed);
     variDialogMix.store (0.0f, std::memory_order_relaxed);
     outputPeakDb.store (-100.0f, std::memory_order_relaxed);
     heldPeakDb = -100.0f;
@@ -1371,7 +1370,6 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
         variSatLevel.store (0.0f, std::memory_order_relaxed);
         limiterGrDb.store (0.0f, std::memory_order_relaxed);
         gateActive .store (false, std::memory_order_relaxed);
-        floorHolding.store (false, std::memory_order_relaxed);
         outputPeakDb.store (-100.0f, std::memory_order_relaxed);
         return;
     }
@@ -1558,8 +1556,12 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     dialogBiasDb.store (leveler.getLastBiasDb(), std::memory_order_relaxed);
     dialogBiasAsymptoteDb.store (leveler.getBiasAsymptoteDb(), std::memory_order_relaxed);
     gateActive .store (leveler.isGated(),       std::memory_order_relaxed);
-    floorHolding.store (leveler.isGated() || leveler.isFloorHolding(),
-                        std::memory_order_relaxed);
+    {
+        const auto fa = leveler.getFloorActivity();
+        floorGateHeldSamples .store (fa.gateHeldSamples,  std::memory_order_relaxed);
+        floorHangHeldSamples .store (fa.hangHeldSamples,  std::memory_order_relaxed);
+        floorProcessedSamples.store (fa.processedSamples, std::memory_order_relaxed);
+    }
 
     // Vari Comp (v0.7.2) — single-path dual-detector compressor with
     // vari-mu-style RMS release evolution and DBIAS-modulated detector

@@ -77,11 +77,17 @@ public:
     float getVariSatLevel()  const noexcept { return variSatLevel.load (std::memory_order_relaxed); }
     float getOutputPeakDb()  const noexcept { return outputPeakDb.load(std::memory_order_relaxed); }
     bool  isGateActive()     const noexcept { return gateActive.load (std::memory_order_relaxed); }
-    // Floor is holding the AGC ride, whether by a closed gate or by the
-    // spoken word-hole hang. This — not isGateActive() — is what the
-    // FLOOR marker and the Gain Activity wash should follow: on speech
-    // the hang is the case an operator is troubleshooting.
-    bool  isFloorHolding()   const noexcept { return floorHolding.load (std::memory_order_relaxed); }
+    // Floor activity as running sample tallies, for the UI's duty-cycle
+    // wash — a closed gate and the spoken word-hole hang counted apart so
+    // the editor can weight them differently. The three loads can tear
+    // against each other by one block; the editor clamps the resulting
+    // duty, which beats locking for a 30 Hz meter.
+    mkc::dsp::AgcLoop::FloorActivity getFloorActivity() const noexcept
+    {
+        return { floorGateHeldSamples .load (std::memory_order_relaxed),
+                 floorHangHeldSamples .load (std::memory_order_relaxed),
+                 floorProcessedSamples.load (std::memory_order_relaxed) };
+    }
     // 0..1 dialog-modulation amount currently applied to the Vari Comp
     // (smoothed dbiasNorm). Editor reads this each tick to lerp the
     // Vari Comp knob's fill colour between music (coral) and dialog
@@ -301,7 +307,12 @@ private:
     std::atomic<float> variSatLevel {0.0f};   // Vari Sat residue envelope (linear), drives editor glow
     std::atomic<float> outputPeakDb {-100.0f};
     std::atomic<bool>  gateActive   {false};
-    std::atomic<bool>  floorHolding {false};   // gate closed OR spoken word-hole hang
+    // Running mirrors of AgcLoop::FloorActivity. Never cleared on reset —
+    // the UI reads deltas, and the leveler stops advancing them while
+    // passthrough is active, which zeroes the duty on its own.
+    std::atomic<std::uint32_t> floorGateHeldSamples  {0};
+    std::atomic<std::uint32_t> floorHangHeldSamples  {0};
+    std::atomic<std::uint32_t> floorProcessedSamples {0};
     // Smoothed dialog-modulation amount (dbiasNorm), 0 = music endpoint,
     // 1 = dialog endpoint. Updated by processInternal each block from
     // leveler bias / Vari Mode pill / LF surge override, ramped per

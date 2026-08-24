@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 
 namespace mkc::dsp
 {
@@ -518,10 +519,21 @@ public:
     // True while the gate is freezing the AGC integrator.
     bool isGated() const noexcept { return gated; }
 
-    // True while a spoken word-hole hang is freezing the integrator with
-    // the gate still open. Same operator-visible meaning as isGated()
-    // ("Floor is holding"), different DSP state.
-    bool isFloorHolding() const noexcept { return holdGainForSpokenFloor; }
+    // Per-sample tallies of what the floor did. The spoken hang lasts
+    // ~300 ms and fires on nearly every word hole, so sampling the
+    // instantaneous state at the UI's 30 Hz aliases into a picket fence.
+    // A UI divides these deltas instead, which reads as density rather
+    // than a strobe. Monotonic and free to wrap — only deltas are used,
+    // and they are deliberately NOT cleared by reset() so a prepare
+    // mid-session can't look like a wrap.
+    struct FloorActivity
+    {
+        std::uint32_t gateHeldSamples  = 0;   // gate closed
+        std::uint32_t hangHeldSamples  = 0;   // spoken word-hole hang, gate open
+        std::uint32_t processedSamples = 0;
+    };
+
+    FloorActivity getFloorActivity() const noexcept { return floorActivity; }
 
     // True while the leveler's confidence-weighted detector says we're in a
     // dialog section. Used by the Vari Comp stage to crossfade to a speech-
@@ -561,6 +573,12 @@ public:
             const float gateLufs = detectorFrame.gateLufs;
 
             updateGateState (gateLufs);
+
+            ++floorActivity.processedSamples;
+            if (gated)
+                ++floorActivity.gateHeldSamples;
+            else if (holdGainForSpokenFloor)
+                ++floorActivity.hangHeldSamples;
 
             if (! gated && ! spectrallyCollapsed)
             {
@@ -1865,13 +1883,17 @@ private:
         // during a band-onset boost window (see updateDialogSectionState).
         att2CoefFast = timeCoef (sr, params.attackMs  * 0.001 * kCascadeTcScale * 0.5);
         rel2CoefFast = timeCoef (sr, params.releaseMs * 0.001 * kCascadeTcScale * 0.5);
-        // Latched spoken ride: halfway between the user's Speed and
+        // Latched spoken ride: halfway between the configured Speed and
         // Speed 10 (200 / 700 ms). Full Speed 10 was grabbing dialogue
-        // a bit hard; music stays on the knob. Clamped so the spoken
-        // path can never be SLOWER than what the operator asked for —
-        // Vocal Rider pins 80 / 250 ms, quicker than Speed 10, and the
-        // plain average would drag speech back to 140 / 475 ms on the
-        // one content type Vocal Rider exists to ride.
+        // a bit hard; music stays on the configured value. Clamped so
+        // the spoken path can never be SLOWER than what it was handed.
+        // The plain average only speeds things up while Speed is the
+        // slower of the two, and it isn't always: the legacy Vocal Rider
+        // path passes 80 / 250 ms, which the average dragged back to
+        // 140 / 475 ms — speech, the content this branch exists for,
+        // ending up slower than the setting asked for. Speed is internal
+        // (createInternalParams, no UI), so this trap surfaces during
+        // ballistics tuning rather than in an operator's session.
         const double attS = params.attackMs  * 0.001;
         const double relS = params.releaseMs * 0.001;
         att2CoefSpoken = timeCoef (sr, std::min (attS, (attS + 0.200) * 0.5) * kCascadeTcScale);
@@ -2008,6 +2030,7 @@ private:
     int   spokenGateHangSamps {0};
     bool  holdGainForSpokenFloor {false};
     float lastSungVoiceW {0.0f};
+    FloorActivity floorActivity {};
 
     // M/S center-dominance for the speech band. Voice is mono and centered
     // (centerDom ~1.0); keys, pads, cymbals carry side energy. Used as a

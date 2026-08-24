@@ -180,6 +180,13 @@ namespace
         return { cx - 13.0f, markerY - 9.0f, 26.0f, 18.0f };
     }
 
+    // The spoken word-hole hang freezes the ride for ~300 ms on nearly
+    // every gap in speech. It is by design and inaudible, so it shares the
+    // FLOOR colour with a real gate close but at a fraction of the weight:
+    // ordinary talking reads as a soft tint, and only the gate actually
+    // closing paints solid.
+    constexpr float kFloorHangVisualWeight = 0.35f;
+
     inline juce::Rectangle<float> floorMarkerHitArea (float markerY)
     {
         return { (float) kSitLineLabelX, markerY - 9.0f, (float) kVbiasLabelW, 18.0f };
@@ -1375,14 +1382,14 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
 
         // Floor-active sage tint spans both halves — the floor hold is
         // an AGC condition that informs the whole picture, not one side.
-        if (currentFloorActive)
+        if (currentFloorActivity > 0.01f)
         {
             const float gy = lufsToY (currentFloorLufs);
             juce::Graphics::ScopedSaveState s (g);
             juce::Path clip;
             clip.addRoundedRectangle (lufsBar, 3.0f);
             g.reduceClipRegion (clip);
-            g.setColour (kCol_brandSage.withAlpha (0.13f));
+            g.setColour (kCol_brandSage.withAlpha (0.13f * currentFloorActivity));
             g.fillRect (lufsBar.withTop (gy));
         }
 
@@ -1454,8 +1461,9 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
         // clear of TRGT. Brightens when the floor hold is active.
         {
             const float gy = lufsToY (currentFloorLufs);
-            const auto col = currentFloorActive ? kCol_floorActive : kCol_brandSage;
-            const float th = currentFloorActive ? 2.0f : 1.5f;
+            const auto col = kCol_brandSage.interpolatedWith (kCol_floorActive,
+                                                              currentFloorActivity);
+            const float th = 1.5f + 0.5f * currentFloorActivity;
             g.setColour (col);
             g.fillRect (juce::Rectangle<float> (lufsBar.getX() - 2.0f, gy - th * 0.5f,
                                                 kLufsBarW + 4.0f, th));
@@ -2008,36 +2016,36 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
                                                       (int) sWidth, (int) sH + 2));
 
             // Floor-hold wash — full-lane sage behind the AGC curve
-            // while the gate is freezing the ride. The curve is often
+            // while the floor is freezing the ride. The curve is often
             // flat in those stretches, so flashing the FLOOR numeral
             // isn't enough; this is the troubleshooting tell.
+            //
+            // Per-slot alpha from the tick's duty rather than a run of
+            // on/off rects: the hang is a ~300 ms event landing between
+            // 33 ms slots, so hard edges read as a picket fence even
+            // when the floor is behaving. Density carries it instead,
+            // with the hang far under a real gate close.
             {
-                auto floorAt = [&] (int i) -> bool
+                auto washAt = [&] (int i) -> float
                 {
                     if (i < kGrHistorySize)
                     {
                         const int idx = (grHistoryIdx + i) % kGrHistorySize;
-                        return floorHistory[(size_t) idx] != 0;
+                        return floorGateHistory[(size_t) idx]
+                             + kFloorHangVisualWeight * floorHangHistory[(size_t) idx];
                     }
-                    return currentFloorActive;
+                    return currentFloorActivity;
                 };
 
-                int runStart = -1;
-                g.setColour (kCol_floorActive.withAlpha (0.16f));
-                for (int i = 0; i <= kPts; ++i)
+                for (int i = 0; i < kPts; ++i)
                 {
-                    const bool on = i < kPts && floorAt (i);
-                    if (on && runStart < 0)
-                    {
-                        runStart = i;
-                    }
-                    else if (! on && runStart >= 0)
-                    {
-                        const float x0 = sLeft + (float) runStart * dx - xOff;
-                        const float x1 = sLeft + (float) i * dx - xOff;
-                        g.fillRect (juce::Rectangle<float> (x0, sTop, x1 - x0, sH));
-                        runStart = -1;
-                    }
+                    const float wash = juce::jlimit (0.0f, 1.0f, washAt (i));
+                    if (wash <= 0.01f) continue;
+
+                    // dx + 1 so adjacent slots butt together without seams.
+                    const float x0 = sLeft + (float) i * dx - xOff;
+                    g.setColour (kCol_floorActive.withAlpha (0.16f * wash));
+                    g.fillRect (juce::Rectangle<float> (x0, sTop, dx + 1.0f, sH));
                 }
             }
 
@@ -2837,7 +2845,25 @@ void LivestreamLevelerEditor::timerCallback()
     if (auto* peakChoice = dynamic_cast<juce::AudioParameterChoice*> (
             proc.apvts.getParameter ("truePeak")))
         tp = mkc::TruePeakCeilings::dbFromIndex (peakChoice->getIndex());
-    const bool  ga  = proc.isFloorHolding();
+    // Floor duty since the last tick, split gate vs hang.
+    float gateDuty = 0.0f;
+    float hangDuty = 0.0f;
+    {
+        const auto fa = proc.getFloorActivity();
+        const std::uint32_t dProc = fa.processedSamples - lastFloorProcessed;
+        const std::uint32_t dGate = fa.gateHeldSamples  - lastFloorGateHeld;
+        const std::uint32_t dHang = fa.hangHeldSamples  - lastFloorHangHeld;
+        lastFloorProcessed = fa.processedSamples;
+        lastFloorGateHeld  = fa.gateHeldSamples;
+        lastFloorHangHeld  = fa.hangHeldSamples;
+
+        if (dProc > 0)
+        {
+            const float inv = 1.0f / (float) dProc;
+            gateDuty = juce::jlimit (0.0f, 1.0f, (float) dGate * inv);
+            hangDuty = juce::jlimit (0.0f, 1.0f, (float) dHang * inv);
+        }
+    }
     const float il  = proc.getIntegratedLufs();
     const int   ils = proc.getIntegratedSeconds();
 
@@ -2908,10 +2934,11 @@ void LivestreamLevelerEditor::timerCallback()
     // oldest to newest. Drives the Gain Activity lanes in paint().
     if (dataTick)
     {
-        grHistory[(size_t) grHistoryIdx]    = lvl;
-        compHistory[(size_t) grHistoryIdx]  = std::max (cmp, 0.0f);
-        limHistory[(size_t) grHistoryIdx]   = std::max (lim, 0.0f);
-        floorHistory[(size_t) grHistoryIdx] = ga ? 1 : 0;
+        grHistory[(size_t) grHistoryIdx]        = lvl;
+        compHistory[(size_t) grHistoryIdx]      = std::max (cmp, 0.0f);
+        limHistory[(size_t) grHistoryIdx]       = std::max (lim, 0.0f);
+        floorGateHistory[(size_t) grHistoryIdx] = gateDuty;
+        floorHangHistory[(size_t) grHistoryIdx] = hangDuty;
         grHistoryIdx = (grHistoryIdx + 1) % kGrHistorySize;
         lastPushMs   = nowMs;
     }
@@ -3133,7 +3160,12 @@ void LivestreamLevelerEditor::timerCallback()
     currentTruePeakDb  = tp;
     currentIntegratedLufs = il;
     currentIntegratedSecs = ils;
-    currentFloorActive = ga;
+    // ~150 ms one-pole at the 30 Hz data tick.
+    {
+        const float activityTarget = juce::jlimit (
+            0.0f, 1.0f, gateDuty + kFloorHangVisualWeight * hangDuty);
+        currentFloorActivity += 0.2f * (activityTarget - currentFloorActivity);
+    }
 
     // Meter panel (columns + hero callout), then the Gain Activity
     // banner + body (the banner's CEILING readout included). paint()'s

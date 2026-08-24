@@ -136,7 +136,11 @@ private:
     float currentDialogBiasLu{7.0f};
     float currentTruePeakDb  {-1.0f};  // limiter ceiling; click CEILING for the menu
     juce::Rectangle<int> ceilingHitBounds;
-    bool  currentFloorActive {false};
+    // 0..1 smoothed floor activity for the FLOOR marker and the LUFS-bar
+    // tint, hang weighted below a real gate close. Smoothed over ~150 ms
+    // because those two are condition indicators, not time series — the
+    // raw per-tick fraction makes them shimmer.
+    float currentFloorActivity {0.0f};
 
     // Dialog Bias knob inner-disc state. Magnitude meter, sage. Fill is
     // currentBias / userDialogBiasSetting (so full = your knob is fully
@@ -185,21 +189,34 @@ private:
 
     // Gain-history ring buffers. 240 samples pushed on the 30 Hz data
     // tick = 8 s of recent gain decomposed by stage:
-    //   grHistory    — AGC gain, signed (positive = cut, negative = boost)
-    //   compHistory  — Vari Comp GR (cut only)
-    //   limHistory   — True Peak limiter GR (cut only)
-    //   floorHistory — 1 while the AGC gate is holding (Floor active)
-    // All four share grHistoryIdx (pushed together each tick; the
+    //   grHistory        — AGC gain, signed (positive = cut, negative = boost)
+    //   compHistory      — Vari Comp GR (cut only)
+    //   limHistory       — True Peak limiter GR (cut only)
+    //   floorGateHistory — 0..1 fraction of the tick the gate was closed
+    //   floorHangHistory — 0..1 fraction spent in the spoken word-hole hang
+    // All five share grHistoryIdx (pushed together each tick; the
     // index points at the oldest sample). They drive the Gain Activity
     // panel's two lanes: the leveling unit on top (AGC signed, with
     // comp GR banded under its cut curve and a sage wash while Floor
     // holds), limiter alone below.
+    //
+    // The two floor lanes are fractions, not flags. The hang lasts
+    // ~300 ms and fires on nearly every gap in speech, so a flag sampled
+    // once per tick aliased into a picket fence; a fraction renders as
+    // density instead. They stay separate because the hang is normal
+    // operation and paints far lighter than a real gate close.
     static constexpr int kGrHistorySize = 240;
-    std::array<float, kGrHistorySize> grHistory    {};
-    std::array<float, kGrHistorySize> compHistory  {};
-    std::array<float, kGrHistorySize> limHistory   {};
-    std::array<std::uint8_t, kGrHistorySize> floorHistory {};
+    std::array<float, kGrHistorySize> grHistory        {};
+    std::array<float, kGrHistorySize> compHistory      {};
+    std::array<float, kGrHistorySize> limHistory       {};
+    std::array<float, kGrHistorySize> floorGateHistory {};
+    std::array<float, kGrHistorySize> floorHangHistory {};
     int grHistoryIdx {0};
+
+    // Previous tallies, for differencing into the per-tick fractions above.
+    std::uint32_t lastFloorGateHeld  {0};
+    std::uint32_t lastFloorHangHeld  {0};
+    std::uint32_t lastFloorProcessed {0};
 
     // ── 60 Hz display clock over 30 Hz data ──────────────────────────
     // The timer runs at 60 Hz for display smoothness (ballistics,
