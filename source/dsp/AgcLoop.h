@@ -189,6 +189,11 @@ public:
         bool  spectrallyCollapsed = false;
         bool  dialogSectionActive = false;
         float gapDepth            = 0.0f;
+        // Floor is holding the ride without the gate being closed: the
+        // spoken word-hole hang. Separate from gateActive so the gate's
+        // own meaning stays "closed", but the UI can show both as
+        // "FLOOR is holding" — the hang is the common case on speech.
+        bool  floorHoldActive     = false;
     };
 
     void prepare (double sampleRate, int numChannels)
@@ -509,6 +514,11 @@ public:
 
     // True while the gate is freezing the AGC integrator.
     bool isGated() const noexcept { return gated; }
+
+    // True while a spoken word-hole hang is freezing the integrator with
+    // the gate still open. Same operator-visible meaning as isGated()
+    // ("Floor is holding"), different DSP state.
+    bool isFloorHolding() const noexcept { return holdGainForSpokenFloor; }
 
     // True while the leveler's confidence-weighted detector says we're in a
     // dialog section. Used by the Vari Comp stage to crossfade to a speech-
@@ -1829,6 +1839,7 @@ private:
         diagnostics.spectrallyCollapsed = spectrallyCollapsed;
         diagnostics.dialogSectionActive = dialogSectionActive;
         diagnostics.gapDepth            = gapDepthAvg;
+        diagnostics.floorHoldActive     = holdGainForSpokenFloor;
     }
 
     void updateBallistics()
@@ -1853,9 +1864,15 @@ private:
         rel2CoefFast = timeCoef (sr, params.releaseMs * 0.001 * kCascadeTcScale * 0.5);
         // Latched spoken ride: halfway between the user's Speed and
         // Speed 10 (200 / 700 ms). Full Speed 10 was grabbing dialogue
-        // a bit hard; music stays on the knob.
-        att2CoefSpoken = timeCoef (sr, (params.attackMs  * 0.001 + 0.200) * 0.5 * kCascadeTcScale);
-        rel2CoefSpoken = timeCoef (sr, (params.releaseMs * 0.001 + 0.700) * 0.5 * kCascadeTcScale);
+        // a bit hard; music stays on the knob. Clamped so the spoken
+        // path can never be SLOWER than what the operator asked for —
+        // Vocal Rider pins 80 / 250 ms, quicker than Speed 10, and the
+        // plain average would drag speech back to 140 / 475 ms on the
+        // one content type Vocal Rider exists to ride.
+        const double attS = params.attackMs  * 0.001;
+        const double relS = params.releaseMs * 0.001;
+        att2CoefSpoken = timeCoef (sr, std::min (attS, (attS + 0.200) * 0.5) * kCascadeTcScale);
+        rel2CoefSpoken = timeCoef (sr, std::min (relS, (relS + 0.700) * 0.5) * kCascadeTcScale);
     }
 
     void updateHold()

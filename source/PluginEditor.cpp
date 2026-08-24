@@ -185,6 +185,26 @@ namespace
         return { (float) kSitLineLabelX, markerY - 9.0f, (float) kVbiasLabelW, 18.0f };
     }
 
+    // TRGT and FLOOR share the gutter, so their 18 px hit areas overlap
+    // once the two markers are within ~4 LU of each other (4.67 px/LU) —
+    // reachable at Floor −22 / Target −24. Testing them in a fixed order
+    // would let whichever came first swallow the other's handle. Resolve
+    // an ambiguous point by which marker line it's actually nearer.
+    enum class GutterHandle { None, Target, Floor };
+
+    inline GutterHandle gutterHandleAt (juce::Point<float> pos, float targetY, float floorY)
+    {
+        const bool onTarget = markerHitArea ((float) kTargetMarkerCx, targetY).contains (pos);
+        const bool onFloor  = floorMarkerHitArea (floorY).contains (pos);
+
+        if (onTarget && onFloor)
+            return std::abs (pos.y - floorY) < std::abs (pos.y - targetY)
+                       ? GutterHandle::Floor : GutterHandle::Target;
+        if (onTarget) return GutterHandle::Target;
+        if (onFloor)  return GutterHandle::Floor;
+        return GutterHandle::None;
+    }
+
     // Hero callout geometry — shared between paint() and the mouse
     // handlers so the INTEGRATED half's click-to-reset hit area can
     // never drift from where the box is drawn.
@@ -2549,7 +2569,8 @@ juce::String LivestreamLevelerEditor::getTooltip()
     // Only the FLOOR label answers — empty everywhere else so the
     // window chrome doesn't grow a tooltip.
     const auto pos = getMouseXYRelative().toFloat();
-    if (floorMarkerHitArea (lufsToY (currentFloorLufs)).contains (pos))
+    if (gutterHandleAt (pos, lufsToY (currentTargetLufs), lufsToY (currentFloorLufs))
+        == GutterHandle::Floor)
         return juce::String (juce::CharPointer_UTF8 (
             "Floor — below this line the automatic gain control stops "
             "adjusting levels, so room noise and dead air don't get "
@@ -2577,10 +2598,8 @@ void LivestreamLevelerEditor::mouseMove (const juce::MouseEvent& e)
         return;
     }
 
-    const auto tArea = markerHitArea ((float) kTargetMarkerCx, lufsToY (currentTargetLufs));
-    const auto fArea = floorMarkerHitArea (lufsToY (currentFloorLufs));
-
-    if (tArea.contains (e.position) || fArea.contains (e.position))
+    if (gutterHandleAt (e.position, lufsToY (currentTargetLufs), lufsToY (currentFloorLufs))
+        != GutterHandle::None)
         setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
     else if (integratedHalfBounds().contains (e.position)
              || ceilingHitBounds.toFloat().contains (e.position))
@@ -2626,28 +2645,30 @@ void LivestreamLevelerEditor::mouseDown (const juce::MouseEvent& e)
     }
 
     const float ty = lufsToY (currentTargetLufs);
-    const auto tArea = markerHitArea ((float) kTargetMarkerCx, ty);
-    if (tArea.contains (e.position))
-    {
-        if (auto* param = proc.apvts.getParameter ("target"))
-        {
-            activeDrag  = Drag::Target;
-            dragOffsetY = e.position.y - ty;
-            param->beginChangeGesture();
-        }
-        return;
-    }
-
     const float fy = lufsToY (currentFloorLufs);
-    const auto fArea = floorMarkerHitArea (fy);
-    if (fArea.contains (e.position))
+
+    switch (gutterHandleAt (e.position, ty, fy))
     {
-        if (auto* param = proc.apvts.getParameter ("floor"))
-        {
-            activeDrag  = Drag::Floor;
-            dragOffsetY = e.position.y - fy;
-            param->beginChangeGesture();
-        }
+        case GutterHandle::Target:
+            if (auto* param = proc.apvts.getParameter ("target"))
+            {
+                activeDrag  = Drag::Target;
+                dragOffsetY = e.position.y - ty;
+                param->beginChangeGesture();
+            }
+            break;
+
+        case GutterHandle::Floor:
+            if (auto* param = proc.apvts.getParameter ("floor"))
+            {
+                activeDrag  = Drag::Floor;
+                dragOffsetY = e.position.y - fy;
+                param->beginChangeGesture();
+            }
+            break;
+
+        case GutterHandle::None:
+            break;
     }
 }
 
@@ -2816,7 +2837,7 @@ void LivestreamLevelerEditor::timerCallback()
     if (auto* peakChoice = dynamic_cast<juce::AudioParameterChoice*> (
             proc.apvts.getParameter ("truePeak")))
         tp = mkc::TruePeakCeilings::dbFromIndex (peakChoice->getIndex());
-    const bool  ga  = proc.isGateActive();
+    const bool  ga  = proc.isFloorHolding();
     const float il  = proc.getIntegratedLufs();
     const int   ils = proc.getIntegratedSeconds();
 

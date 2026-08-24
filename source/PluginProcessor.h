@@ -77,6 +77,11 @@ public:
     float getVariSatLevel()  const noexcept { return variSatLevel.load (std::memory_order_relaxed); }
     float getOutputPeakDb()  const noexcept { return outputPeakDb.load(std::memory_order_relaxed); }
     bool  isGateActive()     const noexcept { return gateActive.load (std::memory_order_relaxed); }
+    // Floor is holding the AGC ride, whether by a closed gate or by the
+    // spoken word-hole hang. This — not isGateActive() — is what the
+    // FLOOR marker and the Gain Activity wash should follow: on speech
+    // the hang is the case an operator is troubleshooting.
+    bool  isFloorHolding()   const noexcept { return floorHolding.load (std::memory_order_relaxed); }
     // 0..1 dialog-modulation amount currently applied to the Vari Comp
     // (smoothed dbiasNorm). Editor reads this each tick to lerp the
     // Vari Comp knob's fill colour between music (coral) and dialog
@@ -296,6 +301,7 @@ private:
     std::atomic<float> variSatLevel {0.0f};   // Vari Sat residue envelope (linear), drives editor glow
     std::atomic<float> outputPeakDb {-100.0f};
     std::atomic<bool>  gateActive   {false};
+    std::atomic<bool>  floorHolding {false};   // gate closed OR spoken word-hole hang
     // Smoothed dialog-modulation amount (dbiasNorm), 0 = music endpoint,
     // 1 = dialog endpoint. Updated by processInternal each block from
     // leveler bias / Vari Mode pill / LF surge override, ramped per
