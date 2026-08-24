@@ -1528,10 +1528,16 @@ private:
             --applauseProtectSamps;
         applauseCandidateActive = applauseProtectSamps > 0;
 
-        // Score hold: instant attack, ~800 ms release smooths brief
-        // mod dips through inter-phrase pauses. Applause freeze
+        // Score hold: instant attack, 1.5 s release (scoreRelCoef) smooths
+        // brief mod dips through inter-phrase pauses. Applause freeze
         // overrides the release so the score doesn't decay during
         // detected applause moments.
+        //
+        // Worth knowing how rarely this release actually runs: the whole
+        // detector update is skipped while gated or spectrally collapsed,
+        // so a real pause freezes the score instead of releasing it. This
+        // line only moves on live, above-floor, non-applause content that
+        // scores low — music coming in, essentially.
         if (rawScore >= scoreEnv)      scoreEnv = rawScore;
         else if (applauseHoldActive)   { /* hold scoreEnv — applause */ }
         else                           scoreEnv = smoothToward (scoreEnv, scoreRelCoef, rawScore);

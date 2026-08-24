@@ -4114,6 +4114,43 @@ namespace
         CHECK (std::abs (readProcessorParameter (processor, "agcRange", 999.0f) - 0.0f) < 0.001f);
     }
 
+    void testProcessorRestoresStateContainingRetiredParameter()
+    {
+        // Sessions saved before Vocal Rider was retired still carry a
+        // <PARAM id="vocalRider"> entry. Restoring one must not throw the
+        // rest of the state away — the failure mode would be an operator
+        // reopening last Sunday's project to default settings.
+        LivestreamLevelerProcessor processor;
+
+        juce::MemoryBlock stateBlock;
+        processor.getStateInformation (stateBlock);
+        auto xml = std::unique_ptr<juce::XmlElement> (
+            LivestreamLevelerProcessor::getXmlFromBinary (stateBlock.getData(), (int) stateBlock.getSize()));
+        CHECK (xml != nullptr);
+        if (xml == nullptr)
+            return;
+
+        CHECK (findParameterXml (*xml, "vocalRider") == nullptr);
+
+        auto* targetXml = findParameterXml (*xml, "target");
+        CHECK (targetXml != nullptr);
+        if (targetXml == nullptr)
+            return;
+        targetXml->setAttribute ("value", -16.0);
+
+        auto* legacy = xml->createNewChildElement ("PARAM");
+        legacy->setAttribute ("id", "vocalRider");
+        legacy->setAttribute ("value", 1.0);
+
+        juce::MemoryBlock legacyStateBlock;
+        LivestreamLevelerProcessor::copyXmlToBinary (*xml, legacyStateBlock);
+        processor.setStateInformation (legacyStateBlock.getData(), (int) legacyStateBlock.getSize());
+
+        // The retired id stays unknown, and the neighbouring value survives.
+        CHECK (processor.apvts.getParameter ("vocalRider") == nullptr);
+        CHECK (std::abs (readProcessorParameter (processor, "target", 999.0f) - -16.0f) < 0.001f);
+    }
+
     void testProcessorParameterIdsAreCurrent()
     {
         LivestreamLevelerProcessor processor;
@@ -4894,6 +4931,7 @@ int main()
     testProcessorRampsTrimJumps();
     testProcessorRejectsMalformedState();
     testProcessorClampsRestoredParameterState();
+    testProcessorRestoresStateContainingRetiredParameter();
     testProcessorParameterIdsAreCurrent();
     testTruePeakCeilingsAreHalfDbSteps();
     testHostExposesOnlyOperatorParameters();
