@@ -2541,6 +2541,7 @@ namespace
         // detector live through pauses, this is the assertion that fires.
         CHECK (paused.gateActive);
         CHECK (paused.dialogSectionActive);
+        CHECK_LT (std::abs (paused.voiceScore - armed.voiceScore), 0.001f);
         CHECK_GT (paused.spokenRideW, 0.9f);
     }
 
@@ -2563,6 +2564,7 @@ namespace
 
         juce::AudioBuffer<float> buffer (2, kBlockSize);
         double speechPhase = 0.0, musicClock = 0.0;
+        std::uint32_t noiseState = 0x5a17c0deu;
 
         const int armBlocks = (int) (kSampleRate * 7.0 / kBlockSize);
         for (int b = 0; b < armBlocks; ++b)
@@ -2573,34 +2575,135 @@ namespace
         }
         CHECK_GT (agc.getDiagnostics().spokenRideW, 0.9f);
 
-        // Sample every block so a single-block collapse can't hide.
-        //
-        // Only the first half second is measurable: piano keeps
-        // applauseCandidateActive latched, and that hits the section-gap /
-        // applause early return above this block, which stalls the gain
-        // integrator AND leaves spokenRideEnv frozen wherever it got to.
-        // Harmless — nothing rides while the integrator is stalled, and the
-        // first live sample re-evaluates — but it means a longer window here
-        // would be measuring a freeze and calling it a ramp.
-        float prev = agc.getDiagnostics().spokenRideW;
+        // Quiet dense music stays live and above Floor without tripping the
+        // applause hold or show-level band-onset release. That makes this the
+        // actual score-loss path, not a frozen proxy for it.
+        const float startRide = agc.getDiagnostics().spokenRideW;
+        float prev = startRide;
         float worstStep = 0.0f;
-        const int musicBlocks = (int) (kSampleRate * 0.5 / kBlockSize);
+        bool reachedReleasePoint = false;
+        const int musicBlocks = (int) (kSampleRate * 4.0 / kBlockSize);
         for (int b = 0; b < musicBlocks; ++b)
         {
-            fillPianoLike (buffer, musicClock, dbToGain (-20.0f));
-            agc.setSpectralFlatness (0.45f);
+            fillDenseChorusLike (buffer, musicClock, noiseState, dbToGain (-36.0f));
+            agc.setSpectralFlatness (0.08f);
             processAgcBlock (agc, buffer);
             const float now = agc.getDiagnostics().spokenRideW;
             worstStep = std::max (worstStep, prev - now);
             prev = now;
+            if (agc.getDiagnostics().voiceScore < 0.45f)
+            {
+                reachedReleasePoint = true;
+                break;
+            }
         }
 
+        const auto released = agc.getDiagnostics();
         std::cout << "spoken ride easing out: end=" << prev
-                  << " worst per-block drop=" << worstStep << std::endl;
+                  << " worst per-block drop=" << worstStep
+                  << " score=" << released.voiceScore
+                  << " speechFrac=" << released.speechFrac
+                  << " applause=" << released.applauseHoldActive
+                  << " collapsed=" << released.spectrallyCollapsed
+                  << " gate=" << released.gateActive
+                  << " section=" << released.dialogSectionActive << std::endl;
 
         // Ramped out, not snapped. A 400 ms one-pole at this block rate moves
         // well under 0.1 per block; the old latch dropped 1.0 in one block.
+        CHECK (reachedReleasePoint);
+        CHECK_LT (prev, startRide - 0.3f);
+        CHECK_GT (prev, 0.05f);
         CHECK_LT (worstStep, 0.5f);
+
+        // Returning speech restarts the 2.5 s qualification. Residual fast
+        // weight from the old phrase must keep releasing during that hold,
+        // not freeze until the new phrase has fully re-earned the ride.
+        bool rearmStarted = false;
+        float rearmStartRide = prev;
+        const int rearmBlocks = (int) (kSampleRate * 0.5 / kBlockSize);
+        for (int b = 0; b < rearmBlocks; ++b)
+        {
+            fillSpeechLike (buffer, speechPhase, dbToGain (-24.0f));
+            agc.setSpectralFlatness (0.15f);
+            processAgcBlock (agc, buffer);
+            const auto blockState = agc.getDiagnostics();
+            if (! rearmStarted && blockState.voiceScore > 0.6f)
+            {
+                rearmStarted = true;
+                rearmStartRide = blockState.spokenRideW;
+            }
+        }
+        const auto rearming = agc.getDiagnostics();
+        CHECK (rearming.dialogSectionActive);
+        CHECK_GT (rearming.voiceScore, 0.6f);
+        CHECK (rearmStarted);
+        CHECK_LT (rearming.spokenRideW, rearmStartRide - 0.1f);
+    }
+
+    void testAgcPartialSungWeightSnapsOffSpokenRide()
+    {
+        mkc::dsp::AgcLoop agc;
+        agc.prepare (kSampleRate, 2);
+
+        auto params = defaultAgcParams();
+        params.targetLufs = -14.0f;
+        params.depth = 0.8f;
+        params.dialogBias = 5.0f;
+        params.gateLufs = -80.0f;
+        agc.setParams (params);
+
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        double speechPhase = 0.0;
+        const int armBlocks = (int) (kSampleRate * 7.0 / kBlockSize);
+        for (int b = 0; b < armBlocks; ++b)
+        {
+            fillSpeechLike (buffer, speechPhase, dbToGain (-24.0f));
+            agc.setSpectralFlatness (0.15f);
+            processAgcBlock (agc, buffer);
+        }
+        CHECK_GT (agc.getDiagnostics().spokenRideW, 0.9f);
+
+        // Pair the exact boundary: 0.119 is still spoken, while 0.12 is the
+        // inclusive sung corner. Mosaic 14:28 reached about 0.14.
+        agc.setSungVoiceWeightForTest (0.119f);
+        fillSpeechLike (buffer, speechPhase, dbToGain (-24.0f));
+        agc.setSpectralFlatness (0.15f);
+        processAgcBlock (agc, buffer);
+        CHECK_GT (agc.getDiagnostics().spokenRideW, 0.9f);
+
+        agc.setSungVoiceWeightForTest (0.12f);
+        fillSpeechLike (buffer, speechPhase, dbToGain (-24.0f));
+        agc.setSpectralFlatness (0.15f);
+        processAgcBlock (agc, buffer);
+
+        const auto sungBoundary = agc.getDiagnostics();
+        CHECK (sungBoundary.dialogSectionActive);
+        CHECK_LT (sungBoundary.spokenRideW, 0.01f);
+
+        // The same sung cutoff owns word-hole hang. Partial sung content
+        // must close Floor immediately instead of receiving the 300 ms
+        // spoken hold after its fast ride has already been removed.
+        bool sawFloorHold = false;
+        const int silentBlocks = (int) (kSampleRate * 0.1 / kBlockSize);
+        for (int b = 0; b < silentBlocks; ++b)
+        {
+            buffer.clear();
+            processAgcBlock (agc, buffer);
+            sawFloorHold = sawFloorHold || agc.getDiagnostics().floorHoldActive;
+        }
+        CHECK (! sawFloorHold);
+
+        // Test injection is state, not configuration. reset() must restore
+        // the natural classifier before another scenario reuses this object.
+        agc.reset();
+        agc.setParams (params);
+        for (int b = 0; b < armBlocks; ++b)
+        {
+            fillSpeechLike (buffer, speechPhase, dbToGain (-24.0f));
+            agc.setSpectralFlatness (0.15f);
+            processAgcBlock (agc, buffer);
+        }
+        CHECK_GT (agc.getDiagnostics().spokenRideW, 0.9f);
     }
 
     void testAgcSpokenWordHolesDoNotGate()
@@ -4907,6 +5010,7 @@ int main()
     testAgcSpokenRideNeverSlowerThanOperatorSpeed();
     testAgcSpokenRideSurvivesSilentPause();
     testAgcSpokenRideEasesOffRatherThanStepping();
+    testAgcPartialSungWeightSnapsOffSpokenRide();
     testAgcSpokenWordHolesDoNotGate();
     testAgcQuietDialogGapsStillClimb();
     testAgcDialogBiasZeroLeavesNoTail();

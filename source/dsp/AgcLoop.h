@@ -431,6 +431,9 @@ public:
         spokenBelowFloorSamps = 0;
         holdGainForSpokenFloor = false;
         lastSungVoiceW = 0.0f;
+       #if STREAM_LEVELER_PROCESSOR_TEST
+        testSungVoiceWeight = -1.0f;
+       #endif
         subFracSlow  = 0.0f;
         spectrallyCollapsed = false;
         MbpMs        = 1.0e-12f;
@@ -517,6 +520,13 @@ public:
         extFlatness = std::clamp (finiteOr (flatness, 1.0f), 0.0f, 1.0f);
         extContrast = std::clamp (finiteOr (contrast, 1.0f), 0.0f, 1.0f);
     }
+
+   #if STREAM_LEVELER_PROCESSOR_TEST
+    void setSungVoiceWeightForTest (float weight) noexcept
+    {
+        testSungVoiceWeight = std::clamp (finiteOr (weight, 0.0f), 0.0f, 1.0f);
+    }
+   #endif
 
     // Magnitude of the active Dialog Bias target offset, in dB (positive).
     float getLastBiasDb() const noexcept { return lastBiasDb; }
@@ -685,7 +695,7 @@ private:
                 // that still scores as voice keeps riding; a
                 // show-level pause actually gates.
                 const bool spokenSection = dialogSectionActive
-                                        && lastSungVoiceW < 0.20f;
+                                        && lastSungVoiceW < 0.12f;
                 if (spokenSection)
                 {
                     if (spokenBelowFloorSamps < spokenGateHangSamps)
@@ -971,7 +981,11 @@ private:
         // prayer/sermon sit above 0.44 and keep the ride.
         const float speechMod = normalise01 (modAvg, 0.38f, 0.44f);
         const float voiceBandW = normalise01 (diagnostics.speechFrac, 0.85f, 0.89f);
-        const float sungVoiceW = (1.0f - speechMod) * voiceBandW;
+        float sungVoiceW = (1.0f - speechMod) * voiceBandW;
+       #if STREAM_LEVELER_PROCESSOR_TEST
+        if (testSungVoiceWeight >= 0.0f)
+            sungVoiceW = testSungVoiceWeight;
+       #endif
         lastSungVoiceW = sungVoiceW;
 
         // Dialog ride/floor are for articulated speech. Voice Bias may
@@ -989,7 +1003,7 @@ private:
         const bool spokenEngage = dialogSectionActive
                                && sungVoiceW < 0.12f
                                && scoreEnv >= kBiasSureScore;
-        if (! dialogSectionActive || sungVoiceW > 0.20f)
+        if (! dialogSectionActive || sungVoiceW >= 0.12f)
         {
             spokenRideEnv = 0.0f;
             spokenRideSamps = 0;
@@ -997,8 +1011,14 @@ private:
         else if (spokenEngage)
         {
             if (spokenRideSamps < spokenRideHoldSamps)
+            {
                 ++spokenRideSamps;
-            if (spokenRideSamps >= spokenRideHoldSamps)
+                // A new phrase has not re-earned the fast ride yet. Keep
+                // releasing any weight left by the previous handoff instead
+                // of pinning it through the whole qualification window.
+                spokenRideEnv = smoothToward (spokenRideEnv, spokenRideRelCoef, 0.0f);
+            }
+            else
                 spokenRideEnv = smoothToward (spokenRideEnv, spokenRideAttCoef, 1.0f);
         }
         else
@@ -2060,6 +2080,9 @@ private:
     int   spokenGateHangSamps {0};
     bool  holdGainForSpokenFloor {false};
     float lastSungVoiceW {0.0f};
+   #if STREAM_LEVELER_PROCESSOR_TEST
+    float testSungVoiceWeight {-1.0f};
+   #endif
     FloorActivity floorActivity {};
 
     // M/S center-dominance for the speech band. Voice is mono and centered
