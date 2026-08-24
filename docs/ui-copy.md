@@ -14,7 +14,7 @@ Hover delay is 600 ms. Floor is hover-only on the existing sage **FLOOR** label 
 
 Current:
 
-> Input Trim — static gain at the front of the chain that sets how hot the source hits the leveler. Adjust trim to have music content hit the coral zone and voice content hit the teal zone.
+> Input Trim — static gain at the front of the chain that sets how hot the source hits the leveler. Land a medium chorus on the coral zone and let a bigger bridge sit a little over. Voice content should hit the teal zone.
 
 ### Target LUFS
 
@@ -42,7 +42,7 @@ Current:
 
 Current:
 
-> Floor — below this line the automatic gain control stops adjusting levels, so room noise and dead air don't get boosted. Drag the label to move it above your show's noise floor.
+> Floor — below this line the automatic gain control stops adjusting levels, so room noise and dead air don't get boosted. Drag the label to move it. A sage wash on Gain Activity shows when it's holding.
 
 
 
@@ -72,7 +72,7 @@ Current:
 
 Current:
 
-> Learn — listens for 10 seconds and sets Input Trim so your program lands in the AGC's working range. Run it on real material (music or a person out front) and keep hands off the trim knob. Click again to cancel.
+> Learn — listens for 10 seconds and sets Input Trim from typical level in that window. Run it on a medium chorus — not a sparse verse, not the peak bridge. A bigger chorus or bridge a couple of dB over target is what you want. Keep hands off the trim knob. Click again to cancel.
 
 
 

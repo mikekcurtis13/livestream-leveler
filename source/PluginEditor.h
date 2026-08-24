@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include <array>
+#include <cstdint>
 
 #include "BetaOverlay.h"
 #include "PluginProcessor.h"
@@ -90,12 +91,13 @@ private:
     void applyContentModeUi();
 
     // Learn — one-shot trim calibration, the "stop making the user do
-    // expert work" move. Pill under the Input Trim knob: click, play
-    // real program for 10 seconds, and trim is set so the measured
-    // input lands on the effective target the AGC will settle at for
-    // that content (target − mean bias asymptote — so a spoken
-    // soundcheck calibrates against the VBIAS line and music against
-    // TRGT, even when the slow live bias hasn't caught up yet).
+    // expert work" move. Pill under the Input Trim knob: click, play a
+    // medium chorus (not a sparse verse, not the peak bridge) for 10 seconds, and
+    // trim is set so typical level in the window lands on the effective
+    // target the AGC will settle at for that content (target − mean
+    // bias asymptote — so a spoken soundcheck calibrates against the
+    // VBIAS line and music against TRGT). Loud moments in the window,
+    // and a bigger bridge after it, sit a couple dB over — that's intended.
     // Editor-local state machine driven by the timer's 30 Hz data
     // tick; the only DSP involvement is the meters it already polls. Cancels if the
     // operator moves the trim knob mid-listen (their gesture wins) or
@@ -104,7 +106,7 @@ private:
     int    learnTicksLeft      { 0 };     // >0 while listening
     int    learnFlashTicks     { 0 };     // >0 while showing a result flash
     float  learnStartTrim      { 0.0f };
-    double learnInputEnergySum { 0.0 };   // mean-square accumulation (energy domain)
+    double learnInputLufsSum   { 0.0 };   // dB-domain mean of IN short-term LUFS
     double learnEffTargetSum   { 0.0 };   // dB-domain mean of (target − bias asymptote)
     int    learnValidTicks     { 0 };
     void   startLearn();
@@ -123,7 +125,7 @@ private:
     float currentCompGr     {0.0f};
     float currentLimGr      {0.0f};
     float currentTargetLufs {-16.0f};
-    float currentFloorLufs  {-40.0f};
+    float currentFloorLufs  {-50.0f};
     float currentIntegratedLufs {-100.0f};   // gated integrated since reset — left hero readout
     int   currentIntegratedSecs {-1};        // elapsed since reset; -1 sentinel forces first paint
     float currentAgcBoostLimitDb {12.0f};
@@ -183,17 +185,20 @@ private:
 
     // Gain-history ring buffers. 240 samples pushed on the 30 Hz data
     // tick = 8 s of recent gain decomposed by stage:
-    //   grHistory   — AGC gain, signed (positive = cut, negative = boost)
-    //   compHistory — Vari Comp GR (cut only)
-    //   limHistory  — True Peak limiter GR (cut only)
-    // All three share grHistoryIdx (pushed together each tick; the
+    //   grHistory    — AGC gain, signed (positive = cut, negative = boost)
+    //   compHistory  — Vari Comp GR (cut only)
+    //   limHistory   — True Peak limiter GR (cut only)
+    //   floorHistory — 1 while the AGC gate is holding (Floor active)
+    // All four share grHistoryIdx (pushed together each tick; the
     // index points at the oldest sample). They drive the Gain Activity
     // panel's two lanes: the leveling unit on top (AGC signed, with
-    // comp GR banded under its cut curve), limiter alone below.
+    // comp GR banded under its cut curve and a sage wash while Floor
+    // holds), limiter alone below.
     static constexpr int kGrHistorySize = 240;
-    std::array<float, kGrHistorySize> grHistory   {};
-    std::array<float, kGrHistorySize> compHistory {};
-    std::array<float, kGrHistorySize> limHistory  {};
+    std::array<float, kGrHistorySize> grHistory    {};
+    std::array<float, kGrHistorySize> compHistory  {};
+    std::array<float, kGrHistorySize> limHistory   {};
+    std::array<std::uint8_t, kGrHistorySize> floorHistory {};
     int grHistoryIdx {0};
 
     // ── 60 Hz display clock over 30 Hz data ──────────────────────────

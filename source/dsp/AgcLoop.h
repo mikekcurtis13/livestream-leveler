@@ -26,10 +26,11 @@ class AgcLoop
     static constexpr float kLufsOffset = -0.691f;
     static constexpr float kMinMeanSquare = 1.0e-12f;
     static constexpr float kMinPeakLin = 1.0e-6f;
-    // Keep section gaps sticky for real speech/prayer pauses, but require
-    // stronger current voice evidence before granting the full dialog ride
-    // and floor. Sung vocal over pads often lives in the gap between these.
-    static constexpr float kSectionGapVoiceActive = 0.30f;
+    // Ride/floor still want current voice evidence (kDialogRideVoiceActive).
+    // Section-gap freeze is wider: it uses the bias sure/unsure band so
+    // sung inter-phrase holes (score ~0.17–0.35, Mosaic Pat 13:44) freeze
+    // instead of re-boosting. Prayer/sermon stay above kBiasSureScore while
+    // sounding, so they still lift.
     static constexpr float kDialogRideVoiceActive = 0.45f;
     // Section entry. Keep > 0.5 so the centerWeight floor cannot latch a
     // section on wide-stereo voice by itself (see updateDialogScoreState).
@@ -74,6 +75,11 @@ class AgcLoop
     // already sits well above 0.60, so they snap on rather than hang.
     static constexpr float kBiasUnsureScore = 0.50f;
     static constexpr float kBiasSureScore = 0.60f;
+    // Gap-depth veto + sung-boost brake share these corners. Articulated
+    // speech windows measure ≥ 0.93; held sung vowels sit ~0.79. Below
+    // kGapDepthLow is sung; above kGapDepthHigh is spoken.
+    static constexpr float kGapDepthLow  = 0.82f;
+    static constexpr float kGapDepthHigh = 0.92f;
 
     static float finiteOr (float value, float fallback) noexcept
     {
@@ -159,7 +165,7 @@ public:
         float releaseMs  = 3000.0f;
         float maxBoostDb = 12.0f;
         float maxCutDb   = 24.0f;
-        float gateLufs   = -45.0f;   // freeze below this loudness
+        float gateLufs   = -50.0f;   // freeze below this loudness
         float gateHoldMs = 250.0f;   // once gated, stay gated at least this long
         float depth      = 1.0f;     // 0..1: how much of the loudness error to correct
         float dialogBias = 5.0f;     // 0..10 LU: max offset applied to AGC target on detected voice
@@ -182,6 +188,7 @@ public:
         bool  applauseHoldActive  = false;
         bool  spectrallyCollapsed = false;
         bool  dialogSectionActive = false;
+        float gapDepth            = 0.0f;
     };
 
     void prepare (double sampleRate, int numChannels)
@@ -199,22 +206,31 @@ public:
         // Fast detector for the gate decision so we freeze between phrases
         // before the AGC has time to push gain back up.
         gateMsCoef = timeCoef (sampleRate, 0.004);   // ~4 ms
+        // Spoken ride detector. 600 ms is the section-level music loop;
+        // a latched sermon needs to see an intensity drop in a couple
+        // hundred ms, not after a phrase. 250 ms is slower than a
+        // syllable so it does not pump, faster than Speed 5's music loop.
+        spokenMsCoef = timeCoef (sampleRate, 0.250);
         // Peak detector for crest-factor measurement. Instant attack catches
         // every consonant; ~500 ms exponential release lets the peak hold
         // across a phrase so the crest reading reflects the program, not the
         // last sample.
         peakRelCoef = timeCoef (sampleRate, 0.500);  // ~500 ms
-        // Dialog Bias smoothing — fast attack so DBIAS reaches its working
-        // value within the first phrase, slow release so a syllable gap,
-        // short breath, or pastor pause doesn't drop the bias and force a
-        // re-ramp on the next phrase. The 2.5 s release is the cost side of
-        // that trade: when a band slams in right after a sermon, its first
-        // few seconds play against a target still biased low until the bias
-        // drains. (The section ends fast via bandOnset; the bias tail does
-        // not — see updateDialogSectionState. A bandOnset-driven fast bias
-        // release is the obvious future fix.)
-        biasAttCoef = timeCoef (sampleRate, 1.3);    // ~1.3 s rising — slow enough a vocal-forward chorus is mostly over before bias bites
-        biasRelCoef = timeCoef (sampleRate, 2.5);    // ~2.5 s falling — sustains through brief pastor pauses
+        // Dialog Bias smoothing. Out of a section the attack is slow
+        // (~1.3 s) so a vocal-forward chorus is mostly over before bias
+        // bites. Once a section is already latched, snap on (~0.35 s)
+        // so the first sung phrase after a hole isn't playing against a
+        // still-climbing sandbag (Mosaic Pat 13:40). Slow ~2.5 s release
+        // so a syllable gap, short breath, or pastor pause doesn't drop
+        // the bias and force a re-ramp. Cost: when a band slams in right
+        // after a sermon, its first few seconds play against a target
+        // still biased low until the bias drains. (The section ends fast
+        // via bandOnset; the bias tail does not — see
+        // updateDialogSectionState. A bandOnset-driven fast bias release
+        // is the obvious future fix.)
+        biasAttCoef = timeCoef (sampleRate, 1.3);
+        biasAttCoefInSection = timeCoef (sampleRate, 0.35);
+        biasRelCoef = timeCoef (sampleRate, 2.5);
 
         // Voice-detection band: 200 Hz – 4 kHz speech band, one-pole HP and LP
         // chained. Crest factor is computed inside this band so kick drums and
@@ -310,6 +326,17 @@ public:
         // music-context value rather than relaxing it. Used to scale the
         // engage-hold dwell so song drops don't trip DBIAS.
         musicCtxOneMinusCoef = oneMinusTimeCoef (sampleRate, 30.0);
+        // Chorus-level LUFS memory: fast attack so a chorus plants the
+        // anchor, ~90 s release so a verse doesn't dump it. Frozen for
+        // real while dialogSectionActive (see updateEffectiveTarget).
+        musicAnchorAttCoef = timeCoef (sampleRate, 0.40);
+        musicAnchorRelOneMinusCoef = oneMinusTimeCoef (sampleRate, 90.0);
+        spokenRideHoldSamps = (int) (sampleRate * 2.5);
+        // Spoken floor hang: stay ungated through syllable/word holes so
+        // a −50 Floor doesn't chatter. Split from 400 ms so intimate
+        // prayer pauses actually close the gate. Real pauses still close
+        // after this; sung and music still close immediately.
+        spokenGateHangSamps = (int) (sampleRate * 0.30);
 
         // Harmonicity gate (v0.8.5). hfEnvFast reuses the 20 ms speech-band
         // envelope coefficient; the consonant-burst crest follows it with an
@@ -338,6 +365,7 @@ public:
         kw.reset();
         envMs        = 1.0e-12f;
         gateEnvMs    = 1.0e-12f;
+        spokenMs     = 1.0e-12f;
         gainDb       = 0.0f;
         gainDbStage1 = 0.0f;
         cachedGainDbForExp = 0.0f;   // matches gainDb=0 → cachedGainLin=1
@@ -378,12 +406,19 @@ public:
         // is; this prevents a transient sparseness=1 spike on first load.
         baselineLufs = -23.0f;
         lastSparseness = 0.0f;
+        musicAnchorLufs = -120.0f;
+        spokenRideEnv = 0.0f;
+        spokenRideSamps = 0;
+        spokenBelowFloorSamps = 0;
+        holdGainForSpokenFloor = false;
+        lastSungVoiceW = 0.0f;
         subFracSlow  = 0.0f;
         spectrallyCollapsed = false;
         MbpMs        = 1.0e-12f;
         SbpMs        = 1.0e-12f;
         modActive    = false;
         scoreEnv     = 0.0f;
+        scoreEnvPrev = 0.0f;
         applauseEvidence = 0.0f;
         applauseCandidateActive = false;
         applauseProtectSamps = 0;
@@ -397,6 +432,8 @@ public:
         gatedRunSamples  = 0;
         dialogSectionActive = false;
         sectionGapActive    = false;
+        lastVoicedUnderFloor = true;
+        voicedFastPeakLufs = -120.0f;
         sectionEngageSamps  = 0;
         sectionDecaySamps   = 0;
         hfEnvFast    = 0.0f;
@@ -432,7 +469,7 @@ public:
         params.releaseMs  = std::clamp (finiteOr (p.releaseMs, 3000.0f), 1.0f, 30000.0f);
         params.maxBoostDb = std::clamp (finiteOr (p.maxBoostDb, 12.0f),  0.0f, 36.0f);
         params.maxCutDb   = std::clamp (finiteOr (p.maxCutDb,   24.0f),  0.0f, 60.0f);
-        params.gateLufs   = std::clamp (finiteOr (p.gateLufs,  -45.0f), -120.0f, 0.0f);
+        params.gateLufs   = std::clamp (finiteOr (p.gateLufs,  -50.0f), -120.0f, 0.0f);
         params.gateHoldMs = std::clamp (finiteOr (p.gateHoldMs, 250.0f), 0.0f, 5000.0f);
         params.depth      = std::clamp (finiteOr (p.depth,        1.0f), 0.0f, 1.0f);
         params.dialogBias = std::clamp (finiteOr (p.dialogBias,   5.0f), 0.0f, 10.0f);
@@ -505,6 +542,7 @@ public:
         {
             const float envMsBefore = envMs;
             const float gateEnvMsBefore = gateEnvMs;
+            const float spokenMsBefore = spokenMs;
             const auto detectorFrame = updateDetectorFrame (io, n);
             float lufs = detectorFrame.lufs;
             const float gateLufs = detectorFrame.gateLufs;
@@ -519,6 +557,7 @@ public:
                 {
                     envMs = envMsBefore;
                     gateEnvMs = gateEnvMsBefore;
+                    spokenMs = spokenMsBefore;
                     // envMs was moved back — refresh lufs from it. In the common
                     // path envMs is untouched here, so detectorFrame.lufs (already
                     // lufsFromMeanSquare(envMs)) stands and the recompute is skipped.
@@ -526,7 +565,11 @@ public:
                 }
                 const bool inSectionGap = updateDialogSectionState (dialogScoreFrame.speechFrac, lufs);
                 const float effTarget = updateEffectiveTarget (lufs, inSectionGap);
-                updateGainRide (lufs, effTarget, inSectionGap, dialogScoreFrame.centerGate);
+                // Spoken word-holes keep detectors live (so scoreEnv can
+                // decay through a real pause) but freeze the integrator
+                // so Pull doesn't suck up into the gap.
+                if (! holdGainForSpokenFloor)
+                    updateGainRide (lufs, effTarget, inSectionGap, dialogScoreFrame.centerGate);
             }
 
             lastGrDb = applyCurrentGain (io, n);
@@ -540,6 +583,7 @@ private:
     void updateGateState (float gateLufs) noexcept
     {
         constexpr float gateHystDb = 3.0f;
+        holdGainForSpokenFloor = false;
 
         // Gate decision uses the FAST detector so we freeze within a few ms
         // of a phrase ending — before the slow AGC ballistics pull gain up.
@@ -548,6 +592,7 @@ private:
         // creep up before the next phrase lands.
         if (gated)
         {
+            spokenBelowFloorSamps = 0;
             // Count actual quiet, not time in the gated STATE: a long user
             // gateHold can keep the gate latched while loud content has
             // already resumed, and that must not count toward "modSlowEnv
@@ -570,6 +615,7 @@ private:
                 {
                     dialogSectionActive = false;
                     sectionDecaySamps   = 0;
+                    lastVoicedUnderFloor = true;
                 }
                 // Mod-cascade warmup (v0.9.1): after ≥1 s of gated quiet,
                 // modSlowEnv has decayed toward 0, so modIndex blows up for
@@ -586,7 +632,41 @@ private:
         }
         else
         {
-            if (gateLufs < params.gateLufs) { gated = true; gatedSamples = 0; }
+            if (gateLufs < params.gateLufs)
+            {
+                // Floor is a noise hold, not a speech chop. The 4 ms
+                // detector sees word holes at −80 even when Floor is
+                // −60, so dragging the marker down does not unstick
+                // them. In a latched spoken section, hang ~300 ms
+                // before closing: detectors stay live, gain holds so
+                // the hole isn't sucked up. Sung and music still
+                // close immediately. After the hang, off-mic prayer
+                // that still scores as voice keeps riding; a
+                // show-level pause actually gates.
+                const bool spokenSection = dialogSectionActive
+                                        && lastSungVoiceW < 0.20f;
+                if (spokenSection)
+                {
+                    if (spokenBelowFloorSamps < spokenGateHangSamps)
+                        ++spokenBelowFloorSamps;
+
+                    const bool shortDip = spokenBelowFloorSamps < spokenGateHangSamps;
+                    if (shortDip)
+                    {
+                        holdGainForSpokenFloor = true;
+                        return;
+                    }
+                    // Communion / off-mic prayer still needs to climb
+                    // after the hang; show-level speech does not.
+                    if (lastVoicedUnderFloor && scoreEnv >= kBiasSureScore)
+                        return;
+                }
+                gated = true;
+                gatedSamples = 0;
+                spokenBelowFloorSamps = 0;
+            }
+            else
+                spokenBelowFloorSamps = 0;
         }
     }
 
@@ -636,6 +716,25 @@ private:
         if (! inSectionGap && ! applauseCandidateActive && lufs > -50.0f)
             baselineLufs = smoothTowardOM (baselineLufs, baselineLufsOneMinusCoef, lufs);
 
+        // Chorus-level music memory. Peak-hold detector LUFS while the
+        // program is the band (no spoken section, score low, within 6 LU
+        // of TRGT so pads/verses don't count). Frozen through dialog so
+        // a 40-minute sermon still sits versus the last chorus.
+        constexpr float kMusicAnchorBandDb = 6.0f;
+        if (! dialogSectionActive && ! applauseCandidateActive && ! gated
+            && scoreEnv < 0.35f
+            && lufs > params.targetLufs - kMusicAnchorBandDb)
+        {
+            if (musicAnchorLufs < -80.0f)
+                musicAnchorLufs = lufs;
+            else if (lufs > musicAnchorLufs)
+                musicAnchorLufs = smoothToward (musicAnchorLufs, musicAnchorAttCoef, lufs);
+            else
+                musicAnchorLufs = smoothTowardOM (musicAnchorLufs,
+                                                  musicAnchorRelOneMinusCoef,
+                                                  lufs);
+        }
+
         // Sparseness signal: how far below recent baseline the
         // current loudness sits, gated by HF-presence so music
         // drops (chorus → verse, song → song transition) don't
@@ -654,35 +753,62 @@ private:
         const float sparseness  = deltaSpars * hfGate;
         lastSparseness = sparseness;
 
-        // DBIAS modulation: intimate dialog (sparseness ≈ 1) reduces
-        // the user-set DBIAS by up to 55%; projected dialog
-        // (sparseness=0) leaves DBIAS at the configured value.
-        //
-        // DBIAS is a *downward* target shift on dialog (effTarget =
-        // target − DBIAS), so REDUCING DBIAS on intimate raises
-        // effTarget back toward target and gives the AGC more lift.
-        // The first v0.5 attempt had this inverted — increasing
-        // DBIAS on intimate, which pulled effTarget further down
-        // and softened intimate output. v0.5.1 fixes the direction.
-        //
-        // Projected sermon (sparseness=0) keeps the full DBIAS so
-        // it still sits below band target (the v0.3.0+ "pastor
-        // shouldn't punch above the band at the same LUFS" intent).
-        // Music false-positives are filtered by the HF gate, so
-        // they can't reduce DBIAS on chorus content.
-        const float effDialogBias = std::max (
-            params.dialogBias * (1.0f - sparseness * 0.55f),
+        // DBIAS modulation: intimate dialog (sparseness ≈ 1) used to
+        // reduce the knob by up to 55% so quiet prayer got extra lift
+        // when the gate was eating words. With Floor −50 and a 300 ms
+        // spoken hang, those words already reach the rider, so relief
+        // is 25% — still a little extra vs projected, not a shove
+        // toward TRGT. Projected dialog (sparseness=0) keeps the
+        // full knob so it still sits below the band.
+        constexpr float kIntimateBiasRelief = 0.25f;   // was 0.55; gate now lets
+                                                       // quiet words through, so
+                                                       // intimate needs less extra lift
+        float effDialogBias = std::max (
+            params.dialogBias * (1.0f - sparseness * kIntimateBiasRelief),
             0.0f);
-        const float sectionBiasGate = dialogSectionActive ? 1.0f : 0.0f;
+
+        // Sit spoken versus the band, not versus TRGT alone.
+        // Mosaic's chorus already lives at −14, so a projected sermon
+        // that arrives at Voice Bias 5 (−19) feels a hair hot against
+        // it. Springdale's chorus is a few LU hot going in; after the
+        // music-near weight keeps that impact, the same −19 sit leaves
+        // the pastor 1–2 dB small versus the band. Hold the last
+        // chorus-level input LUFS through the spoken section and lean
+        // Voice Bias with it. Sung keeps full bias either way.
+        // Quiet prayer/communion stay far below sit, so the extra
+        // Mosaic sandbag stays off.
+        if (params.dialogBias > 0.0f && musicAnchorLufs > -80.0f)
+        {
+            const float overTarget = musicAnchorLufs - params.targetLufs;
+            const float hotT = smoothstep01 (overTarget, 0.8f, 3.5f);
+            const float atTargetT = 1.0f - smoothstep01 (overTarget, 0.0f, 2.0f);
+            const float speechMod = normalise01 (modAvg, 0.38f, 0.44f);
+            constexpr float kHotMixBiasCut = 0.32f;
+            effDialogBias *= (1.0f - kHotMixBiasCut * hotT * speechMod);
+
+            const float sitLufs = params.targetLufs
+                                - params.dialogBias * (1.0f - sparseness * kIntimateBiasRelief);
+            const float belowSit = sitLufs - lufs;
+            const float nearSitT = 1.0f - normalise01 (belowSit, 1.5f, 7.0f);
+            constexpr float kAtTargetExtraBias = 0.85f;
+            effDialogBias += kAtTargetExtraBias * atTargetT
+                           * (1.0f - sparseness) * nearSitT;
+            effDialogBias = std::clamp (effDialogBias, 0.0f, 10.0f);
+        }
+        const float voiceBand = normalise01 (diagnostics.speechFrac, 0.85f, 0.89f);
+        // Spoken dialog still waits for a section. A dry sung line is
+        // voice-band enough to sandbag immediately — otherwise Pull
+        // walks each phrase toward TRGT before the 2.5 s latch.
+        const float sectionBiasGate = dialogSectionActive ? 1.0f : voiceBand;
         const float biasConf = smoothstep01 (scoreEnv, kBiasUnsureScore, kBiasSureScore);
         const float biasTargetDb = effDialogBias * biasConf * sectionBiasGate;
 
         // Bias asymptote — where lastBiasDb settles if the content keeps
-        // sounding like it does right now: confidence-weighted DBIAS with
-        // no section latch and no attack smoothing. Learn averages against
-        // this instead of lastBiasDb; the 2.5 s section latch plus the
-        // ~1.3 s bias attack otherwise make a spoken learn window read
-        // mostly "no bias" and calibrate dialog to TRGT instead of SPEECH.
+        // sounding like it does right now: confidence-weighted Voice Bias
+        // with no attack smoothing. Learn averages against this instead
+        // of lastBiasDb; the ~1.3 s bias attack otherwise makes a spoken
+        // learn window read mostly "no bias" and calibrate dialog to TRGT
+        // instead of SPEECH.
         lastBiasAsymptoteDb = effDialogBias * biasConf;
 
         // DBIAS = 0 short-circuits to a hard zero offset — no smoothing
@@ -696,7 +822,8 @@ private:
         }
         else
         {
-            const float biasC = (biasTargetDb > lastBiasDb) ? biasAttCoef : biasRelCoef;
+            const float biasAtt = dialogSectionActive ? biasAttCoefInSection : biasAttCoef;
+            const float biasC = (biasTargetDb > lastBiasDb) ? biasAtt : biasRelCoef;
             lastBiasDb        = smoothToward (lastBiasDb, biasC, biasTargetDb);
         }
 
@@ -705,11 +832,37 @@ private:
 
     void updateGainRide (float lufs, float effTarget, bool inSectionGap, float centerGate) noexcept
     {
+        // Capture falling-score before this sample's bookkeeping overwrites
+        // the previous envelope. Instant-attack scoreEnv only falls on the
+        // 800 ms release — that's phrase decay, not a held prayer word.
+        const bool scoreFalling = scoreEnv < scoreEnvPrev;
+        scoreEnvPrev = scoreEnv;
+
+        // Leftover-boost freeze vs quiet-prayer climb. The slow 600 ms
+        // LUFS still sees the hole behind a short pickup (Pat 13:34
+        // RMS −30 after a −50 hole), so it looks "under floor" and
+        // lets Pull suck up leftover for the next phrase. Latch from
+        // the fast detector's peak while score is holding/rising:
+        // show-level voice peaks within ~16 LU of TRGT; off-mic
+        // communion (19:36) stays 20+ LU down.
+        if (scoreEnv >= kDialogRideVoiceActive && ! scoreFalling)
+        {
+            const float fastLufs = lufsFromMeanSquare (gateEnvMs);
+            voicedFastPeakLufs = std::max (voicedFastPeakLufs, fastLufs);
+            lastVoicedUnderFloor = voicedFastPeakLufs < (params.targetLufs - 18.0f);
+        }
+        else if (scoreEnv < kBiasUnsureScore)
+        {
+            voicedFastPeakLufs = -120.0f;
+        }
+
         // Section-gap freeze: hold gainDb at its current value through
         // the rest of this sample. Voice detection above keeps running
         // so section state and scoreEnv update normally — only the
-        // gain integrator stalls.
-        if (inSectionGap || (applauseCandidateActive && dialogSectionActive))
+        // gain integrator stalls. Skip the hold while still under the
+        // floor so off-mic prayer can climb (Mosaic 19:36–20:20).
+        if ((inSectionGap && ! lastVoicedUnderFloor)
+            || (applauseCandidateActive && dialogSectionActive))
             return;
 
         // Bed-aware depth: when audio sits well below target AND a
@@ -769,10 +922,67 @@ private:
         // above or below is unchanged; only the knee is removed. Gated by
         // dialogSectionActive, so music (never in a section) stays at
         // rideW = 0 and keeps the user's Pull and full bedness.
+        // Voice Bias may sandbag a sung line (lower target). Don't then
+        // grab each phrase toward that target at full dialog depth — and
+        // don't use syllabic mod as the cue, because articulated lyrics
+        // look like speech on the very notes that were +3 dB too loud.
+        // Dry-voice-band + below-speech mod is the sung-verse texture;
+        // prayer/sermon sit above 0.44 and keep the ride.
+        const float speechMod = normalise01 (modAvg, 0.38f, 0.44f);
+        const float voiceBandW = normalise01 (diagnostics.speechFrac, 0.85f, 0.89f);
+        const float sungVoiceW = (1.0f - speechMod) * voiceBandW;
+        lastSungVoiceW = sungVoiceW;
+
+        // Dialog ride/floor are for articulated speech. Voice Bias may
+        // sandbag a sung line (lower target); the floor must not then
+        // grab each phrase +3 dB toward that target. Scale rideW off so
+        // sung inherits Pull / music-quiet instead of the dialog boost.
         const float rideW = dialogSectionActive
             ? smoothstep01 (scoreEnv, kDialogRideVoiceActive - 0.05f,
-                                      kDialogRideVoiceActive + 0.05f)
+                                      kDialogRideVoiceActive + 0.05f) * (1.0f - sungVoiceW)
             : 0.0f;
+        // Fast spoken ride must not leak onto a sung line that only
+        // partially clears sungVoiceW (Mosaic 14:28 still had rideW
+        // ~0.14 and grabbed +10 dB on the new Speed-10 path). Require
+        // sungVoiceW near 0.
+        const float spokenWanted = (dialogSectionActive
+                                    && sungVoiceW < 0.12f
+                                    && scoreEnv >= kBiasSureScore)
+                                   ? 1.0f : 0.0f;
+        if (! dialogSectionActive || sungVoiceW > 0.20f)
+        {
+            spokenRideEnv = 0.0f;
+            spokenRideSamps = 0;
+        }
+        else if (spokenWanted > 0.5f)
+        {
+            if (spokenRideSamps < spokenRideHoldSamps)
+                ++spokenRideSamps;
+            spokenRideEnv = (spokenRideSamps >= spokenRideHoldSamps) ? 1.0f : 0.0f;
+        }
+        else
+        {
+            spokenRideSamps = 0;
+            spokenRideEnv = 0.0f;
+        }
+        // Quiet intimate prayer sits far under the band with a pad under
+        // it. Speed-10 was grabbing those whispers so the next piano hit
+        // inherited leftover boost. Dry show-level sermon (high crest,
+        // low sparseness) keeps the fast path. Off-mic + sparse + pad
+        // (low crest) slows boosts; cuts stay fast so a piano hit can
+        // still pull gain down.
+        const float intimateSlowW = lastVoicedUnderFloor
+            ? smoothstep01 (lastSparseness, 0.55f, 0.85f)
+              * (0.35f + 0.65f * (1.0f - crestFactor))
+            : 0.0f;
+        const float spokenFastW = rideW * spokenRideEnv;
+        const float spokenBoostW = spokenFastW * (1.0f - intimateSlowW);
+        // Spoken ride reads the 250 ms detector. The 600 ms loop still
+        // sees the loud phrase after he settles, so Speed-5 attack was
+        // cutting into the drop. Blend in with spokenBoostW so intimate
+        // prayer and music/sung keep the slow section-level reading.
+        const float spokenLufs = lufsFromMeanSquare (spokenMs);
+        const float errLufs = lufs + spokenBoostW * (spokenLufs - lufs);
         const float rideDepth     = params.depth + (1.0f - params.depth) * rideW;
         // Ease the bedness throttle from the 0.95 music keeps toward 0.50 on
         // confirmed dialog. Voice over a music bed (a prayer with pads)
@@ -795,20 +1005,40 @@ private:
         //
         // scoreEnv gating: comfort effect scales with voice
         // confidence so MUSIC is unaffected. Music has its own
-        // dynamics-preservation path via bedness + the music-
-        // quiet logic immediately below.
+        // dynamics-preservation path via bedness, the music-quiet
+        // logic below, and the distance weight on the music path
+        // (near errors take less Pull so a chorus sitting at the
+        // top of the choral range keeps impact).
         constexpr float comfortBandDb     = 10.0f;
         // 0.3 (v0.5.5) — half of v0.5.4's 0.6, per listening
         // feedback: sermon "relaxed too much" in v0.5.4. Halving
         // splits the difference between v0.5.1 hot sermon (−24.7)
         // and v0.5.4 relaxed sermon (−25.75) → target ~−25.2.
         constexpr float comfortMaxReduce  = 0.3f;
-        const float distanceFromTarget    = std::abs (effTarget - lufs);
+        const float distanceFromTarget    = std::abs (effTarget - errLufs);
         const float comfortT              = std::clamp (
             distanceFromTarget / comfortBandDb, 0.0f, 1.0f);
         const float comfortNorm           =
             1.0f - comfortT * comfortT * (3.0f - 2.0f * comfortT);
         const float comfortReduction     = comfortNorm * comfortMaxReduce * scoreEnv;
+
+        // Distance-from-target weight on the music/sung path (rideW ≈ 0).
+        // Voice comfort above already backs off close dialog, which is
+        // why Springdale's pastor-vs-band gap (15+ LU, spoken, far)
+        // evens out while Mosaic's already-tight music-vs-sermon gap
+        // was still collapsing: a chorus 1–3 LU over TRGT took full
+        // Pull. Near errors keep more of their offset; by ~5 LU the
+        // weight is out of the way so a lowered chorus or quiet mix
+        // still recovers. Spoken ride/floor (rideW → 1) is unchanged
+        // — don't pick at communion prayer by stealing that lift.
+        constexpr float musicNearStartDb   = 1.0f;
+        constexpr float musicNearFullDb    = 5.0f;
+        constexpr float musicNearMaxReduce = 0.40f;
+        const float musicFarT = smoothstep01 (std::abs (effTarget - lufs),
+                                              musicNearStartDb,
+                                              musicNearFullDb);
+        const float musicNearReduction = (1.0f - musicFarT) * musicNearMaxReduce
+                                       * (1.0f - rideW);
 
         // Music-quiet dynamics preservation (v0.5.5): when content
         // sits well below target AND classifies as music (low
@@ -847,16 +1077,16 @@ private:
                                                    1.0f);
         constexpr float sparseMusicEarlyMaxReduce = 0.60f;
         const float sparseMusicEarlyT = normalise01 (musicQuietDeficit, 1.0f, 7.0f);
-        // Gate on dialogSectionActive directly (v0.5.6): when in a
-        // confirmed dialog section, music-quiet is fully off. The
-        // dialog state machine has 20 s release through inter-phrase
-        // gaps, so brief breath-gap scoreEnv dips during intimate
-        // prayer don't trigger music-quiet (which would otherwise
-        // pull lift down on intimate content — measured 0.4 LU
-        // regression in v0.5.5 on Worship pastor 5:20).
-        const float musicQuietGate = dialogSectionActive
-                                     ? 0.0f
-                                     : (1.0f - scoreEnv);
+        // Music-quiet stays off only for *spoken* dialog. Sung inside a
+        // still-latched section (prayer → piano-and-vocal verse) gets the
+        // music-quiet brake so verse-chorus contrast survives. Intimate
+        // prayer after music still has deep syllable gaps, so sungVoiceW
+        // stays 0 and breath-gap scoreEnv dips do not pull lift down
+        // (the v0.5.5/0.5.6 worship-pastor case). Ordinary dialog with
+        // no recent music is untouched: sungVoiceW is 0.
+        const float spokenHold = dialogSectionActive ? (1.0f - sungVoiceW) : 0.0f;
+        const float musicQuietGate = (1.0f - spokenHold)
+                                     * (dialogSectionActive ? 1.0f : (1.0f - scoreEnv));
         const float musicQuietReduction = musicQuietGate * musicQuietT
                                         * (musicQuietMaxReduce
                                            + sparseMusicExtraReduce * sparseMusicCue);
@@ -877,12 +1107,28 @@ private:
 
         const float effDepthFinal = effDepth
                                   * (1.0f - comfortReduction)
+                                  * (1.0f - musicNearReduction)
                                   * (1.0f - musicQuietReduction)
                                   * (1.0f - sparseMusicEarlyReduction);
 
-        float gainTarget = (effTarget - lufs) * effDepthFinal;
+        float gainTarget = (effTarget - errLufs) * effDepthFinal;
         if (gainTarget > 0.0f)
+        {
             gainTarget *= (1.0f - transientBoostMaxReduce * sparseTransientCue);
+            // Sung-vocal boost brake: piano+vocal phrases sit a few LU
+            // under TRGT. Pull walks each phrase up ~3 dB, then releases
+            // to 0–1 dB in the gaps — the chorus at 0 dB then feels small.
+            // Voice Bias sandbags the target; this brake stops leftover
+            // Pull toward that target. Spoken (sungVoiceW = 0) is
+            // unchanged. Boost-side only — a hot sung chorus still cuts.
+            constexpr float sungBoostStartDb   = 0.5f;
+            constexpr float sungBoostFullDb    = 3.0f;
+            constexpr float sungBoostMaxReduce = 0.90f;
+            const float sungBoostT = normalise01 (effTarget - lufs,
+                                                  sungBoostStartDb,
+                                                  sungBoostFullDb);
+            gainTarget *= (1.0f - sungVoiceW * sungBoostT * sungBoostMaxReduce);
+        }
 
         // Dialog floor: when in a confirmed dialog section AND voice
         // is sounding right now, ensure the gain target is at least
@@ -893,20 +1139,18 @@ private:
         // params.depth, so users at low Pull get a softer floor.
         //
         // v0.4: floor offset is HF-presence-modulated.
-        //   intimate (HF ~0.03)  → 3 LU offset → MORE lift
-        //   projected (HF ~0.08) → 5–7 LU offset → less lift than v0.3.0
+        //   intimate (HF ~0.03)  → 5 LU offset
+        //   projected (HF ~0.08) → 5–7 LU offset
         //   handheld (HF ~0.15+) → 7 LU offset
-        // Smaller offset = floor sits closer to target = more lift
-        // requested. Intimate content reads quieter than its LUFS in
-        // K-weighted measurements, so it needs more lift to feel right.
-        // Projected speech reads hotter than its LUFS, so v0.3.0's
-        // 5 LU was "a hair hot" — backing off to 7 LU pulls the floor
-        // down so the lift requests less.
+        // Smaller offset = floor sits closer to target = more lift.
+        // Intimate used to be 3 LU because the gate dropped quiet words.
+        // Those words now reach the rider, so intimate sits next to
+        // projected instead of above it.
         //
         // Below the HF guard (~0.015) the floor is suppressed entirely.
         // That band matches music with vocals where the dialog detector
         // might false-positive — better to no-op than lift music.
-        constexpr float floorMinOffsetLU = 3.0f;   // intimate: more lift
+        constexpr float floorMinOffsetLU = 5.0f;   // intimate: slight extra vs projected
         constexpr float floorMaxOffsetLU = 7.0f;   // projected: less lift
         // Guard at 0.005 — well below real intimate dialog (0.020+
         // sustained) but above pure-music false-positives (0.000–0.003
@@ -930,24 +1174,52 @@ private:
             const float floorOffsetLU = floorMinOffsetLU
                                       + (floorMaxOffsetLU - floorMinOffsetLU) * pres;
             const float floorLufs   = effTarget - floorOffsetLU;
-            const float gainToFloor = (floorLufs - lufs) * params.depth;
-            gainTarget += rideW * std::max (0.0f, gainToFloor - gainTarget);
+            const float gainToFloor = (floorLufs - errLufs) * params.depth;
+            // Pad-under-prayer: don't let the floor finish the last
+            // couple dB of lift the sparseness path used to add.
+            gainTarget += rideW * (1.0f - 0.35f * intimateSlowW)
+                        * std::max (0.0f, gainToFloor - gainTarget);
         }
 
-        const float gainClamped = std::clamp (gainTarget, -params.maxCutDb, params.maxBoostDb);
-        const bool  reducing    = gainClamped < gainDb;
+        float gainClamped = std::clamp (gainTarget, -params.maxCutDb, params.maxBoostDb);
+        // Phrase-decay hold: in a latched section, scoreEnv's release
+        // still says "voice sounding" while the phrase is already dying.
+        // Pull then sucks up leftover boost into the hole (Mosaic Pat
+        // 13:34: +4.6 → +8.0 while score 0.88 → 0.47). Only freeze
+        // boost-direction when the last voiced moment was already near
+        // target; quiet prayer still climbing to the floor must keep
+        // sucking up. Cuts still land either way.
+        //
+        // Spoken that is still scoring (sermon intensity drop, score
+        // stays ≥ kBiasSureScore) must keep riding — that is the
+        // pastor-settles-down case, not a hole. Sung leftover and
+        // score decaying through the unsure band still freeze.
+        if (dialogSectionActive && scoreFalling && ! lastVoicedUnderFloor
+            && (scoreEnv < kBiasSureScore || sungVoiceW > 0.15f)
+            && gainClamped > gainDb)
+            gainClamped = gainDb;
+        const bool reducing = gainClamped < gainDb;
         // Adaptive-transition boost: within ~1 s of a band onset, lerp the
         // cascade toward the 2×-faster coefficients so the gain change rides
         // the transition's masking. Weight decays linearly to 0 across the
-        // window. Outside the window it's the plain 0.65×-TC S-curve.
+        // window. Spoken ride sits halfway between the user's Speed and
+        // Speed 10 (200 / 700 ms) on a latched sermon so intensity still
+        // evens without the vocal-rider grab. Music keeps the user's
+        // Speed. Quiet intimate prayer slows boosts only (spokenBoostW);
+        // cuts stay fast so a piano hit can pull leftover gain down.
+        // Sung stays on the slow cascade.
         float boostW = 0.0f;
         if (transBoostSamps > 0)
         {
             boostW = (float) transBoostSamps / (float) std::max (1, transBoostWindowSamps);
             --transBoostSamps;
         }
-        const float c2att = att2Coef + (att2CoefFast - att2Coef) * boostW;
-        const float c2rel = rel2Coef + (rel2CoefFast - rel2Coef) * boostW;
+        const float c2att = att2Coef
+                          + (att2CoefSpoken - att2Coef) * spokenFastW
+                          + (att2CoefFast - att2Coef) * boostW * (1.0f - spokenFastW);
+        const float c2rel = rel2Coef
+                          + (rel2CoefSpoken - rel2Coef) * spokenBoostW
+                          + (rel2CoefFast - rel2Coef) * boostW * (1.0f - spokenBoostW);
 
         // Two cascaded one-poles (S-curve): the first stage chases the
         // clamped target, the output chases the first stage. Both run at the
@@ -1152,13 +1424,21 @@ private:
         // engages 6 → 0–1 (bias 1.9 → ≤0.15 LU); sermon entry +0.19 s;
         // TMM walk-on +0.04 s; full-capture section diff < 1% on both
         // TMM and Mosaic.
-        constexpr float gapDepthLow  = 0.82f;
-        constexpr float gapDepthHigh = 0.92f;
-        const float gapOpen = normalise01 (gapDepthAvg, gapDepthLow, gapDepthHigh);
+        const float gapOpen = normalise01 (gapDepthAvg, kGapDepthLow, kGapDepthHigh);
         const float gapCtxW = normalise01 (musicCtx, 0.15f, 0.35f);
         const float gapGate = 1.0f - gapCtxW * (1.0f - gapOpen);
 
-        const float rawScore = modNorm * musicGate * centerWeight * harmGate * gapGate;
+        const float spokenScore = modNorm * musicGate * centerWeight * harmGate * gapGate;
+        // Sung-voice path: held vowels sit under modEngage (Mosaic 14:28
+        // mod ≈ 0.33 vs 0.35) and the gap veto after music, so spokenScore
+        // stays dark and Voice Bias cannot sandbag. Requires a dry-voice
+        // mix (speechFrac 0.85+) so a vocal-forward down chorus (~0.82)
+        // does not light. harmGate still vetoes a centered sine/pad.
+        const float voiceBand = normalise01 (speechFracCls, 0.85f, 0.89f);
+        const float sungVoiceScore = voiceBand * musicGate
+                                   * (0.72f + 0.28f * centerGate)
+                                   * harmGate;
+        const float rawScore = std::max (spokenScore, sungVoiceScore);
 
         // Applause / broadband-noise detector. Applause crashes the
         // score because it has low speechFrac (broadband, not speech-
@@ -1309,6 +1589,7 @@ private:
                 {
                     dialogSectionActive = false;
                     sectionDecaySamps   = 0;
+                    lastVoicedUnderFloor = true;
                 }
             }
         }
@@ -1333,21 +1614,26 @@ private:
         }
 
         // Section-gap freeze stays a boolean — freezing the integrator is
-        // all-or-nothing, it can't crossfade. But the bare threshold let
-        // scoreEnv hovering at kSectionGapVoiceActive chatter the freeze on
-        // and off sample-to-sample (each toggle nudges the gain a hair, the
-        // opposite of transparent). Hysteresis: enter the gap only on clear
-        // silence (< 0.28), leave it only when voice is clearly back
-        // (> 0.32), centred on the old 0.30.
+        // all-or-nothing, it can't crossfade. Enter below kBiasUnsureScore
+        // (meter would be dark) and leave only above kBiasSureScore (full
+        // Voice Bias), but only when the last voiced moment was already
+        // near target. The old 0.28/0.32 band sat on sung inter-phrase
+        // holes (Mosaic Pat 13:44, score 0.17–0.35), so the freeze
+        // chattered off and Pull re-boosted +3 → +8 dB between phrases.
+        // Applying that wide freeze unconditionally also locked Mosaic
+        // communion 19:36 (still 10+ LU under the floor) at leftover
+        // song gain. lastVoicedUnderFloor lets those holes keep climbing.
         if (! dialogSectionActive)
             sectionGapActive = false;
         else if (sectionGapActive)
         {
-            if (scoreEnv > kSectionGapVoiceActive + 0.02f) sectionGapActive = false;
+            if (scoreEnv > kBiasSureScore || lastVoicedUnderFloor)
+                sectionGapActive = false;
         }
         else
         {
-            if (scoreEnv < kSectionGapVoiceActive - 0.02f) sectionGapActive = true;
+            if (scoreEnv < kBiasUnsureScore && ! lastVoicedUnderFloor)
+                sectionGapActive = true;
         }
         return sectionGapActive;
     }
@@ -1425,6 +1711,7 @@ private:
         {
             envMs     = smoothToward (envMs,     msCoef,     msInst);
             gateEnvMs = smoothToward (gateEnvMs, gateMsCoef, msInst);
+            spokenMs  = smoothToward (spokenMs,  spokenMsCoef, msInst);
         }
         bpMs      = smoothToward (bpMs,      msCoef,     bpMsInst);
         detMs     = smoothToward (detMs,     msCoef,     detMsInst);
@@ -1541,6 +1828,7 @@ private:
         diagnostics.applauseHoldActive  = applauseHoldActive;
         diagnostics.spectrallyCollapsed = spectrallyCollapsed;
         diagnostics.dialogSectionActive = dialogSectionActive;
+        diagnostics.gapDepth            = gapDepthAvg;
     }
 
     void updateBallistics()
@@ -1563,6 +1851,11 @@ private:
         // during a band-onset boost window (see updateDialogSectionState).
         att2CoefFast = timeCoef (sr, params.attackMs  * 0.001 * kCascadeTcScale * 0.5);
         rel2CoefFast = timeCoef (sr, params.releaseMs * 0.001 * kCascadeTcScale * 0.5);
+        // Latched spoken ride: halfway between the user's Speed and
+        // Speed 10 (200 / 700 ms). Full Speed 10 was grabbing dialogue
+        // a bit hard; music stays on the knob.
+        att2CoefSpoken = timeCoef (sr, (params.attackMs  * 0.001 + 0.200) * 0.5 * kCascadeTcScale);
+        rel2CoefSpoken = timeCoef (sr, (params.releaseMs * 0.001 + 0.700) * 0.5 * kCascadeTcScale);
     }
 
     void updateHold()
@@ -1581,8 +1874,11 @@ private:
     float envMs      {1.0e-12f};
     float gateMsCoef {0};
     float gateEnvMs  {1.0e-12f};
+    float spokenMsCoef {0};
+    float spokenMs   {1.0e-12f};
     float peakRelCoef{0};
     float biasAttCoef{0};
+    float biasAttCoefInSection{0};
     float biasRelCoef{0};
 
     // Voice detector: parallel speech-band bandpasses.
@@ -1681,6 +1977,17 @@ private:
     float baselineLufsOneMinusCoef {0};   // stores (1−coef); see smoothTowardOM
     float baselineLufs     {-23.0f};
     float lastSparseness   {0.0f};
+    // Last chorus-level input LUFS. See updateEffectiveTarget.
+    float musicAnchorAttCoef {0};
+    float musicAnchorRelOneMinusCoef {0};
+    float musicAnchorLufs {-120.0f};
+    float spokenRideEnv {0.0f};
+    int   spokenRideSamps {0};
+    int   spokenRideHoldSamps {0};
+    int   spokenBelowFloorSamps {0};
+    int   spokenGateHangSamps {0};
+    bool  holdGainForSpokenFloor {false};
+    float lastSungVoiceW {0.0f};
 
     // M/S center-dominance for the speech band. Voice is mono and centered
     // (centerDom ~1.0); keys, pads, cymbals carry side energy. Used as a
@@ -1696,6 +2003,7 @@ private:
     // mod dips between phrases don't make the bias hiccup.
     bool  modActive    {false};
     float scoreEnv     {0.0f};
+    float scoreEnvPrev {0.0f};
     float scoreRelCoef {0};
     float applauseAttCoef {0};
     float applauseRelCoef {0};
@@ -1737,6 +2045,8 @@ private:
     // inside a section.
     bool dialogSectionActive {false};
     bool sectionGapActive    {false};   // hysteretic gap-freeze state
+    bool lastVoicedUnderFloor {true};   // last ride-level voice still needed floor lift
+    float voicedFastPeakLufs {-120.0f}; // fast-detector peak of the current phrase
     int  sectionEngageSamps  {0};
     int  sectionDecaySamps   {0};
 
@@ -1746,6 +2056,8 @@ private:
     float rel2Coef   {0};
     float att2CoefFast {0}; // 2×-faster cascade coefs for the transition boost
     float rel2CoefFast {0};
+    float att2CoefSpoken {0}; // midway Speed ↔ Speed-10 cascade for spoken ride
+    float rel2CoefSpoken {0};
     float gainDb     {0};
     float gainDbStage1 {0};  // first pole of the gainDb S-curve cascade
     float cachedGainDbForExp {0}; // memo for exp(kLn10Over20·gainDb); 0 → 1.0f

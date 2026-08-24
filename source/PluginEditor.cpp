@@ -83,13 +83,13 @@ namespace
     constexpr int kBarBottomY   = kBarTopY + kBarH;
 
     constexpr int kThinBarW     = 14;
-    constexpr int kLufsTickW    = 34;     // widened (was 26) to give the FLOOR marker label room
+    constexpr int kLufsTickW    = 26;     // tick numerals only; FLOOR sits on the right with TRGT
     constexpr int kLufsBarW     = 64;     // split bar: IN half | OUT half, ~31.5 each
 
     // Meter panel inner = 290 - 12 = 278.
-    //   FLOOR label / tick strip   20 .. 46    (26 wide)
+    //   tick strip                20 .. 46    (26 wide)
     //   LUFS bar (IN | OUT split)  46 .. 110   (64 wide)
-    //   TRGT label space          110 .. 142   (32 wide)
+    //   TRGT/FLOOR/VBIAS gutter  110 .. 142   (32 wide)
     //   AGC col                   142 .. 174   (32 wide)
     //   DBIAS col                 180 .. 212
     //   LIM col                   218 .. 250
@@ -129,12 +129,9 @@ namespace
     constexpr int kLabelLineH   = 15;
 
     // Marker hit areas — centered on marker Y, 18 tall.
-    // TRGT handle sits to the right of the bar; FLOOR handle is the
-    // label column to the left (wider than TRGT because "FLOOR" is
-    // five letters in a 34 px tick strip).
+    // TRGT, VBIAS, and FLOOR all sit in the gutter right of the bar.
+    // FLOOR uses the VBIAS width because both words are five letters.
     constexpr int kTargetMarkerCx = kLufsBarX + kLufsBarW + 8;
-    constexpr int kFloorLabelX    = kMeterPanelX + 2;
-    constexpr int kFloorLabelW    = kLufsBarX - 2 - kFloorLabelX;
 
     // Peak meter scale: -24 .. 0 dBFS
     constexpr float kPeakTop    = 0.0f;
@@ -185,7 +182,7 @@ namespace
 
     inline juce::Rectangle<float> floorMarkerHitArea (float markerY)
     {
-        return { (float) kFloorLabelX, markerY - 9.0f, (float) kFloorLabelW, 18.0f };
+        return { (float) kSitLineLabelX, markerY - 9.0f, (float) kVbiasLabelW, 18.0f };
     }
 
     // Hero callout geometry — shared between paint() and the mouse
@@ -510,9 +507,9 @@ namespace
             //   - Coral wash ±1.5 LU around 1:30 o'clock = TRGT zone
             //     (music landing spot). Solid coral tick at +45°.
             //   - Sage wash ±1.5 LU around (TRGT − DBIAS LU) = DBIAS
-            //     zone (dialog landing spot). At default DBIAS = 7 the
-            //     sage centre sits at 10:30 — symmetric around noon
-            //     with the coral. Solid sage tick at the centre.
+            //     zone (dialog landing spot). At default DBIAS = 5 the
+            //     sage centre sits ~64° CCW of TRGT. Solid sage tick
+            //     at the centre.
             //   - Cream fill anchored at the CCW endpoint, swept CW
             //     to the current IN-LUFS delta from TRGT. Reads as a
             //     traditional level meter wrapped on the arc: walks
@@ -916,9 +913,9 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     // first-time user without making them open the docs page.
     inTrimKnob    .setTooltip (juce::String (juce::CharPointer_UTF8 (
                                "Input Trim — static gain at the front of the chain that "
-                               "sets how hot the source hits the leveler. Adjust trim "
-                               "to have music content hit the coral zone and voice "
-                               "content hit the teal zone.")));
+                               "sets how hot the source hits the leveler. Land a medium "
+                               "chorus on the coral zone and let a bigger bridge sit a "
+                               "little over. Voice content should hit the teal zone.")));
     targetKnob    .setTooltip (juce::String (juce::CharPointer_UTF8 (
                                "Target LUFS — the loudness the automatic gain control "
                                "drives toward. −14 LUFS is a common streaming target. "
@@ -936,9 +933,11 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
                                "Show Mode — locks every interactive control so an operator "
                                "can't bump a setting mid-show.")));
     learnButton   .setTooltip (juce::String (juce::CharPointer_UTF8 (
-                               "Learn — listens for 10 seconds and sets Input Trim so "
-                               "your program lands in the AGC's working range. Run it "
-                               "on real material (music or a person out front) and keep hands off "
+                               "Learn — listens for 10 seconds and sets Input Trim from "
+                               "typical level in that window. Run it on a medium chorus "
+                               "— not a sparse verse, not the peak bridge. A bigger "
+                               "chorus or bridge a couple of dB over target is what you "
+                               "want. Keep hands off "
                                "the trim knob. Click again to cancel.")));
     contentModeButton.setTooltip (juce::String (juce::CharPointer_UTF8 (
                                "Content mode — click to cycle Mixed / Voice / Music. "
@@ -1429,9 +1428,10 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
                         juce::Justification::centred);
         }
 
-        // FLOOR marker (sage) — line + "FLOOR" label to the LEFT.
-        // Drag the label to set the AGC's silence floor (same gesture
-        // as TRGT on the right). Brightens when the floor hold is active.
+        // FLOOR marker (sage) — line + "FLOOR" label to the RIGHT,
+        // same gutter as TRGT / VBIAS so the left tick numerals stay
+        // readable. Default −50 sits near the bottom of the bar, well
+        // clear of TRGT. Brightens when the floor hold is active.
         {
             const float gy = lufsToY (currentFloorLufs);
             const auto col = currentFloorActive ? kCol_floorActive : kCol_brandSage;
@@ -1440,14 +1440,11 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
             g.fillRect (juce::Rectangle<float> (lufsBar.getX() - 2.0f, gy - th * 0.5f,
                                                 kLufsBarW + 4.0f, th));
 
-            // Label sits in the tick-strip column. Tick numbers are on integer
-            // 10-dB rows; default −40 sits on the −40 tick — the sage
-            // FLOOR word is wider than the numeral and reads on top.
             auto lf = sansFont (12.0f, true);
             g.setFont (lf);
             g.drawFittedText ("FLOOR",
-                              juce::Rectangle<int> (kFloorLabelX, (int) gy - 8, kFloorLabelW, 16),
-                              juce::Justification::centredRight, 1);
+                              juce::Rectangle<int> (kSitLineLabelX, (int) gy - 8, kVbiasLabelW, 16),
+                              juce::Justification::centredLeft, 1);
         }
 
         // TRGT marker (coral) — line + "TRGT" label to the RIGHT
@@ -1990,6 +1987,40 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
             g.reduceClipRegion (juce::Rectangle<int> ((int) sLeft, (int) sTop - 1,
                                                       (int) sWidth, (int) sH + 2));
 
+            // Floor-hold wash — full-lane sage behind the AGC curve
+            // while the gate is freezing the ride. The curve is often
+            // flat in those stretches, so flashing the FLOOR numeral
+            // isn't enough; this is the troubleshooting tell.
+            {
+                auto floorAt = [&] (int i) -> bool
+                {
+                    if (i < kGrHistorySize)
+                    {
+                        const int idx = (grHistoryIdx + i) % kGrHistorySize;
+                        return floorHistory[(size_t) idx] != 0;
+                    }
+                    return currentFloorActive;
+                };
+
+                int runStart = -1;
+                g.setColour (kCol_floorActive.withAlpha (0.16f));
+                for (int i = 0; i <= kPts; ++i)
+                {
+                    const bool on = i < kPts && floorAt (i);
+                    if (on && runStart < 0)
+                    {
+                        runStart = i;
+                    }
+                    else if (! on && runStart >= 0)
+                    {
+                        const float x0 = sLeft + (float) runStart * dx - xOff;
+                        const float x1 = sLeft + (float) i * dx - xOff;
+                        g.fillRect (juce::Rectangle<float> (x0, sTop, x1 - x0, sH));
+                        runStart = -1;
+                    }
+                }
+            }
+
             // Cut area (positive GR, below midline, coral).
             {
                 juce::Path cutFill;
@@ -2380,7 +2411,7 @@ void LivestreamLevelerEditor::startLearn()
 {
     learnTicksLeft      = kLearnDurationTicks;
     learnFlashTicks     = 0;
-    learnInputEnergySum = 0.0;
+    learnInputLufsSum   = 0.0;
     learnEffTargetSum   = 0.0;
     learnValidTicks     = 0;
     learnStartTrim      = readUiParamValue (proc, "inTrim", 0.0f, -24.0f, 24.0f);
@@ -2409,13 +2440,14 @@ void LivestreamLevelerEditor::finishLearn()
         return;
     }
 
-    // Input is averaged in the energy domain (a log-domain mean would
-    // underweight the loud passages the AGC actually works against);
-    // the effective target is a dB-domain mean of (target − bias
+    // Input is averaged in the dB domain so typical level in the window
+    // lands on target and louder moments sit a bit hot. An energy-domain
+    // mean would pull trim down until the loudest passages hit target —
+    // the opposite of "medium chorus on TRGT, big bridge a couple dB over."
+    // The effective target is a dB-domain mean of (target − bias
     // asymptote), so a spoken window calibrates against where the AGC
-    // will settle (the SPEECH line) and a music window against TRGT.
-    const float measuredIn = (float) (10.0 * std::log10 (
-        std::max (learnInputEnergySum / (double) learnValidTicks, 1.0e-12)));
+    // will settle (the VBIAS line) and a music window against TRGT.
+    const float measuredIn = (float) (learnInputLufsSum / (double) learnValidTicks);
     const float wantedIn   = (float) (learnEffTargetSum / (double) learnValidTicks);
     const float newTrim    = juce::jlimit (-24.0f, 24.0f,
                                            learnStartTrim + (wantedIn - measuredIn));
@@ -2521,7 +2553,8 @@ juce::String LivestreamLevelerEditor::getTooltip()
         return juce::String (juce::CharPointer_UTF8 (
             "Floor — below this line the automatic gain control stops "
             "adjusting levels, so room noise and dead air don't get "
-            "boosted. Drag the label to move it above your show's noise floor."));
+            "boosted. Drag the label to move it. A sage wash on Gain "
+            "Activity shows when it's holding."));
     return {};
 }
 
@@ -2763,7 +2796,7 @@ void LivestreamLevelerEditor::timerCallback()
     const float cmp = proc.getVariGrDb();
     const float lim = proc.getLimiterGrDb();
     const float tg  = readUiParamValue (proc, "target", -14.0f, -32.0f,  -8.0f);
-    const float gt  = readUiParamValue (proc, "floor",  -40.0f, -60.0f, -20.0f);
+    const float gt  = readUiParamValue (proc, "floor",  -50.0f, -60.0f, -20.0f);
     // Boost / cut zones on the LUFS meter mirror the AGC's actual reach.
     // The processor derives these from agcRange (×2.0 boost, ×2.4 cut);
     // re-derive them here with the same scaling so the visible zones
@@ -2777,7 +2810,7 @@ void LivestreamLevelerEditor::timerCallback()
     // Effective Dialog Bias matches processBlock: live in Mixed, pinned
     // to 0 in Dialog Only / Music Only so meter ticks and knob rings
     // don't advertise a bias the DSP isn't applying.
-    const float dbkStored = readUiParamValue (proc, "voiceBias", 7.0f, 0.0f, 10.0f);
+    const float dbkStored = readUiParamValue (proc, "voiceBias", 5.0f, 0.0f, 10.0f);
     const float dbk = (lastContentMode == 0) ? dbkStored : 0.0f;
     float tp = mkc::TruePeakCeilings::dbFromIndex (mkc::TruePeakCeilings::defaultIndex);
     if (auto* peakChoice = dynamic_cast<juce::AudioParameterChoice*> (
@@ -2802,7 +2835,7 @@ void LivestreamLevelerEditor::timerCallback()
         {
             if (li > -70.0f)   // mirror the integrated meter's absolute gate
             {
-                learnInputEnergySum += std::pow (10.0, (double) li / 10.0);
+                learnInputLufsSum += (double) li;
                 // Aim at the bias ASYMPTOTE, not the live bias: the live
                 // value trails speech onset by the 2.5 s section latch plus
                 // the ~1.3 s attack, so a spoken window averaged against it
@@ -2854,9 +2887,10 @@ void LivestreamLevelerEditor::timerCallback()
     // oldest to newest. Drives the Gain Activity lanes in paint().
     if (dataTick)
     {
-        grHistory[(size_t) grHistoryIdx]   = lvl;
-        compHistory[(size_t) grHistoryIdx] = std::max (cmp, 0.0f);
-        limHistory[(size_t) grHistoryIdx]  = std::max (lim, 0.0f);
+        grHistory[(size_t) grHistoryIdx]    = lvl;
+        compHistory[(size_t) grHistoryIdx]  = std::max (cmp, 0.0f);
+        limHistory[(size_t) grHistoryIdx]   = std::max (lim, 0.0f);
+        floorHistory[(size_t) grHistoryIdx] = ga ? 1 : 0;
         grHistoryIdx = (grHistoryIdx + 1) % kGrHistorySize;
         lastPushMs   = nowMs;
     }

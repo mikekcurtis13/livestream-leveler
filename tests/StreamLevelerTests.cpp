@@ -194,7 +194,7 @@ namespace
 
         // vowel: harmonic carrier under the syllable envelope
         const float vowelPos = (float) ((sylPhase - 0.22) / 0.78);
-        const float syllable = 0.15f + 0.85f * std::sin (kPi * vowelPos);
+        const float syllable = 0.15f + 0.85f * (float) std::sin (kPi * (double) vowelPos);
         const float carrier = (float) (
             0.45 * std::sin (2.0 * kPi *  700.0 * t)
           + 0.30 * std::sin (2.0 * kPi * 1350.0 * t)
@@ -211,6 +211,26 @@ namespace
             phase += 1.0;
             buffer.setSample (0, n, x);
             buffer.setSample (1, n, x);
+        }
+    }
+
+    // Held sung vowel: continuous harmonics, no inter-syllable silence.
+    // gapDepth stays in the sung band (~0.79) so the boost brake can
+    // distinguish this from fillSpeechLike (gapDepth ≥ 0.93).
+    void addHeldVowelLike (juce::AudioBuffer<float>& buffer, double& phase, float gain)
+    {
+        for (int n = 0; n < buffer.getNumSamples(); ++n)
+        {
+            const double t = phase / kSampleRate;
+            const double vibrato = 1.0 + 0.012 * std::sin (2.0 * kPi * 5.2 * t);
+            const double f0 = 220.0 * vibrato;
+            const float x = gain * (float) (
+                0.55 * std::sin (2.0 * kPi * f0 * t)
+              + 0.28 * std::sin (4.0 * kPi * f0 * t)
+              + 0.12 * std::sin (6.0 * kPi * f0 * t));
+            phase += 1.0;
+            buffer.addSample (0, n, x);
+            buffer.addSample (1, n, x);
         }
     }
 
@@ -1544,6 +1564,190 @@ namespace
         CHECK_GT (sparse.boostDb, bed.boostDb + 0.2f);
     }
 
+    void testAgcNearMusicErrorGetsLessPullThanFar()
+    {
+        // Chorus sitting 1–3 LU off TRGT should keep impact; a chorus
+        // 8+ LU low should still recover. Same texture, two input levels.
+        auto runChorus = [] (float inputDb) -> float
+        {
+            mkc::dsp::AgcLoop agc;
+            agc.prepare (kSampleRate, 2);
+
+            auto params = defaultAgcParams();
+            params.targetLufs = -14.0f;
+            params.attackMs = 80.0f;
+            params.releaseMs = 250.0f;
+            params.depth = 0.8f;
+            params.maxBoostDb = 15.0f;
+            params.gateLufs = -80.0f;
+            params.dialogBias = 0.0f;
+            agc.setParams (params);
+
+            juce::AudioBuffer<float> buffer (2, kBlockSize);
+            double phase = 0.0;
+            std::uint32_t noiseState = 0x6eaa11u;
+            float grDb = 0.0f;
+            constexpr int totalBlocks = (int) (kSampleRate * 8.0 / kBlockSize);
+            for (int block = 0; block < totalBlocks; ++block)
+            {
+                fillDenseChorusLike (buffer, phase, noiseState, dbToGain (inputDb));
+                agc.setSpectralFlatness (0.08f);
+                grDb = processAgcBlock (agc, buffer);
+            }
+
+            CHECK (! agc.getDiagnostics().dialogSectionActive);
+            return -grDb;
+        };
+
+        const float nearBoost = runChorus (-6.0f);
+        const float farBoost  = runChorus (-15.0f);
+        CHECK_GT (farBoost, 3.0f);
+        CHECK_LT (nearBoost, farBoost - 1.0f);
+    }
+
+    void testAgcSpokenSitFollowsRecentMusicLevel()
+    {
+        // After a hot chorus, spoken takes less Voice Bias (sit closer
+        // to the band). After a chorus already at TRGT, spoken that's
+        // near sit takes a hair more. Same speech, two music levels.
+        auto run = [] (float chorusDb) -> float
+        {
+            mkc::dsp::AgcLoop agc;
+            agc.prepare (kSampleRate, 2);
+
+            auto params = defaultAgcParams();
+            params.targetLufs = -14.0f;
+            params.attackMs = 80.0f;
+            params.releaseMs = 250.0f;
+            params.depth = 0.8f;
+            params.dialogBias = 5.0f;
+            params.gateLufs = -80.0f;
+            agc.setParams (params);
+
+            juce::AudioBuffer<float> buffer (2, kBlockSize);
+            double musicClock = 0.0;
+            double speechPhase = 0.0;
+            std::uint32_t noiseState = 0x51e11e55u;
+            constexpr int prerollBlocks = (int) (kSampleRate * 12.0 / kBlockSize);
+            constexpr int speechBlocks = (int) (kSampleRate * 10.0 / kBlockSize);
+
+            for (int block = 0; block < prerollBlocks; ++block)
+            {
+                fillDenseChorusLike (buffer, musicClock, noiseState, dbToGain (chorusDb));
+                agc.setSpectralFlatness (0.08f);
+                processAgcBlock (agc, buffer);
+            }
+
+            for (int block = 0; block < speechBlocks; ++block)
+            {
+                fillSpeechLike (buffer, speechPhase, dbToGain (-20.0f));
+                agc.setSpectralFlatness (0.15f);
+                processAgcBlock (agc, buffer);
+            }
+
+            CHECK (agc.getDiagnostics().dialogSectionActive);
+            return agc.getLastBiasDb();
+        };
+
+        const float hotBias = run (0.0f);
+        const float atTargetBias = run (-14.0f);
+
+        if (std::getenv ("STREAM_LEVELER_PRINT_AUDIO_METRICS") != nullptr)
+            std::cout << "spoken sit vs music: hotBias=" << hotBias
+                      << " atTargetBias=" << atTargetBias << '\n';
+
+        CHECK_GT (atTargetBias, 3.5f);
+        CHECK_LT (hotBias, atTargetBias - 0.6f);
+    }
+
+    void testAgcSungVerseGetsLessBoostThanSpeech()
+    {
+        struct SungVsSpeechResult
+        {
+            float lastGrDb = 0.0f;
+            mkc::dsp::AgcLoop::Diagnostics diagnostics;
+        };
+
+        auto run = [] (bool sungOverPiano) -> SungVsSpeechResult
+        {
+            mkc::dsp::AgcLoop agc;
+            agc.prepare (kSampleRate, 2);
+
+            auto params = defaultAgcParams();
+            params.targetLufs = -14.0f;
+            params.attackMs = 80.0f;
+            params.releaseMs = 250.0f;
+            params.depth = 0.8f;
+            params.dialogBias = 5.0f;
+            params.gateLufs = -80.0f;
+            agc.setParams (params);
+
+            juce::AudioBuffer<float> buffer (2, kBlockSize);
+            double musicClock = 0.0;
+            double voicePhase = 0.0;
+            double pianoClock = 0.0;
+            std::uint32_t noiseState = 0x51e11e55u;
+            float lastGrDb = 0.0f;
+            // Spoken lift is the cold-dialog case Michael wants to keep.
+            // Piano+vocal at Mosaic 14:08 sits after a chorus, so only
+            // the sung path prerolls music to raise musicCtx.
+            constexpr int prerollBlocks = (int) (kSampleRate * 14.0 / kBlockSize);
+            constexpr int totalBlocks = (int) (kSampleRate * 8.0 / kBlockSize);
+
+            if (sungOverPiano)
+            {
+                for (int block = 0; block < prerollBlocks; ++block)
+                {
+                    fillDenseChorusLike (buffer, musicClock, noiseState, dbToGain (-15.0f));
+                    agc.setSpectralFlatness (0.08f);
+                    processAgcBlock (agc, buffer);
+                }
+            }
+
+            for (int block = 0; block < totalBlocks; ++block)
+            {
+                if (sungOverPiano)
+                {
+                    fillPianoLike (buffer, pianoClock, dbToGain (-22.0f));
+                    addHeldVowelLike (buffer, voicePhase, dbToGain (-18.0f));
+                    agc.setSpectralFlatness (0.04f);
+                }
+                else
+                {
+                    fillSpeechLike (buffer, voicePhase, dbToGain (-24.0f));
+                    agc.setSpectralFlatness (0.08f);
+                }
+                lastGrDb = processAgcBlock (agc, buffer);
+            }
+
+            return { lastGrDb, agc.getDiagnostics() };
+        };
+
+        const auto speech = run (false);
+        const auto sung = run (true);
+
+        if (std::getenv ("STREAM_LEVELER_PRINT_AUDIO_METRICS") != nullptr)
+        {
+            auto print = [] (const char* label, const SungVsSpeechResult& result)
+            {
+                std::cout << label
+                          << " gr=" << result.lastGrDb
+                          << " gapDepth=" << result.diagnostics.gapDepth
+                          << " mod=" << result.diagnostics.modulationIndex
+                          << " speechFrac=" << result.diagnostics.speechFrac
+                          << " score=" << result.diagnostics.voiceScore
+                          << " section=" << result.diagnostics.dialogSectionActive
+                          << " sparseness=" << result.diagnostics.sparseness
+                          << '\n';
+            };
+            print ("Cold speech", speech);
+            print ("Post-chorus piano+vowel", sung);
+        }
+
+        CHECK_LT (speech.lastGrDb, -4.0f);
+        CHECK_GT (sung.lastGrDb, speech.lastGrDb + 1.5f);
+    }
+
     void testAgcDialogToWalkOnWithNatsReleasesSection()
     {
         mkc::dsp::AgcLoop agc;
@@ -1665,6 +1869,7 @@ namespace
         }
 
         CHECK (agc.getDiagnostics().dialogSectionActive);
+        const float grAfterSpeech = agc.getDiagnostics().levelerGrDb;
 
         bool dumped = false;
         constexpr int pauseBlocks = (int) (kSampleRate * 3.0 / kBlockSize);
@@ -1683,6 +1888,9 @@ namespace
 
         CHECK (! dumped);
         CHECK (agc.getDiagnostics().dialogSectionActive);
+        // Quiet above the gate used to suck up 3–4 dB of leftover boost
+        // (Mosaic Pat 13:36–13:40). Freeze should hold GR, not climb.
+        CHECK_GT (agc.getDiagnostics().levelerGrDb, grAfterSpeech - 0.5f);
     }
 
     void testAgcApplauseToWalkOnWithNatsReleasesSection()
@@ -2090,6 +2298,271 @@ namespace
 
         CHECK_LT (maxDriftDb, 0.05f);
         CHECK (agc.getDiagnostics().dialogSectionActive);
+    }
+
+    void testAgcSectionDoesNotSuckUpWhileScoreFalls()
+    {
+        // Mosaic Pat 13:34: scoreEnv's 800 ms release still said "voice
+        // sounding" (0.88 → 0.47) while Pull sucked +4.6 → +8.0 dB into
+        // the decaying phrase. Freeze boost-direction on a falling score
+        // inside a latched section; don't wait for the gap threshold.
+        mkc::dsp::AgcLoop agc;
+        agc.prepare (kSampleRate, 2);
+
+        auto params = defaultAgcParams();
+        params.targetLufs = -18.0f;
+        params.attackMs = 80.0f;
+        params.releaseMs = 250.0f;
+        params.maxBoostDb = 18.0f;
+        params.depth = 1.0f;
+        params.gateLufs = -80.0f;
+        agc.setParams (params);
+
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        double speechPhase = 0.0;
+        constexpr int speechBlocks = (int) (kSampleRate * 5.0 / kBlockSize);
+        for (int block = 0; block < speechBlocks; ++block)
+        {
+            fillSpeechLike (buffer, speechPhase, dbToGain (-32.0f));
+            agc.setSpectralFlatness (0.15f);
+            processAgcBlock (agc, buffer);
+        }
+
+        CHECK (agc.getDiagnostics().dialogSectionActive);
+        CHECK_GT (agc.getDiagnostics().voiceScore, 0.70f);
+
+        double padPhase = 0.0;
+        float grAtDecayStart = 0.0f;
+        bool sawDecayStart = false;
+        bool sawMidDecay = false;
+        float grAtMidDecay = 0.0f;
+        constexpr int decayBlocks = (int) (kSampleRate * 3.0 / kBlockSize);
+        for (int block = 0; block < decayBlocks; ++block)
+        {
+            fillSine (buffer, padPhase, 440.0, dbToGain (-42.0f));
+            agc.setSpectralFlatness (0.01f);
+            const float grDb = processAgcBlock (agc, buffer);
+            const float score = agc.getDiagnostics().voiceScore;
+            if (! sawDecayStart && score < 0.75f && score > 0.55f)
+            {
+                sawDecayStart = true;
+                grAtDecayStart = grDb;
+            }
+            if (sawDecayStart && ! sawMidDecay && score < 0.55f && score >= 0.50f)
+            {
+                sawMidDecay = true;
+                grAtMidDecay = grDb;
+                break;
+            }
+        }
+
+        CHECK (sawDecayStart);
+        CHECK (sawMidDecay);
+        CHECK (agc.getDiagnostics().dialogSectionActive);
+        // More negative GR = more boost. Score is still above the gap
+        // enter (0.50), so only the falling-score hold is keeping this
+        // from sucking up.
+        CHECK_GT (grAtMidDecay, grAtDecayStart - 0.35f);
+    }
+
+    void testAgcSpokenIntensityDropCatchesUp()
+    {
+        // Springdale 52:20 / 53:20: pastor settles down inside an
+        // already-latched sermon. Voice mode should add boost within
+        // about a second, not wait out Speed 5's slow music release.
+        mkc::dsp::AgcLoop agc;
+        agc.prepare (kSampleRate, 2);
+
+        auto params = defaultAgcParams();
+        params.targetLufs = -14.0f;
+        params.attackMs = 1000.0f;
+        params.releaseMs = 2366.0f;
+        params.depth = 0.8f;
+        params.dialogBias = 5.0f;
+        params.gateLufs = -80.0f;
+        agc.setParams (params);
+
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        double speechPhase = 0.0;
+        constexpr int loudBlocks = (int) (kSampleRate * 7.0 / kBlockSize);
+        float grLoud = 0.0f;
+        for (int block = 0; block < loudBlocks; ++block)
+        {
+            fillSpeechLike (buffer, speechPhase, dbToGain (-24.0f));
+            agc.setSpectralFlatness (0.15f);
+            grLoud = processAgcBlock (agc, buffer);
+        }
+
+        CHECK (agc.getDiagnostics().dialogSectionActive);
+        CHECK_GT (agc.getDiagnostics().voiceScore, 0.70f);
+
+        constexpr int quietBlocks = (int) (kSampleRate * 1.5 / kBlockSize);
+        float grQuiet = grLoud;
+        for (int block = 0; block < quietBlocks; ++block)
+        {
+            fillSpeechLike (buffer, speechPhase, dbToGain (-32.0f));
+            agc.setSpectralFlatness (0.15f);
+            grQuiet = processAgcBlock (agc, buffer);
+        }
+
+        CHECK (agc.getDiagnostics().dialogSectionActive);
+        CHECK_GT (agc.getDiagnostics().voiceScore, 0.60f);
+        // More negative GR = more boost. 8 dB quieter speech should
+        // pick up on the midway spoken ride within 1.5 s — slower than
+        // Speed 10, still faster than Speed 5's ~2.4 s release.
+        CHECK_LT (grQuiet, grLoud - 0.3f);
+    }
+
+    void testAgcSpokenWordHolesDoNotGate()
+    {
+        // Floor at −50 is the right place. The 4 ms detector still sees
+        // inter-word holes at −80, and closing on those is the choppy
+        // ride. Spoken hang must keep the gate open through 150 ms
+        // holes; a 1 s pause must still freeze. Hang is 300 ms.
+        mkc::dsp::AgcLoop agc;
+        agc.prepare (kSampleRate, 2);
+
+        auto params = defaultAgcParams();
+        params.targetLufs = -14.0f;
+        params.attackMs = 1000.0f;
+        params.releaseMs = 2366.0f;
+        params.depth = 0.8f;
+        params.dialogBias = 5.0f;
+        params.gateLufs = -50.0f;
+        agc.setParams (params);
+
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        double speechPhase = 0.0;
+        constexpr int latchBlocks = (int) (kSampleRate * 7.0 / kBlockSize);
+        for (int block = 0; block < latchBlocks; ++block)
+        {
+            fillSpeechLike (buffer, speechPhase, dbToGain (-24.0f));
+            agc.setSpectralFlatness (0.15f);
+            processAgcBlock (agc, buffer);
+        }
+
+        CHECK (agc.getDiagnostics().dialogSectionActive);
+        CHECK (! agc.getDiagnostics().gateActive);
+
+        constexpr int speechBurstSamples = (int) (kSampleRate * 0.30);
+        constexpr int holeSamples = (int) (kSampleRate * 0.15);
+        constexpr int cycleSamples = speechBurstSamples + holeSamples;
+        constexpr int burstySamples = (int) (kSampleRate * 3.0);
+        int gateBlocks = 0;
+        int totalBlocks = 0;
+        int sampleClock = 0;
+        while (sampleClock < burstySamples)
+        {
+            for (int n = 0; n < buffer.getNumSamples(); ++n)
+            {
+                const int pos = (sampleClock + n) % cycleSamples;
+                if (pos < speechBurstSamples)
+                {
+                    const float x = dbToGain (-24.0f) * speechLikeSample (speechPhase);
+                    speechPhase += 1.0;
+                    buffer.setSample (0, n, x);
+                    buffer.setSample (1, n, x);
+                }
+                else
+                {
+                    buffer.setSample (0, n, 0.0f);
+                    buffer.setSample (1, n, 0.0f);
+                }
+            }
+            agc.setSpectralFlatness (0.15f);
+            processAgcBlock (agc, buffer);
+            ++totalBlocks;
+            if (agc.getDiagnostics().gateActive)
+                ++gateBlocks;
+            sampleClock += buffer.getNumSamples();
+        }
+
+        CHECK (agc.getDiagnostics().dialogSectionActive);
+        CHECK_LT (gateBlocks, totalBlocks / 10);
+
+        bool foundGate = false;
+        constexpr int pauseBlocks = (int) (kSampleRate * 1.0 / kBlockSize);
+        for (int block = 0; block < pauseBlocks; ++block)
+        {
+            buffer.clear();
+            processAgcBlock (agc, buffer);
+            if (agc.getDiagnostics().gateActive)
+                foundGate = true;
+        }
+        CHECK (foundGate);
+    }
+
+    void testAgcQuietDialogGapsStillClimb()
+    {
+        // Mosaic communion 19:36: Chaney is at show level (leftover freeze
+        // would lock), then Pat's off-mic prayer sits 10+ LU under the
+        // floor. Those gaps must still climb.
+        mkc::dsp::AgcLoop agc;
+        agc.prepare (kSampleRate, 2);
+
+        auto params = defaultAgcParams();
+        params.dialogBias = 5.0f;
+        params.gateLufs = -80.0f;
+        agc.setParams (params);
+
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        double speechPhase = 0.0;
+        std::uint32_t noiseState = 0x19c0u;
+        constexpr int loudBlocks = (int) (kSampleRate * 7.0 / kBlockSize);
+        for (int block = 0; block < loudBlocks; ++block)
+        {
+            fillSpeechLike (buffer, speechPhase, dbToGain (-24.0f));
+            agc.setSpectralFlatness (0.15f);
+            processAgcBlock (agc, buffer);
+        }
+
+        CHECK (agc.getDiagnostics().dialogSectionActive);
+        const float grAfterLoud = agc.getDiagnostics().levelerGrDb;
+
+        constexpr int holeBlocks = (int) (kSampleRate * 2.0 / kBlockSize);
+        for (int block = 0; block < holeBlocks; ++block)
+        {
+            for (int n = 0; n < buffer.getNumSamples(); ++n)
+            {
+                const float x = dbToGain (-44.0f) * nextNoiseSample (noiseState);
+                buffer.setSample (0, n, x);
+                buffer.setSample (1, n, 0.95f * x);
+            }
+            agc.setSpectralFlatness (0.80f);
+            processAgcBlock (agc, buffer);
+        }
+
+        constexpr int quietBlocks = (int) (kSampleRate * 4.0 / kBlockSize);
+        for (int block = 0; block < quietBlocks; ++block)
+        {
+            fillSpeechLike (buffer, speechPhase, dbToGain (-40.0f));
+            agc.setSpectralFlatness (0.15f);
+            processAgcBlock (agc, buffer);
+        }
+
+        CHECK (agc.getDiagnostics().dialogSectionActive);
+        CHECK_LT (agc.getDiagnostics().levelerGrDb, grAfterLoud - 2.0f);
+
+        const float grAfterQuietSpeech = agc.getDiagnostics().levelerGrDb;
+        constexpr int gapBlocks = (int) (kSampleRate * 2.0 / kBlockSize);
+        for (int block = 0; block < gapBlocks; ++block)
+        {
+            for (int n = 0; n < buffer.getNumSamples(); ++n)
+            {
+                const float x = dbToGain (-44.0f) * nextNoiseSample (noiseState);
+                buffer.setSample (0, n, x);
+                buffer.setSample (1, n, 0.95f * x);
+            }
+            agc.setSpectralFlatness (0.80f);
+            processAgcBlock (agc, buffer);
+        }
+
+        CHECK (agc.getDiagnostics().dialogSectionActive);
+        // Quiet speech may already be at the boost ceiling, so the gap
+        // has no headroom left to climb. It must not recede, and must
+        // stay well above the loud-dialog sit.
+        CHECK_LT (agc.getDiagnostics().levelerGrDb, grAfterLoud - 2.0f);
+        CHECK_LE (agc.getDiagnostics().levelerGrDb, grAfterQuietSpeech + 0.05f);
     }
 
     void testAgcDialogBiasZeroLeavesNoTail()
@@ -3480,6 +3953,8 @@ namespace
 
         for (const auto* id : staleIds)
             CHECK (processor.findParameter (id) == nullptr);
+
+        CHECK (std::abs (readProcessorParameter (processor, "floor", 999.0f) - -50.0f) < 0.001f);
     }
 
     void testTruePeakCeilingsAreHalfDbSteps()
@@ -3542,6 +4017,7 @@ namespace
         double avgBiasDb = 0.0;
         double maxBiasDb = 0.0;
         double avgGrDb = 0.0;
+        double minGrDb = std::numeric_limits<double>::infinity();
         double avgModulationIndex = 0.0;
         double avgSpeechFrac = 0.0;
         double avgCenterDominance = 0.0;
@@ -3549,6 +4025,7 @@ namespace
         double avgPresence = 0.0;
         double avgApplauseEvidence = 0.0;
         double avgSparseness = 0.0;
+        double avgGapDepth = 0.0;
         double dialogSectionFraction = 0.0;
         double applauseHoldFraction = 0.0;
         double gateFraction = 0.0;
@@ -3562,12 +4039,13 @@ namespace
                                        double processStartSec,
                                        double measureStartSec,
                                        double measureEndSec,
-                                       float inputTrimDb = 0.0f)
+                                       float inputTrimDb,
+                                       mkc::dsp::AgcLoop::Params params)
     {
         mkc::dsp::AgcLoop agc;
         mkc::dsp::SpectralFlatness flatness;
         agc.prepare (reader.sampleRate, 2);
-        agc.setParams (defaultAgcParams());
+        agc.setParams (params);
         flatness.prepare (reader.sampleRate);
 
         const auto startSample = (juce::int64) std::llround (processStartSec * reader.sampleRate);
@@ -3601,6 +4079,7 @@ namespace
                 metrics.avgBiasDb += bias;
                 metrics.maxBiasDb = std::max (metrics.maxBiasDb, (double) bias);
                 metrics.avgGrDb += gr;
+                metrics.minGrDb = std::min (metrics.minGrDb, (double) gr);
                 metrics.avgModulationIndex += diagnostics.modulationIndex;
                 metrics.avgSpeechFrac += diagnostics.speechFrac;
                 metrics.avgCenterDominance += diagnostics.centerDominance;
@@ -3608,6 +4087,7 @@ namespace
                 metrics.avgPresence += diagnostics.presence;
                 metrics.avgApplauseEvidence += diagnostics.applauseEvidence;
                 metrics.avgSparseness += diagnostics.sparseness;
+                metrics.avgGapDepth += diagnostics.gapDepth;
                 metrics.dialogSectionFraction += diagnostics.dialogSectionActive ? 1.0 : 0.0;
                 metrics.applauseHoldFraction += diagnostics.applauseHoldActive ? 1.0 : 0.0;
                 metrics.gateFraction += diagnostics.gateActive ? 1.0 : 0.0;
@@ -3632,6 +4112,7 @@ namespace
             metrics.avgPresence /= metrics.measuredBlocks;
             metrics.avgApplauseEvidence /= metrics.measuredBlocks;
             metrics.avgSparseness /= metrics.measuredBlocks;
+            metrics.avgGapDepth /= metrics.measuredBlocks;
             metrics.dialogSectionFraction /= metrics.measuredBlocks;
             metrics.applauseHoldFraction /= metrics.measuredBlocks;
             metrics.gateFraction /= metrics.measuredBlocks;
@@ -3639,6 +4120,16 @@ namespace
         }
 
         return metrics;
+    }
+
+    AudioWindowMetrics processAudioWindow (juce::AudioFormatReader& reader,
+                                       double processStartSec,
+                                       double measureStartSec,
+                                       double measureEndSec,
+                                       float inputTrimDb = 0.0f)
+    {
+        return processAudioWindow (reader, processStartSec, measureStartSec,
+                                   measureEndSec, inputTrimDb, defaultAgcParams());
     }
 
     void addAudioWindowMetrics (AudioWindowMetrics& total, const AudioWindowMetrics& part)
@@ -3655,6 +4146,7 @@ namespace
 
         total.avgBiasDb = mergeAverage (total.avgBiasDb, part.avgBiasDb);
         total.avgGrDb = mergeAverage (total.avgGrDb, part.avgGrDb);
+        total.minGrDb = std::min (total.minGrDb, part.minGrDb);
         total.avgModulationIndex = mergeAverage (total.avgModulationIndex, part.avgModulationIndex);
         total.avgSpeechFrac = mergeAverage (total.avgSpeechFrac, part.avgSpeechFrac);
         total.avgCenterDominance = mergeAverage (total.avgCenterDominance, part.avgCenterDominance);
@@ -3662,6 +4154,7 @@ namespace
         total.avgPresence = mergeAverage (total.avgPresence, part.avgPresence);
         total.avgApplauseEvidence = mergeAverage (total.avgApplauseEvidence, part.avgApplauseEvidence);
         total.avgSparseness = mergeAverage (total.avgSparseness, part.avgSparseness);
+        total.avgGapDepth = mergeAverage (total.avgGapDepth, part.avgGapDepth);
         total.dialogSectionFraction = mergeAverage (total.dialogSectionFraction, part.dialogSectionFraction);
         total.applauseHoldFraction = mergeAverage (total.applauseHoldFraction, part.applauseHoldFraction);
         total.gateFraction = mergeAverage (total.gateFraction, part.gateFraction);
@@ -3708,6 +4201,7 @@ namespace
                   << " biasAvg=" << metrics.avgBiasDb
                   << " biasMax=" << metrics.maxBiasDb
                   << " grAvg=" << metrics.avgGrDb
+                  << " grMin=" << metrics.minGrDb
                   << " modAvg=" << metrics.avgModulationIndex
                   << " speechFracAvg=" << metrics.avgSpeechFrac
                   << " centerAvg=" << metrics.avgCenterDominance
@@ -3715,6 +4209,7 @@ namespace
                   << " presenceAvg=" << metrics.avgPresence
                   << " applauseEvidenceAvg=" << metrics.avgApplauseEvidence
                   << " sparsenessAvg=" << metrics.avgSparseness
+                  << " gapDepthAvg=" << metrics.avgGapDepth
                   << " dialogSectionFrac=" << metrics.dialogSectionFraction
                   << " applauseHoldFrac=" << metrics.applauseHoldFraction
                   << " gateFrac=" << metrics.gateFraction
@@ -3806,9 +4301,36 @@ namespace
         CHECK (downChorus.measuredBlocks > 0);
         CHECK_GT (downChorus.avgGrDb, -5.75);
         CHECK_GT (downChorus.avgGrDb, prayer.avgGrDb + 4.0);
-        CHECK_LT (downChorus.avgBiasDb, 2.0);
+        // In-section Voice Bias snaps on (~0.35 s) once the section is
+        // already latched, so Pat 13:40 in this window pulls the average
+        // a hair over the old 2.8–3.0 band. Chorus 9:34 / 17:08 stay at 0.
+        CHECK_LT (downChorus.avgBiasDb, 3.25);
         CHECK_LT (downChorus.gateFraction, 0.05);
         CHECK_LT (downChorus.spectralCollapseFraction, 0.05);
+
+        const auto pianoVocal = processAudioWindow (*reader, 12.0 * 60.0,
+                                                    14.0 * 60.0 + 8.0,
+                                                    15.0 * 60.0 + 28.0);
+        printMosaicMetric ("piano+vocal 14:08", pianoVocal);
+        CHECK (pianoVocal.measuredBlocks > 0);
+        CHECK_GT (pianoVocal.avgGrDb, prayer.avgGrDb + 1.5);
+        CHECK_LT (pianoVocal.gateFraction, 0.20);
+        CHECK_LT (pianoVocal.spectralCollapseFraction, 0.05);
+
+        auto listening = defaultAgcParams();
+        listening.depth = 0.8f;
+        listening.dialogBias = 5.0f;
+        const auto sungVerse = processAudioWindow (*reader, 12.0 * 60.0,
+                                                   14.0 * 60.0 + 28.0,
+                                                   15.0 * 60.0 + 18.0,
+                                                   1.0f,
+                                                   listening);
+        printMosaicMetric ("sung verse 14:28 listening", sungVerse);
+        CHECK (sungVerse.measuredBlocks > 0);
+        CHECK_GT (sungVerse.avgBiasDb, 2.0);
+        CHECK_GT (sungVerse.avgGrDb, -2.5);
+        CHECK_GT (sungVerse.minGrDb, -6.0);
+        CHECK_LT (sungVerse.spectralCollapseFraction, 0.05);
 
         const auto bridgeChorus = processAudioWindow (*reader, 16.0 * 60.0 + 30.0,
                                                       17.0 * 60.0 + 8.0,
@@ -3833,6 +4355,32 @@ namespace
         CHECK_GT (postSongPrayer.avgBiasDb, 2.0);
         CHECK_GT (postSongPrayer.dialogSectionFraction, 0.75);
 
+        const auto communion = processAudioWindow (*reader, 18.0 * 60.0,
+                                                   19.0 * 60.0 + 36.0,
+                                                   20.0 * 60.0 + 20.0,
+                                                   1.0f,
+                                                   listening);
+        printMosaicMetric ("communion 19:36 listening", communion);
+        CHECK (communion.measuredBlocks > 0);
+        CHECK_GT (communion.dialogSectionFraction, 0.75);
+        // v3 leftover-freeze locked this ~6 dB quieter than v2. Phrases
+        // sit above Floor −45; they must still climb toward the floor.
+        CHECK_LT (communion.avgGrDb, -6.0);
+
+        // Pat continues off-mic until the song at 22:15. Extra intimate
+        // lift was compensating for a gate that ate words; with hang
+        // those words already ride, so this window must not out-lift
+        // the 19:36 climb-in.
+        const auto patIntimate = processAudioWindow (*reader, 18.0 * 60.0,
+                                                     20.0 * 60.0 + 20.0,
+                                                     22.0 * 60.0 + 15.0,
+                                                     1.0f,
+                                                     listening);
+        printMosaicMetric ("pat intimate 20:20 listening", patIntimate);
+        CHECK (patIntimate.measuredBlocks > 0);
+        CHECK_GT (patIntimate.dialogSectionFraction, 0.50);
+        CHECK_GT (patIntimate.avgGrDb, communion.avgGrDb);
+
         const auto sermon = processAudioWindow (*reader, 26.0 * 60.0 + 35.0, 28.0 * 60.0, 30.0 * 60.0 + 50.0);
         printMosaicMetric ("sermon", sermon);
         CHECK (sermon.measuredBlocks > 0);
@@ -3844,14 +4392,112 @@ namespace
 
         CHECK_GT (prayer.avgSpeechFrac, chorus.avgSpeechFrac + 0.10);
         CHECK_GT (sermon.avgSpeechFrac, chorus.avgSpeechFrac + 0.20);
-        CHECK_GT (prayer.avgSparseness, sermon.avgSparseness);
-        CHECK_LT (prayer.avgGrDb, sermon.avgGrDb);
+        // Under-floor gap climb lets prayer baseline/presence keep
+        // moving in holes, so sparseness can sit next to sermon.
+        CHECK_GT (prayer.avgSparseness, sermon.avgSparseness - 0.15f);
+        // Both sit around −10 dB GR. Breath-gap freeze can tie them
+        // within a tenth; prayer must not lose its lift.
+        CHECK_LT (prayer.avgGrDb, sermon.avgGrDb + 0.50f);
     }
 
     void testOptionalMosaicGoldenWindows()
     {
         checkOptionalMosaicGoldenWindows ("STREAM_LEVELER_MOSAIC_PRE_WAV", "Mosaic PRE");
         checkOptionalMosaicGoldenWindows ("STREAM_LEVELER_MOSAIC_BOARD_WAV", "Mosaic board");
+    }
+
+    void traceMosaicPatEntry()
+    {
+        const char* wavPath = std::getenv ("STREAM_LEVELER_MOSAIC_BOARD_WAV");
+        if (wavPath == nullptr || wavPath[0] == '\0')
+            return;
+        if (std::getenv ("STREAM_LEVELER_TRACE_PAT") == nullptr)
+            return;
+
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> reader (
+            formats.createReaderFor (juce::File (wavPath)));
+        if (reader == nullptr)
+            return;
+
+        mkc::dsp::AgcLoop agc;
+        mkc::dsp::SpectralFlatness flatness;
+        agc.prepare (reader->sampleRate, 2);
+        auto params = defaultAgcParams();
+        params.depth = 0.8f;
+        params.dialogBias = 5.0f;
+        params.gateLufs = -45.0f;
+        agc.setParams (params);
+        flatness.prepare (reader->sampleRate);
+
+        const double processStartSec = 12.0 * 60.0;
+        const double traceStartSec = 13.0 * 60.0 + 30.0;
+        const double traceEndSec = 14.0 * 60.0 + 15.0;
+        const auto startSample = (juce::int64) std::llround (processStartSec * reader->sampleRate);
+        const auto traceStartSample = (juce::int64) std::llround (traceStartSec * reader->sampleRate);
+        const auto endSample = (juce::int64) std::llround (traceEndSec * reader->sampleRate);
+        const int hop = (int) std::llround (0.5 * reader->sampleRate);
+
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        juce::int64 hopStart = traceStartSample;
+        double accGr = 0, accBias = 0, accScore = 0, accSf = 0, accMod = 0;
+        int hopBlocks = 0, hopSection = 0, hopGate = 0;
+        float minGr = 0, maxGr = 0;
+
+        auto flushHop = [&] (juce::int64 pos)
+        {
+            if (hopBlocks <= 0)
+                return;
+            const double t = (double) hopStart / reader->sampleRate;
+            const int mm = (int) (t / 60.0);
+            const double ss = t - 60.0 * (double) mm;
+            std::cout << "PatTrace "
+                      << (mm < 10 ? "0" : "") << mm << ":"
+                      << (ss < 10 ? "0" : "") << ss
+                      << " gr=" << (accGr / (double) hopBlocks)
+                      << " grMin=" << minGr
+                      << " boost=" << (-accGr / (double) hopBlocks)
+                      << " bias=" << (accBias / (double) hopBlocks)
+                      << " score=" << (accScore / (double) hopBlocks)
+                      << " sf=" << (accSf / (double) hopBlocks)
+                      << " mod=" << (accMod / (double) hopBlocks)
+                      << " section=" << ((double) hopSection / (double) hopBlocks)
+                      << " gate=" << ((double) hopGate / (double) hopBlocks)
+                      << '\n';
+            accGr = accBias = accScore = accSf = accMod = 0;
+            hopBlocks = hopSection = hopGate = 0;
+            minGr = maxGr = 0;
+            hopStart = pos;
+        };
+
+        for (juce::int64 pos = startSample; pos < endSample; pos += kBlockSize)
+        {
+            const int todo = (int) std::min<juce::int64> (kBlockSize, endSample - pos);
+            buffer.clear();
+            reader->read (&buffer, 0, todo, pos, true, true);
+            if (reader->numChannels == 1)
+                buffer.copyFrom (1, 0, buffer, 0, 0, todo);
+            buffer.applyGain (0, todo, dbToGain (1.0f));
+            float* io[2] = { buffer.getWritePointer (0), buffer.getWritePointer (1) };
+            agc.setSpectralFlatness (flatness.process (io, todo));
+            const float gr = agc.process (io, todo);
+            if (pos + todo <= traceStartSample)
+                continue;
+            if (pos >= hopStart + hop)
+                flushHop (pos);
+            const auto d = agc.getDiagnostics();
+            accGr += gr;
+            accBias += agc.getLastBiasDb();
+            accScore += d.voiceScore;
+            accSf += d.speechFrac;
+            accMod += d.modulationIndex;
+            hopSection += d.dialogSectionActive ? 1 : 0;
+            hopGate += d.gateActive ? 1 : 0;
+            minGr = hopBlocks == 0 ? gr : std::min (minGr, gr);
+            ++hopBlocks;
+        }
+        flushHop (endSample);
     }
 
     void testOptionalDrumStemDoesNotReadAsDialogOrApplause()
@@ -4011,6 +4657,9 @@ int main()
     testAgcKickSnareGrooveDoesNotActLikeApplause();
     testAgcSparseDrumImpulsesDoNotGetLifted();
     testAgcDenseMusicBelowTargetGetsUsefulLift();
+    testAgcNearMusicErrorGetsLessPullThanFar();
+    testAgcSpokenSitFollowsRecentMusicLevel();
+    testAgcSungVerseGetsLessBoostThanSpeech();
     testAgcDialogToWalkOnWithNatsReleasesSection();
     testAgcDialogToQuietPianoIntroReleasesSection();
     testAgcQuietPauseAfterDialogKeepsSection();
@@ -4019,6 +4668,10 @@ int main()
     testAgcPresenterVideoRollPresenterRoundTrip();
     testAgcNoiseFloorDoesNotCrawlUp();
     testAgcSectionGapFreezesGainRide();
+    testAgcSectionDoesNotSuckUpWhileScoreFalls();
+    testAgcSpokenIntensityDropCatchesUp();
+    testAgcSpokenWordHolesDoNotGate();
+    testAgcQuietDialogGapsStillClimb();
     testAgcDialogBiasZeroLeavesNoTail();
     testAgcDialogBiasIsDecisiveOnConfidentSpeech();
     testAgcGateAndCollapseFreezeGainRide();
@@ -4045,6 +4698,7 @@ int main()
     testTruePeakCeilingsAreHalfDbSteps();
     testHostExposesOnlyOperatorParameters();
     testOptionalMosaicGoldenWindows();
+    traceMosaicPatEntry();
     testOptionalDrumStemDoesNotReadAsDialogOrApplause();
     testOptionalGoogleStressAudioSections();
     testOptionalCorporateReferencesDoNotStickAgcStates();

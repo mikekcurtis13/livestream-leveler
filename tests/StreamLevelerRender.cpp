@@ -84,10 +84,10 @@ namespace
     void printUsage()
     {
         std::cerr << "Usage: StreamLevelerRender <input-audio> <output-wav>"
-                  << " [--target -14] [--in-trim 0] [--range 10] [--pull 7]"
-                  << " [--speed 5] [--voice-bias 7] [--true-peak -1]"
+                  << " [--target -14] [--in-trim 0] [--range 10] [--pull 8]"
+                  << " [--speed 5] [--voice-bias 5] [--true-peak -1]"
                   << " [--vari-comp 5] [--vari-sat 3]"
-                  << " [--floor -40] [--max-boost 20]\n";
+                  << " [--floor -50] [--max-boost 20]\n";
     }
 }
 
@@ -142,17 +142,17 @@ int main (int argc, char* argv[])
     setProcessorParameter (processor, "inTrim", parseFloatArg (argc, argv, "--in-trim", 0.0f));
     setProcessorParameter (processor, "target", parseFloatArg (argc, argv, "--target", -14.0f));
     setProcessorParameter (processor, "agcRange", parseFloatArg (argc, argv, "--range", 10.0f));
-    setProcessorParameter (processor, "pull", parseFloatArg (argc, argv, "--pull", 7.0f));
+    setProcessorParameter (processor, "pull", parseFloatArg (argc, argv, "--pull", 8.0f));
     setProcessorParameter (processor, "speed", parseFloatArg (argc, argv, "--speed", 5.0f));
     setProcessorParameter (processor, "voiceBias",
                            parseFloatArg (argc, argv, "--voice-bias",
-                                          parseFloatArg (argc, argv, "--dialog-bias", 7.0f)));
+                                          parseFloatArg (argc, argv, "--dialog-bias", 5.0f)));
     setProcessorParameter (processor, "truePeak",
                            (float) mkc::TruePeakCeilings::indexFromDb (
                                parseFloatArg (argc, argv, "--true-peak", -1.0f)));
     setProcessorParameter (processor, "variComp", parseFloatArg (argc, argv, "--vari-comp", 5.0f));
     setProcessorParameter (processor, "variSat", parseFloatArg (argc, argv, "--vari-sat", 3.0f));
-    setProcessorParameter (processor, "floor", parseFloatArg (argc, argv, "--floor", -40.0f));
+    setProcessorParameter (processor, "floor", parseFloatArg (argc, argv, "--floor", -50.0f));
     setProcessorParameter (processor, "bypass", 0.0f);
     if (hasArg (argc, argv, "--max-boost"))
         processor.setOfflineMaxBoostDb (parseFloatArg (argc, argv, "--max-boost", 20.0f));
