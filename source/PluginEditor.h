@@ -123,7 +123,7 @@ private:
     float currentCompGr     {0.0f};
     float currentLimGr      {0.0f};
     float currentTargetLufs {-16.0f};
-    float currentFloorLufs  {-45.0f};
+    float currentFloorLufs  {-40.0f};
     float currentIntegratedLufs {-100.0f};   // gated integrated since reset — left hero readout
     int   currentIntegratedSecs {-1};        // elapsed since reset; -1 sentinel forces first paint
     float currentAgcBoostLimitDb {12.0f};

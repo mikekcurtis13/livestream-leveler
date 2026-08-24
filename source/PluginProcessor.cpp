@@ -1060,7 +1060,7 @@ LivestreamLevelerProcessor::createLayout()
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pFloor, 1 }, "Floor",
-        juce::NormalisableRange<float>(-60.0f, -20.0f, 0.5f), -45.0f));
+        juce::NormalisableRange<float>(-60.0f, -20.0f, 0.5f), -40.0f));
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pVoiceBias, 1 }, "Voice Bias",
@@ -1422,7 +1422,7 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     const float inTrim      = readParamValue (*this, pInTrim,      0.0f, -24.0f,  24.0f);
     const float target      = readParamValue (*this, pTarget,    -14.0f, -32.0f,  -8.0f);
     const float speed       = readParamValue (*this, pSpeed,       5.0f,   0.0f,  10.0f);
-    const float floorLufs   = readParamValue (*this, pFloor,     -45.0f, -60.0f, -20.0f);
+    const float floorLufs   = readParamValue (*this, pFloor,     -40.0f, -60.0f, -20.0f);
     const float agcRange    = readParamValue (*this, pAgcRange,   10.0f,   0.0f,  10.0f);
     const float pull        = readParamValue (*this, pPull,        7.0f,   0.0f,  10.0f);
     const float dialogBiasParam = readParamValue (*this, pVoiceBias,  7.0f,   0.0f,  10.0f);
@@ -1497,14 +1497,17 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     lp.targetLufs = target;
     lp.attackMs   = effAttMs;
     lp.releaseMs  = effRelMs;
-    // Range 0..10 → boost (×1.5 dB/unit, capped at 15) and cut (×2.4 dB/unit,
-    // capped at 24). v0.4.2 raised the boost scaling from ×1.2 → ×1.5: with
-    // v0.4's HF-presence-modulated dialog floor sitting at 3 LU offset on
-    // intimate content (target − 3 = −18 LUFS at default target), a
-    // legitimately quiet prayer at −39 LUFS PRE wants 14.7 dB of lift. The
-    // old 12 dB ceiling clamped that. The cut side keeps the steeper slope
-    // — noise-floor-safety bias still applies; we just unblocked the boost.
-    lp.maxBoostDb = agcRange * 1.5f;
+    // Range 0..10 → boost (×2.0 dB/unit, capped at 20) and cut (×2.4 dB/unit,
+    // capped at 24). v0.4.2 raised boost from ×1.2 → ×1.5 (12 → 15 dB) so a
+    // quiet prayer at −39 LUFS PRE could reach its dialog sit. Board mixes
+    // with no stream-bus offset still pin 15 dB on a −33 sermon body once
+    // the band is near target; ×2.0 unblocks that sit without changing the
+    // Voice Bias / sparseness target. Cut slope is unchanged.
+    lp.maxBoostDb = agcRange * 2.0f;
+   #if STREAM_LEVELER_PROCESSOR_TEST
+    if (offlineMaxBoostDb >= 0.0f)
+        lp.maxBoostDb = offlineMaxBoostDb;
+   #endif
     lp.maxCutDb   = agcRange * 2.4f;
     lp.gateLufs   = floorLufs;
     // Pull 0..10 → depth 0.0..1.0 (linear). Knob displays "7.0" at

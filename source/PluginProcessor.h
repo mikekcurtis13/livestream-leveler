@@ -204,14 +204,17 @@ public:
     // Stamp trial.start = now and persist. No-op if already started.
     void startTrial();
 
-   #if STREAM_LEVELER_PROCESSOR_TEST
+#if STREAM_LEVELER_PROCESSOR_TEST
     // Test-only hooks. Trial state is in-memory under the test build
     // (no disk writes — see loadTrialState), so expired-trial tests flip
     // a flag instead of waiting 14 days. License state must be
     // controllable regardless of any license.key on the build machine.
     void setLicensedForTest (bool b) noexcept { licensed.store (b, std::memory_order_relaxed); }
     void forceDemoExpiredForTest()   noexcept { forceTrialExpiredForTest = true; }
-   #endif
+    // Offline renderer only: pin AGC max boost without changing Range/cut.
+    // Negative leaves the Range × 2.0 mapping in place.
+    void setOfflineMaxBoostDb (float db) noexcept { offlineMaxBoostDb = db; }
+#endif
 
     static juce::File getLicenseFile();
     static juce::File getActivationTokenFile();   // sibling file in the same dir, holds the ACTV- token
@@ -351,6 +354,7 @@ private:
     std::atomic<bool>        trialTampered   { false };
    #if STREAM_LEVELER_PROCESSOR_TEST
     bool        forceTrialExpiredForTest { false };
+    float       offlineMaxBoostDb { -1.0f };
    #endif
 
     // Read on the audio thread when audio passthrough is needed (rare); read
