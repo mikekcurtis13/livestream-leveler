@@ -1,9 +1,9 @@
 ---
 title: Livestream Leveler — Manual
-version: v1.0.5
+version: v1.0.6
 description: Bumper-bowling for live stream feeds. Holds the loudness target without mangling tone.
 ---
-# Livestream Leveler · v1.0.5
+# Livestream Leveler · v1.0.6
 
 *Get consistent audio for your livestream listeners no matter what's happening in the room — without squashing the life out of your mix.*
 
@@ -54,14 +54,14 @@ While you mix FOH, Livestream Leveler helps you wrangle:
 The defaults are tuned to sound great on most live program. Setup is three moves:
 
 1. **Insert it on the stream bus** (or open the standalone app in the stream path).
-2. **Click Learn and play real program** — a full-energy chorus, a keynote intro, whatever the show actually sounds like. Learn listens for about 10 seconds and sets Input Trim for you. Keep your hands off the trim knob while it listens.
+2. **Click Learn and play a medium chorus** — typical full-band energy, not a sparse verse and not the peak bridge. Learn listens for about 10 seconds and sets Input Trim so that chorus lands on target. Keep your hands off the trim knob while it listens. A bigger bridge can sit a couple of dB over −14; the AGC contains it and lifts what needs it.
 3. **Set Target LUFS** for your destination — `−14 LUFS` is a common streaming target, and it's the default. Drag the coral **TRGT** line on the meter or turn the knob.
 
 That's the whole setup. Leave **Content mode** on **Mixed** for a feed that has both voice and music. For a voice-only stream pick **Voice**; for music-only pick **Music** — Voice Bias is pinned off in those modes so you don't have to think about it.
 
 Before the show goes live:
 
-- Watch the **Gain Activity** panel while the loudest cue plays at show level. Short coral excursions = the AGC catching loud moments, brief sage excursions = it lifting quiet ones, a long flat line = the trim is right and the chain is happy.
+- Watch the **Gain Activity** panel while a bigger chorus or bridge plays. Short coral dips = the AGC catching the loud bits, brief sage lifts = it pulling up quiet ones. Coral working there is the trim doing its job.
 - Turn on **LOCK** once the show is set. It keeps casual clicks from moving controls mid-stream while leaving the audio path running.
 
 Livestream Leveler is bumper bowling — it keeps the feed off the edges, but it's not a fix-everything. The engineer's job is to deliver a stream-ready feed; the plugin's job is to catch the edges.
@@ -76,9 +76,9 @@ Livestream Leveler is bumper bowling — it keeps the feed off the edges, but it
 
 Static gain at the front of the chain. Sets how hot the source hits the AGC — land the program in the leveler's working range and everything downstream has an easy night. The **Learn** pill under this knob will set it for you from real program (see [Learn](#learn)).
 
-**Inner-ring meter.** The ring around the knob mirrors the LUFS bar at higher resolution — the cream fill sweeps clockwise as IN-side loudness rises. Aim the fill at the **coral wash** (the TRGT zone) while music plays at show level, and the **sage wash** (the voice zone) while a person is out front. A sage **LOW** pulse means the input is far under target and needs more level; a coral **HOT** pulse means the fill is pegged and the chain is being asked to cut hard.
+**Inner-ring meter.** The ring around the knob mirrors the LUFS bar at higher resolution — the cream fill sweeps clockwise as IN-side loudness rises. Aim the fill at the **coral wash** (the TRGT zone) on a medium chorus, and the **sage wash** (the voice zone) while a person is out front. A bigger chorus or bridge can run past coral; that's intended. A sage **LOW** pulse means the input is far under target and needs more level; a coral **HOT** pulse means the fill is pegged and the chain is being asked to cut hard.
 
-**Anchoring by hand.** If you'd rather set it manually: while the program plays its loudest, most spectrally complete moment — a full-energy chorus, the climax of a keynote video, a peak musical cue — adjust Input Trim until the **IN half of the LUFS bar** sits on the coral TRGT line. If that's where it lands, the AGC has almost no work to do.
+**Anchoring by hand.** If you'd rather set it manually: while a **medium chorus** plays, adjust Input Trim until the **IN half of the LUFS bar** sits on the coral TRGT line. Let a bigger bridge run a couple of dB over — the AGC and limiter contain it.
 
 ### Target LUFS
 
@@ -90,9 +90,9 @@ The knob's inner ring maps the LUFS scale around the dial: a coral tick marks yo
 
 ### Voice Bias
 
-*Range: 0 to 10 LU · default 7 · active in Mixed mode only*
+*Range: 0 to 10 LU · default 5 · active in Mixed mode only*
 
-When the leveler's detector hears a person out front — talking or singing solo — this lowers the effective LUFS target by up to the knob value in LU. Same measured loudness reads perceptually louder on a lone voice than on a full mix — without this, a presenter or an anthem solo punches over the music or crowd bed. At the default 7, that voice is steered about 7 LU below the music target, so spoken word and solo singing sit even with each other on the stream.
+When the leveler's detector hears a person out front — talking or singing solo — this lowers the effective LUFS target by up to the knob value in LU. Same measured loudness reads perceptually louder on a lone voice than on a full mix — without this, a presenter or an anthem solo punches over the music or crowd bed. At the default 5, that voice is steered about 5 LU below the music target — enough to keep a solo from shouting over the bed without flattening a mix that already has real dynamic range.
 
 In **Voice** or **Music** content mode the knob is greyed out and bias is pinned to 0 — switch back to **Mixed** to adjust it (your Mixed setting is remembered).
 
@@ -106,7 +106,7 @@ A single pill under the Voice Bias knob — click to cycle Mixed → Voice → M
 
 | Mode | Use when | Voice Bias | Pill look |
 |------|----------|-------------|-----------|
-| **Mixed** | Voice and music on the same feed (default) | Live — default 7 | Coral text on sage |
+| **Mixed** | Voice and music on the same feed (default) | Live — default 5 | Coral text on sage |
 | **Voice** | Voice-only streams — podcasts, sermons, conference feeds | Pinned off | Sage fill |
 | **Music** | Music or bed with no solo voice | Pinned off | Coral fill |
 
@@ -139,14 +139,14 @@ Because of the limiter's lookahead and oversampling, the plugin reports a few mi
 
 Short-term loudness (3 s integration), split into two halves on the same scale:
 
-- **IN** (left half) — post-Input-Trim, pre-AGC. What you're feeding the chain. Adjust Input Trim to land this on TRGT.
+- **IN** (left half) — post-Input-Trim, pre-AGC. What you're feeding the chain. Adjust Input Trim to land a medium chorus on TRGT; a bigger bridge a couple dB over is correct.
 - **OUT** (right half) — post-chain. What's leaving the plugin. With Input Trim set right, OUT sits near TRGT regardless of what IN is doing.
 
 Three markers span both halves:
 
 - **TRGT** (coral) — where you want the loudness to land. Drag to set.
 - **VBIAS** (dashed sage) — the live effective target while a person is detected (target − Voice Bias). It appears when the detector engages and fades out when the program returns to music.
-- **FLOOR** (sage) — the level below which the AGC stops chasing, so silence and noise floors don't get boosted. Drag the FLOOR label to set it; it brightens when active.
+- **FLOOR** (sage) — the level below which the AGC stops chasing, so silence and noise floors don't get boosted. Default −50 LUFS. Drag the FLOOR label to the right of the bar (same gutter as TRGT) to set it; it brightens when active, and Gain Activity washes sage behind the AGC lane for the same stretches.
 
 ### SHORT TERM / INTEGRATED readouts
 
@@ -161,19 +161,21 @@ The two big numbers below the meters. **SHORT TERM** (sage, 3 s) is the operator
 
 ### Gain Activity panel
 
-The right-hand panel shows the last 8 seconds of gain decomposed by stage: the leveling unit on top (AGC boost/cut, with the compressor's gain reduction banded under its cut curve), the limiter alone below. It's the quick visual answer to "what has the chain been doing?" — and the banner above it carries the clickable ceiling menu and, in trial, the ACTIVATE pill.
+The right-hand panel shows the last 8 seconds of gain decomposed by stage: the leveling unit on top (AGC boost/cut, with the compressor's gain reduction banded under its cut curve), the limiter alone below. A light sage wash behind the AGC lane means Floor is holding — the ride is frozen, which is why quiet speech may not be coming up. It's the quick visual answer to "what has the chain been doing?" — and the banner above it carries the clickable ceiling menu and, in trial, the ACTIVATE pill.
 
 ---
 
 ## Learn
 
-The pill under the Input Trim knob. Click it, play real program — music or a person out front, whatever the show actually is — and it listens for about **10 seconds**, then sets Input Trim so the measured input lands where the AGC will settle for that content. A voice soundcheck calibrates against the VBIAS line; music calibrates against TRGT — so it does the right thing either way.
+The pill under the Input Trim knob. Click it, play a **medium chorus** — not a sparse verse, not the peak bridge — and it listens for about **10 seconds**, then sets Input Trim so typical level in that window lands where the AGC will settle. A voice soundcheck calibrates against the VBIAS line; music calibrates against TRGT.
+
+Loud moments inside the window, and a bigger bridge after it, should sit a couple of dB over target. That's the point: the AGC brings up what needs it and contains the super loud stuff. A few dB over −14 on a big chorus or bridge is correct.
 
 - Keep your hands off the trim knob while it listens — moving it cancels the pass (your gesture wins).
 - Click the pill again to cancel.
 - If there was no usable signal in the window, Learn aborts without changing anything.
 
-Learn is the fast path for the whole setup: insert, Learn on real program, confirm Target, done.
+Learn is the fast path for the whole setup: insert, Learn on a medium chorus, confirm Target, done.
 
 ---
 
@@ -257,9 +259,11 @@ Values are plain floats (int accepted inbound) in real units, not normalized.
 
 ## Troubleshooting & support
 
-**The OUT meter won't reach my target.** The input is probably landing too low — run **Learn** on real program, or raise Input Trim until the IN half of the LUFS bar sits on TRGT during the loudest sustained content.
+**The OUT meter won't reach my target.** The input is probably landing too low — run **Learn** on a medium chorus, or raise Input Trim until the IN half of the LUFS bar sits on TRGT during typical full-band program. Bigger choruses and bridges can sit a few dB over; that's intended.
 
 **Voice sounds quiet compared to the music.** That's Voice Bias doing its job — a lone voice at the same measured loudness reads perceptually louder, so it's seated below the music target on purpose. If you genuinely want voice at the full target (voice-only stream), set Voice Bias to 0.
+
+**Quiet speech isn't coming up.** Look at Gain Activity. A sage wash behind the AGC lane means Floor is holding the ride. Drag FLOOR down (default is −50 LUFS) until the wash clears on that speech — if the wash is there, the loop isn't allowed to boost.
 
 **The LIM meter is always working.** Your target is asking for more level than the true-peak ceiling allows on this material. Lower Target LUFS.
 
@@ -311,5 +315,5 @@ If you mix audio for a living and you've benefited from Chris's code or videos, 
 
 ---
 
-*Livestream Leveler · v1.0.5*
+*Livestream Leveler · v1.0.6*
 *© 2026 Michael Curtis · [producedbymkc.com](https://producedbymkc.com)*

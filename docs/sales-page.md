@@ -46,7 +46,7 @@ Consistent audio for your livestream listeners no matter what's happening in the
 
 ### Set it before the show starts
 
-Think bumper bowling. The Leveler keeps your feed off the edges — it's not a fix-everything, but it catches what you can't ride by hand. Play your loudest cue at show level, land Input Trim in the coral zone, and you're set. **That's the whole setup.**
+Think bumper bowling. The Leveler keeps your feed off the edges — it's not a fix-everything, but it catches what you can't ride by hand. Learn on a medium chorus at show level, land that in the coral zone, and let a bigger bridge sit a couple dB over. **That's the whole setup.**
 
 Your listener at home isn't in the room — they don't get the low end you feel in your chest or the reverb tail that fills the space, so the feed has to carry on its own and keep carrying when the show lurches from one extreme to the next. No riding a fader on the stream bus. No watching it clip the second you look away. While you mix FOH, the Leveler wrangles:
 
@@ -103,10 +103,10 @@ Anywhere a single stream bus has to balance presenters, music, and unpredictable
 Every control earns its place. Three knobs, a Learn button that sets the first one for you, and metering that tells you the truth.
 
 **Three knobs & Learn**
-Input Trim, Target LUFS, Voice Bias — that's the whole panel. Click Learn, play real program for ten seconds, and Input Trim sets itself. The Gain Activity trace shows the rest: short coral dips = the AGC catching loud moments, brief sage lifts = it pulling up quiet ones, a long flat line = the trim's right and the chain is happy.
+Input Trim, Target LUFS, Voice Bias — that's the whole panel. Click Learn on a medium chorus for ten seconds, and Input Trim sets itself. A bigger bridge should sit a little over target: short coral dips = the AGC catching it, brief sage lifts = it pulling up quiet ones.
 
 **Voice Bias**
-The detector hears a person out front — talking or singing solo — and lowers the effective target so they sit where listeners expect — usually ~7 LU under a full chorus or a big video roll — instead of perceptually shouting over the bed.
+The detector hears a person out front — talking or singing solo — and lowers the effective target so they sit where listeners expect — usually ~5 LU under a full chorus or a big video roll — instead of perceptually shouting over the bed.
 
 **Vari Vibe**
 A coupled compressor and saturator that shift together between a music character and a dialog character based on what the leveler hears. Punch on the chorus, presence on the voice.

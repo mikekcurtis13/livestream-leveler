@@ -1060,11 +1060,11 @@ LivestreamLevelerProcessor::createLayout()
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pFloor, 1 }, "Floor",
-        juce::NormalisableRange<float>(-60.0f, -20.0f, 0.5f), -40.0f));
+        juce::NormalisableRange<float>(-60.0f, -20.0f, 0.5f), -50.0f));
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pVoiceBias, 1 }, "Voice Bias",
-        juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 7.0f));
+        juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 5.0f));
 
     layout.add (std::make_unique<CParam>(
         juce::ParameterID { pTruePeak, 1 }, "Ceiling",
@@ -1094,7 +1094,7 @@ void LivestreamLevelerProcessor::createInternalParams()
 
     add (std::make_unique<FParam>(
         juce::ParameterID { pPull, 1 }, "Pull",
-        juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 7.0f));
+        juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 8.0f));
 
     add (std::make_unique<FParam>(
         juce::ParameterID { pOutTrim, 1 }, "Output Trim",
@@ -1422,10 +1422,10 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     const float inTrim      = readParamValue (*this, pInTrim,      0.0f, -24.0f,  24.0f);
     const float target      = readParamValue (*this, pTarget,    -14.0f, -32.0f,  -8.0f);
     const float speed       = readParamValue (*this, pSpeed,       5.0f,   0.0f,  10.0f);
-    const float floorLufs   = readParamValue (*this, pFloor,     -40.0f, -60.0f, -20.0f);
+    const float floorLufs   = readParamValue (*this, pFloor,     -50.0f, -60.0f, -20.0f);
     const float agcRange    = readParamValue (*this, pAgcRange,   10.0f,   0.0f,  10.0f);
-    const float pull        = readParamValue (*this, pPull,        7.0f,   0.0f,  10.0f);
-    const float dialogBiasParam = readParamValue (*this, pVoiceBias,  7.0f,   0.0f,  10.0f);
+    const float pull        = readParamValue (*this, pPull,        8.0f,   0.0f,  10.0f);
+    const float dialogBiasParam = readParamValue (*this, pVoiceBias,  5.0f,   0.0f,  10.0f);
     const int   truePeakIdx = readChoiceParam (*this, pTruePeak,
                                                mkc::TruePeakCeilings::defaultIndex,
                                                mkc::TruePeakCeilings::count - 1);
@@ -1463,7 +1463,8 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     // Input LUFS tap — post-trim, pre-AGC. Same point the AGC sees the
     // signal, so the IN half of the LUFS bar moves directly with the
     // Input Trim knob. Operator workflow: dial Trim until IN sits on
-    // TRGT during music; the AGC then has almost no work to do.
+    // TRGT during a medium chorus; a bigger bridge a couple dB over is
+    // correct — the AGC contains it and lifts what needs it.
     {
         const float* inMet[2] = { buffer.getReadPointer (0), buffer.getReadPointer (1) };
         inputShortTermMeter.process (inMet, numSamples);
@@ -1510,8 +1511,8 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
    #endif
     lp.maxCutDb   = agcRange * 2.4f;
     lp.gateLufs   = floorLufs;
-    // Pull 0..10 → depth 0.0..1.0 (linear). Knob displays "7.0" at
-    // default, which maps to a literal depth of 0.70.
+    // Pull 0..10 → depth 0.0..1.0 (linear). Knob displays "8.0" at
+    // default, which maps to a literal depth of 0.80.
     lp.depth      = juce::jlimit (0.0f, 1.0f, pull * 0.1f);
     lp.dialogBias = dialogBias;           // 0..10 LU offset directly (= max bias amount)
     leveler.setParams (lp);
