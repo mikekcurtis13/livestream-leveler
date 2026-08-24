@@ -117,8 +117,8 @@ A brickwall ceiling measured in true peak, not just sample peak. Whatever the ch
 **Metering that proves delivery**
 A split IN/OUT LUFS bar with a draggable target line, and a BS.1770-4 gated INTEGRATED readout — the number streaming platforms actually normalize on. Click it at stream start; at the end of the night it's your proof of delivery.
 
-**Show-mode Lock**
-One click freezes every control so a bumped knob can't take down a live feed. Unlock when the show's over. Bypass is bit-perfect dry, and an expired build always passes audio through — the stream never goes silent.
+**Show Mode**
+One click freezes every control so a bumped knob can't take down a live feed. Leave Show Mode when the show's over. Bypass is bit-perfect dry, and an expired build always passes audio through — the stream never goes silent.
 
 ---
 
@@ -162,7 +162,7 @@ Open the plugin, click **Start 14-day trial**, and run the full chain for two we
 - Perpetual license · free updates · two machines
 - AU, VST3 & Standalone — macOS & Windows
 - Two machine activations — brief internet for activation and deactivation
-- Learn auto-calibration & Show-mode Lock
+- Learn auto-calibration & Show Mode
 - Voice-aware leveling with Voice Bias
 - True-peak limiting to BS.1770-4
 - No subscription, no expiration
@@ -175,7 +175,7 @@ Open the plugin, click **Start 14-day trial**, and run the full chain for two we
 
 ### Put it on your stream bus
 
-Run Learn, lock the panel, and go mix the show. The feed takes care of itself.
+Run Learn, engage Show Mode, and go mix the show. The feed takes care of itself.
 
 [primary button] Get the demo
 [secondary button] Read the manual

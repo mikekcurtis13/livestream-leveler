@@ -56,13 +56,13 @@ Current:
 
 
 
-### Show-mode Lock
+### Show Mode
 
 `showModeButton`
 
 Current:
 
-> Show-mode Lock — locks every interactive control so a operator can't bump a setting mid-show.
+> Show Mode — locks every interactive control so an operator can't bump a setting mid-show.
 
 
 
@@ -159,7 +159,7 @@ Current: *(none)*
 | Over-limit      | … · OVER LIMIT          |
 | Deactivating    | … · DEACTIVATING        |
 | Bypass off / on | Bypass / BYPASSED       |
-| Lock off / on   | Lock / LOCKED           |
+| Show Mode off / on | Show Mode / SHOW MODE |
 
 
 
