@@ -1885,15 +1885,17 @@ private:
         rel2CoefFast = timeCoef (sr, params.releaseMs * 0.001 * kCascadeTcScale * 0.5);
         // Latched spoken ride: halfway between the configured Speed and
         // Speed 10 (200 / 700 ms). Full Speed 10 was grabbing dialogue
-        // a bit hard; music stays on the configured value. Clamped so
-        // the spoken path can never be SLOWER than what it was handed.
-        // The plain average only speeds things up while Speed is the
-        // slower of the two, and it isn't always: the legacy Vocal Rider
-        // path passes 80 / 250 ms, which the average dragged back to
-        // 140 / 475 ms — speech, the content this branch exists for,
-        // ending up slower than the setting asked for. Speed is internal
-        // (createInternalParams, no UI), so this trap surfaces during
-        // ballistics tuning rather than in an operator's session.
+        // a bit hard; music stays on the configured value.
+        //
+        // The min() enforces the invariant that this branch only ever
+        // speeds the ride up. Averaging alone does that only while the
+        // configured value is the slower of the two, and the Speed map
+        // bottoms out at exactly 200 / 700, so nothing currently trips
+        // the clamp. The retired Vocal Rider path did: it passed
+        // 80 / 250 ms, which the average dragged out to 140 / 475 ms,
+        // making speech slower than asked on the one branch meant to
+        // quicken it. Kept because re-tuning the Speed endpoints or
+        // adding another ballistics source reopens that trap silently.
         const double attS = params.attackMs  * 0.001;
         const double relS = params.releaseMs * 0.001;
         att2CoefSpoken = timeCoef (sr, std::min (attS, (attS + 0.200) * 0.5) * kCascadeTcScale);

@@ -3665,9 +3665,9 @@ namespace
         processor.prepareToPlay (kSampleRate, 512);
 
         CHECK (setProcessorParameter (processor, "bypass", 0.0f));
-        // Vocal Rider = fixed fast ballistics (80/250 ms) so the AGC
-        // converges on each program phase within test-friendly time.
-        CHECK (setProcessorParameter (processor, "vocalRider", 1.0f));
+        // Speed 10 = the fastest ballistics the map offers (200/700 ms) so
+        // the AGC converges on each program phase within test-friendly time.
+        CHECK (setProcessorParameter (processor, "speed", 10.0f));
         // Dialog bias off so the speech fixture is levelled against the
         // full Target LUFS — the point here is gain magnitude, not bias.
         CHECK (setProcessorParameter (processor, "voiceBias", 0.0f));
@@ -3996,7 +3996,7 @@ namespace
         const char* currentIds[] {
             "inTrim", "target", "speed", "floor", "agcRange",
             "pull", "voiceBias", "truePeak", "outTrim", "variComp",
-            "variSat", "bypass", "vocalRider", "variMode", "contentMode"
+            "variSat", "bypass", "variMode", "contentMode"
         };
 
         for (const auto* id : currentIds)
@@ -4010,7 +4010,7 @@ namespace
 
         const char* internalIds[] {
             "speed", "agcRange", "pull", "outTrim", "variComp",
-            "variSat", "bypass", "vocalRider", "variMode", "contentMode"
+            "variSat", "bypass", "variMode", "contentMode"
         };
         for (const auto* id : internalIds)
         {
@@ -4070,7 +4070,7 @@ namespace
 
         const char* hidden[] {
             "speed", "agcRange", "pull", "outTrim", "variComp",
-            "variSat", "bypass", "vocalRider", "variMode", "contentMode"
+            "variSat", "bypass", "variMode", "contentMode"
         };
         for (const auto* id : hidden)
         {
