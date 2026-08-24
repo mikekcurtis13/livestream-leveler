@@ -440,8 +440,8 @@ namespace
                                juce::Slider& slider) override
         {
             const float side    = (float) juce::jmin (width, height);
-            const float cx      = (float) x + width  * 0.5f;
-            const float cy      = (float) y + height * 0.5f;
+            const float cx      = (float) x + (float) width  * 0.5f;
+            const float cy      = (float) y + (float) height * 0.5f;
             const float radius  = side * 0.5f - 6.0f;
 
             // Arc spans 270° centered on bottom (12 o'clock at top of sweep).
