@@ -426,6 +426,34 @@ namespace
         }
     }
 
+    // Solo piano intro after speech: tonal, stereo, no kick. Quieter than
+    // the dense walk-on so it sits under the show-level −25 LUFS band-onset
+    // guard and used to hold the dialog section until a louder hit.
+    void fillPianoLike (juce::AudioBuffer<float>& buffer, double& sampleClock, float gain)
+    {
+        constexpr int noteSamples = (int) (kSampleRate * 0.85);
+
+        for (int n = 0; n < buffer.getNumSamples(); ++n)
+        {
+            const double t = sampleClock / kSampleRate;
+            const int pos = ((int) sampleClock) % noteSamples;
+            const float env = 0.70f + 0.30f * std::exp ((float) -pos / (float) (kSampleRate * 0.45));
+            const float l = env
+                * (0.40f * (float) std::sin (2.0 * kPi * 110.0 * t)
+                   + 0.45f * (float) std::sin (2.0 * kPi * 220.0 * t)
+                   + 0.22f * (float) std::sin (2.0 * kPi * 440.0 * t)
+                   + 0.10f * (float) std::sin (2.0 * kPi * 880.0 * t));
+            const float r = env
+                * (0.36f * (float) std::sin (2.0 * kPi * 164.8 * t + 0.2)
+                   + 0.42f * (float) std::sin (2.0 * kPi * 277.2 * t + 0.3)
+                   + 0.20f * (float) std::sin (2.0 * kPi * 554.4 * t + 0.2)
+                   + 0.10f * (float) std::sin (2.0 * kPi * 1108.7 * t + 0.4));
+            buffer.setSample (0, n, gain * l);
+            buffer.setSample (1, n, gain * r);
+            sampleClock += 1.0;
+        }
+    }
+
     void addNatMicWash (juce::AudioBuffer<float>& buffer,
                         std::uint32_t& noiseState,
                         float gain)
@@ -1569,6 +1597,92 @@ namespace
         CHECK (! agc.getDiagnostics().dialogSectionActive);
         CHECK_LT (finalBiasDb, 1.0f);
         CHECK (std::isfinite (finalGrDb));
+    }
+
+    void testAgcDialogToQuietPianoIntroReleasesSection()
+    {
+        mkc::dsp::AgcLoop agc;
+        agc.prepare (kSampleRate, 2);
+        agc.setParams (defaultAgcParams());
+
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        double speechPhase = 0.0;
+        constexpr int speechBlocks = (int) (kSampleRate * 7.0 / kBlockSize);
+
+        for (int block = 0; block < speechBlocks; ++block)
+        {
+            fillSpeechLike (buffer, speechPhase, dbToGain (-24.0f));
+            agc.setSpectralFlatness (0.15f);
+            processAgcBlock (agc, buffer);
+        }
+
+        CHECK (agc.getDiagnostics().dialogSectionActive);
+
+        double pianoClock = 0.0;
+        double releaseSec = -1.0;
+        constexpr int pianoBlocks = (int) (kSampleRate * 4.0 / kBlockSize);
+
+        for (int block = 0; block < pianoBlocks; ++block)
+        {
+            fillPianoLike (buffer, pianoClock, dbToGain (-22.0f));
+            agc.setSpectralFlatness (0.00f, 0.004f);
+            processAgcBlock (agc, buffer);
+
+            const double elapsedSec = (double) ((block + 1) * kBlockSize) / kSampleRate;
+            if (releaseSec < 0.0 && ! agc.getDiagnostics().dialogSectionActive)
+                releaseSec = elapsedSec;
+        }
+
+        if (std::getenv ("STREAM_LEVELER_PRINT_AUDIO_METRICS") != nullptr)
+        {
+            std::cout << "Quiet piano intro releaseSec=" << releaseSec
+                      << " dialog=" << agc.getDiagnostics().dialogSectionActive
+                      << " speechFrac=" << agc.getDiagnostics().speechFrac
+                      << '\n';
+        }
+
+        CHECK_GT (releaseSec, 0.0);
+        CHECK_LT (releaseSec, 2.0);
+        CHECK (! agc.getDiagnostics().dialogSectionActive);
+    }
+
+    void testAgcQuietPauseAfterDialogKeepsSection()
+    {
+        mkc::dsp::AgcLoop agc;
+        agc.prepare (kSampleRate, 2);
+        agc.setParams (defaultAgcParams());
+
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        double speechPhase = 0.0;
+        std::uint32_t noiseState = 0x51e11e55u;
+        constexpr int speechBlocks = (int) (kSampleRate * 7.0 / kBlockSize);
+
+        for (int block = 0; block < speechBlocks; ++block)
+        {
+            fillSpeechLike (buffer, speechPhase, dbToGain (-24.0f));
+            agc.setSpectralFlatness (0.15f);
+            processAgcBlock (agc, buffer);
+        }
+
+        CHECK (agc.getDiagnostics().dialogSectionActive);
+
+        bool dumped = false;
+        constexpr int pauseBlocks = (int) (kSampleRate * 3.0 / kBlockSize);
+        for (int block = 0; block < pauseBlocks; ++block)
+        {
+            for (int n = 0; n < buffer.getNumSamples(); ++n)
+            {
+                const float x = dbToGain (-38.0f) * nextNoiseSample (noiseState);
+                buffer.setSample (0, n, x);
+                buffer.setSample (1, n, 0.95f * x);
+            }
+            agc.setSpectralFlatness (0.80f);
+            processAgcBlock (agc, buffer);
+            dumped = dumped || ! agc.getDiagnostics().dialogSectionActive;
+        }
+
+        CHECK (! dumped);
+        CHECK (agc.getDiagnostics().dialogSectionActive);
     }
 
     void testAgcApplauseToWalkOnWithNatsReleasesSection()
@@ -3898,6 +4012,8 @@ int main()
     testAgcSparseDrumImpulsesDoNotGetLifted();
     testAgcDenseMusicBelowTargetGetsUsefulLift();
     testAgcDialogToWalkOnWithNatsReleasesSection();
+    testAgcDialogToQuietPianoIntroReleasesSection();
+    testAgcQuietPauseAfterDialogKeepsSection();
     testAgcApplauseToWalkOnWithNatsReleasesSection();
     testAgcWalkOnToBoardDialogWithNatsEngagesSection();
     testAgcPresenterVideoRollPresenterRoundTrip();
