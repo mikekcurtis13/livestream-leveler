@@ -104,7 +104,7 @@ namespace
 
     constexpr int kLufsColX     = kColGroupX;                                     // 20
     constexpr int kLufsTickX    = kLufsColX;                                      // 20
-    constexpr int kLufsBarX     = kLufsTickX + kLufsTickW;                        // 54
+    constexpr int kLufsBarX     = kLufsTickX + kLufsTickW;                        // 46
     // Sit-line labels live in the gutter right of the LUFS bar. TRGT
     // (4 letters) fits in kTrgtSpaceW; VBIAS (5) borrows the AGC
     // column's empty left padding so it doesn't ellipsize to "VBI…".
@@ -112,7 +112,7 @@ namespace
     constexpr int kTrgtLabelW    = kTrgtSpaceW - 4;
     constexpr int kVbiasLabelW   = kTrgtSpaceW + (kThinColW - kThinBarW) / 2 - 5;
 
-    constexpr int kAgcColX      = kLufsBarX + kLufsBarW + kTrgtSpaceW;            // 150
+    constexpr int kAgcColX      = kLufsBarX + kLufsBarW + kTrgtSpaceW;            // 142
     constexpr int kDBiasColX    = kAgcColX + kThinColW + kColGap;                 // 180
     constexpr int kLimColX      = kDBiasColX + kThinColW + kColGap;               // 218
     constexpr int kPeakColX     = kLimColX + kThinColW + kColGap;                 // 256

@@ -75,9 +75,12 @@ class AgcLoop
     // already sits well above 0.60, so they snap on rather than hang.
     static constexpr float kBiasUnsureScore = 0.50f;
     static constexpr float kBiasSureScore = 0.60f;
-    // Gap-depth veto + sung-boost brake share these corners. Articulated
-    // speech windows measure ≥ 0.93; held sung vowels sit ~0.79. Below
-    // kGapDepthLow is sung; above kGapDepthHigh is spoken.
+    // Gap-depth veto corners (updateDialogScoreState). Articulated speech
+    // windows measure ≥ 0.93; held sung vowels sit ~0.79. Below
+    // kGapDepthLow is sung; above kGapDepthHigh is spoken. The sung-boost
+    // brake in updateGainRide splits the same two classes but reads mod
+    // depth and speech-band fraction, not gap depth — don't wire it here
+    // expecting the numbers to carry over.
     static constexpr float kGapDepthLow  = 0.82f;
     static constexpr float kGapDepthHigh = 0.92f;
 
