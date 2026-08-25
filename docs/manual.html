@@ -338,7 +338,7 @@
 
 <header class="title">
   <div class="eyebrow">Manual</div>
-  <h1>Livestream Leveler <span class="version">v1.0.6</span></h1>
+  <h1>Livestream Leveler <span class="version">v1.0.7</span></h1>
   <p class="tagline">Bumper-bowling for stream feeds. Holds the loudness target without mangling tone.</p>
   <p>Built for live stream feeds across the spectrum — church services, corporate keynotes, sports broadcasts, and large-format productions. Anywhere a single bus has to balance presenters, music, and unpredictable transitions for a listener who isn't in the room.</p>
   <p><strong>Three knobs, one job.</strong> Input Trim lands the source, Target LUFS says where the feed should sit, and Voice Bias keeps a person out front from perceptually shouting over the band. Everything else — the adaptive compressor, the saturation stage, the true-peak limiter — is tuned under the hood and just works.</p>
@@ -401,7 +401,7 @@
   <li><strong>Set Target LUFS</strong> for your destination — <code>−14 LUFS</code> is a common streaming target, and it's the default. Drag the coral <strong>TRGT</strong> line on the meter or turn the knob.</li>
 </ol>
 
-<p>That's the whole setup. Leave <strong>Content mode</strong> on <strong>Mixed</strong> for a feed that has both voice and music. For a voice-only stream pick <strong>Voice</strong>; for music-only pick <strong>Music</strong> — Voice Bias is pinned off in those modes so you don't have to think about it. Otherwise leave Voice Bias at the default 5.</p>
+<p>That's the whole setup. Leave <strong>Content mode</strong> on <strong>Mixed</strong> for a feed that has both voice and music. For a voice-only stream pick <strong>Voice</strong>; for music-only pick <strong>Music</strong> — Voice Bias is pinned off in those modes so you don't have to think about it. Otherwise leave Voice Bias at the default 7.</p>
 
 <p>Before the show goes live:</p>
 
@@ -442,10 +442,10 @@
 <div class="control sage" id="voice-bias">
   <div class="label">
     <div class="name">Voice Bias</div>
-    <div class="range">0 to 10 LU · default 5</div>
+    <div class="range">0 to 10 LU · default 7</div>
   </div>
   <div class="body">
-    <p>When the leveler's detector hears a person out front — talking or singing solo — this lowers the effective LUFS target by up to the knob value in LU. Same measured loudness reads perceptually louder on a lone voice than on a full mix — without this, a presenter or an anthem solo punches over the music or crowd bed. At the default 5, that voice is steered about 5 LU below the music target — enough to keep a solo from shouting over the bed without flattening a mix that already has real dynamic range.</p>
+    <p>When the leveler's detector hears a person out front — talking or singing solo — this lowers the effective LUFS target by up to the knob value in LU. Same measured loudness reads perceptually louder on a lone voice than on a full mix — without this, a presenter or an anthem solo punches over the music or crowd bed. At the default 7, that voice is steered about 7 LU below the music target — enough to keep a solo from shouting over the bed without flattening a mix that already has real dynamic range.</p>
     <p><strong>Set it to 0 for voice-only streams</strong> — podcasts, sermons on a voice-only bus, conference feeds with no music. With nothing to contrast against, there's nothing to bias.</p>
     <p>The dashed sage <strong>VBIAS</strong> line on the LUFS meter shows the live effective target while a person is detected; the <strong>VBIAS</strong> column meter shows how much bias is actually being applied right now (0 on music, rising into voice). The knob's inner disc fills as the bias engages — full means your knob's full value is in play.</p>
   </div>
@@ -691,7 +691,7 @@ SOFTWARE.</code></pre>
 <p>If you mix audio for a living and you've benefited from Chris's code or videos, <strong><a href="https://www.patreon.com/airwindows">support him on Patreon</a></strong>.</p>
 
 <footer>
-  <p>Livestream Leveler · v1.0.6</p>
+  <p>Livestream Leveler · v1.0.7</p>
   <p>© 2026 Michael Curtis · <a href="https://producedbymkc.com">producedbymkc.com</a></p>
 </footer>
 
