@@ -24,6 +24,7 @@ public:
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp   (const juce::MouseEvent&) override;
+    bool keyPressed (const juce::KeyPress&) override;
     juce::String getTooltip() override;
 
 private:
@@ -136,10 +137,9 @@ private:
     float currentDialogBiasLu{7.0f};
     float currentTruePeakDb  {-1.0f};  // limiter ceiling; click CEILING for the menu
     juce::Rectangle<int> ceilingHitBounds;
-    // 0..1 smoothed floor activity for the FLOOR marker and the LUFS-bar
-    // tint, hang weighted below a real gate close. Smoothed over ~150 ms
-    // because those two are condition indicators, not time series — the
-    // raw per-tick fraction makes them shimmer.
+    // 0..1 smoothed gate-closed duty for the FLOOR marker and the LUFS-bar
+    // tint. Smoothed over ~150 ms because those two are condition
+    // indicators, not time series — the raw per-tick fraction shimmers.
     float currentFloorActivity {0.0f};
 
     // Dialog Bias knob inner-disc state. Magnitude meter, sage. Fill is
@@ -192,19 +192,13 @@ private:
     //   grHistory        — AGC gain, signed (positive = cut, negative = boost)
     //   compHistory      — Vari Comp GR (cut only)
     //   limHistory       — True Peak limiter GR (cut only)
-    //   floorGateHistory — 0..1 fraction of the tick the gate was closed
-    //   floorHangHistory — 0..1 fraction spent in the spoken word-hole hang
+    //   floorGateHistory — 1 while the gate was closed that tick, else 0
+    //   floorHangHistory — unused (hang is DSP-only; painting it barcode'd speech)
     // All five share grHistoryIdx (pushed together each tick; the
     // index points at the oldest sample). They drive the Gain Activity
     // panel's two lanes: the leveling unit on top (AGC signed, with
-    // comp GR banded under its cut curve and a sage wash while Floor
-    // holds), limiter alone below.
-    //
-    // The two floor lanes are fractions, not flags. The hang lasts
-    // ~300 ms and fires on nearly every gap in speech, so a flag sampled
-    // once per tick aliased into a picket fence; a fraction renders as
-    // density instead. They stay separate because the hang is normal
-    // operation and paints far lighter than a real gate close.
+    // comp GR banded under its cut curve and a solid sage wash while
+    // the gate is closed), limiter alone below.
     static constexpr int kGrHistorySize = 240;
     std::array<float, kGrHistorySize> grHistory        {};
     std::array<float, kGrHistorySize> compHistory      {};
@@ -212,11 +206,6 @@ private:
     std::array<float, kGrHistorySize> floorGateHistory {};
     std::array<float, kGrHistorySize> floorHangHistory {};
     int grHistoryIdx {0};
-
-    // Previous tallies, for differencing into the per-tick fractions above.
-    std::uint32_t lastFloorGateHeld  {0};
-    std::uint32_t lastFloorHangHeld  {0};
-    std::uint32_t lastFloorProcessed {0};
 
     // ── 60 Hz display clock over 30 Hz data ──────────────────────────
     // The timer runs at 60 Hz for display smoothness (ballistics,
@@ -255,14 +244,17 @@ private:
     float readoutLimGr   { 0.0f };
     float readoutPeakDb  { -24.0f };
 
-    // TRGT / FLOOR marker drag on the LUFS bar. Target's handle sits
-    // to the right of the bar; Floor's sits on the FLOOR label to the
-    // left. Show Mode disables both.
+    // TRGT / FLOOR marker drag on the LUFS bar. Both labels sit in the
+    // gutter right of the bar. Click FLOOR to select it, then arrow
+    // keys nudge 1 dB. Show Mode disables both.
     enum class Drag { None, Target, Floor };
     Drag  activeDrag {Drag::None};
     float dragOffsetY {0.0f};
+    bool  floorSelected { false };
 
     void endMarkerGesture();
+    void nudgeFloorByDb (int deltaDb);
+    void setFloorSelected (bool selected);
 
     // Beta expiration check is rate-limited inside the 30Hz timer. Counter
     // ticks once per timerCallback; we re-check the wall clock once per
