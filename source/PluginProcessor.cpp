@@ -1556,6 +1556,12 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     dialogBiasDb.store (leveler.getLastBiasDb(), std::memory_order_relaxed);
     dialogBiasAsymptoteDb.store (leveler.getBiasAsymptoteDb(), std::memory_order_relaxed);
     gateActive .store (leveler.isGated(),       std::memory_order_relaxed);
+    {
+        const auto fa = leveler.getFloorActivity();
+        floorGateHeldSamples .store (fa.gateHeldSamples,  std::memory_order_relaxed);
+        floorHangHeldSamples .store (fa.hangHeldSamples,  std::memory_order_relaxed);
+        floorProcessedSamples.store (fa.processedSamples, std::memory_order_relaxed);
+    }
 
     // Vari Comp (v0.7.2) — single-path dual-detector compressor with
     // vari-mu-style RMS release evolution and DBIAS-modulated detector

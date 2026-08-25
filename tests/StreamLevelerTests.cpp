@@ -2413,6 +2413,71 @@ namespace
         CHECK_LT (grQuiet, grLoud - 0.3f);
     }
 
+    void testAgcSpokenRideNeverSlowerThanOperatorSpeed()
+    {
+        // The spoken ride averages the operator's Speed with Speed 10
+        // (200 / 700 ms). Vocal Rider pins 80 / 250 ms — quicker than
+        // Speed 10 — so an unclamped average would DRAG speech back to
+        // 140 / 475 ms, on the one content type Vocal Rider is for.
+        // Rider must track the same intensity drop faster than Speed 10,
+        // by the margin its own 250 ms release earns.
+        auto trackDrop = [] (float attackMs, float releaseMs) -> float
+        {
+            mkc::dsp::AgcLoop agc;
+            agc.prepare (kSampleRate, 2);
+
+            auto params = defaultAgcParams();
+            params.targetLufs = -14.0f;
+            params.attackMs = attackMs;
+            params.releaseMs = releaseMs;
+            params.depth = 0.8f;
+            params.dialogBias = 5.0f;
+            params.gateLufs = -80.0f;
+            agc.setParams (params);
+
+            juce::AudioBuffer<float> buffer (2, kBlockSize);
+            double speechPhase = 0.0;
+            // 7 s latches the section and clears the 2.5 s spoken-ride hold.
+            constexpr int loudBlocks = (int) (kSampleRate * 7.0 / kBlockSize);
+            float grLoud = 0.0f;
+            for (int block = 0; block < loudBlocks; ++block)
+            {
+                fillSpeechLike (buffer, speechPhase, dbToGain (-24.0f));
+                agc.setSpectralFlatness (0.15f);
+                grLoud = processAgcBlock (agc, buffer);
+            }
+
+            CHECK (agc.getDiagnostics().dialogSectionActive);
+
+            // Both settings dip the wrong way for ~0.3 s (the level step
+            // reaches the detector before the loop answers), then climb.
+            // 1 s in, a 250 ms release and a 475 ms one are far apart and
+            // neither has settled — this reads ballistics, not end gain.
+            constexpr int dropBlocks = (int) (kSampleRate * 1.0 / kBlockSize);
+            float grQuiet = grLoud;
+            for (int block = 0; block < dropBlocks; ++block)
+            {
+                fillSpeechLike (buffer, speechPhase, dbToGain (-32.0f));
+                agc.setSpectralFlatness (0.15f);
+                grQuiet = processAgcBlock (agc, buffer);
+            }
+
+            return grLoud - grQuiet;   // dB of extra boost picked up
+        };
+
+        const float riderPickup  = trackDrop (80.0f, 250.0f);
+        const float speed10Pickup = trackDrop (200.0f, 700.0f);
+
+        std::cout << "spoken ride vs operator Speed: rider(80/250)=" << riderPickup
+                  << " speed10(200/700)=" << speed10Pickup << std::endl;
+
+        // Measured at 1 s: rider ≈ 1.6 dB, Speed 10 ≈ 0.2 dB. Unclamped,
+        // rider blended to 475 ms and picked up ≈ 0.8 dB — between the
+        // two, and below its own setting. 1.2 dB brackets that.
+        CHECK_GT (riderPickup, speed10Pickup);
+        CHECK_GT (riderPickup, 1.2f);
+    }
+
     void testAgcSpokenWordHolesDoNotGate()
     {
         // Floor at −50 is the right place. The 4 ms detector still sees
@@ -2451,6 +2516,7 @@ namespace
         int gateBlocks = 0;
         int totalBlocks = 0;
         int sampleClock = 0;
+        bool sawFloorHold = false;
         while (sampleClock < burstySamples)
         {
             for (int n = 0; n < buffer.getNumSamples(); ++n)
@@ -2474,11 +2540,17 @@ namespace
             ++totalBlocks;
             if (agc.getDiagnostics().gateActive)
                 ++gateBlocks;
+            if (agc.getDiagnostics().floorHoldActive)
+                sawFloorHold = true;
             sampleClock += buffer.getNumSamples();
         }
 
         CHECK (agc.getDiagnostics().dialogSectionActive);
         CHECK_LT (gateBlocks, totalBlocks / 10);
+        // The hang freezes the ride with the gate still open. The FLOOR
+        // marker and the Gain Activity wash follow this, not gateActive —
+        // otherwise the commonest floor hold on speech is invisible.
+        CHECK (sawFloorHold);
 
         bool foundGate = false;
         constexpr int pauseBlocks = (int) (kSampleRate * 1.0 / kBlockSize);
@@ -4670,6 +4742,7 @@ int main()
     testAgcSectionGapFreezesGainRide();
     testAgcSectionDoesNotSuckUpWhileScoreFalls();
     testAgcSpokenIntensityDropCatchesUp();
+    testAgcSpokenRideNeverSlowerThanOperatorSpeed();
     testAgcSpokenWordHolesDoNotGate();
     testAgcQuietDialogGapsStillClimb();
     testAgcDialogBiasZeroLeavesNoTail();

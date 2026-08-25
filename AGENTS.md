@@ -44,8 +44,16 @@ target must be built first).
   full processor chain and prints leveler/limiter/comp activity stats.
 
 ### DSP detector note (input choice when testing leveling)
-The leveler intentionally ignores low-crest-factor signals (pure sines,
-feedback, hum) — a pure tone will NOT be boosted. To exercise the AGC boost
-path, feed speech-like content with a high crest factor (broadband, syllabic
-bursts/gaps, ~12+ dB crest); to exercise the leveler cut / true-peak limiter,
-feed a loud burst.
+The voice detector's harmonicity gate suppresses sustained tonal content
+(pure sines, feedback, hum), so a bare tone earns no Voice Bias and no dialog
+floor, and the music-quiet depth reductions leave it with very little lift.
+Speech-band crest factor is no longer part of the voice score — it only
+scales bedness depth — so don't reach for a high-crest tone expecting the
+dialog path to engage. To exercise the AGC boost path, feed speech-like
+content (broadband, syllabic bursts and gaps); to exercise the leveler cut /
+true-peak limiter, feed a loud burst.
+
+The gate's flatness input comes from the processor's FFT. Unit tests drive it
+directly with `AgcLoop::setSpectralFlatness` (~0.15 reads as speech, ~0.01 as
+a tone); the offline renderer computes it from real audio, so no injection is
+needed there.
