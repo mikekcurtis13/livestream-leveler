@@ -180,13 +180,6 @@ namespace
         return { cx - 13.0f, markerY - 9.0f, 26.0f, 18.0f };
     }
 
-    // The spoken word-hole hang freezes the ride for ~300 ms on nearly
-    // every gap in speech. It is by design and inaudible, so it shares the
-    // FLOOR colour with a real gate close but at a fraction of the weight:
-    // ordinary talking reads as a soft tint, and only the gate actually
-    // closing paints solid.
-    constexpr float kFloorHangVisualWeight = 0.35f;
-
     inline juce::Rectangle<float> floorMarkerHitArea (float markerY)
     {
         return { (float) kSitLineLabelX, markerY - 9.0f, (float) kVbiasLabelW, 18.0f };
@@ -923,6 +916,7 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
                                                  BinaryData::mkc_logo_pngSize);
 
     setSize (kWinW, kWinH);
+    setWantsKeyboardFocus (true);
 
     // ── Configure knobs ───────────────────────────────────────────────────
     // Color story:
@@ -1468,10 +1462,18 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
             g.fillRect (juce::Rectangle<float> (lufsBar.getX() - 2.0f, gy - th * 0.5f,
                                                 kLufsBarW + 4.0f, th));
 
+            const auto labelBounds = juce::Rectangle<int> (
+                kSitLineLabelX, (int) gy - 8, kVbiasLabelW, 16);
+            if (floorSelected)
+            {
+                g.setColour (kCol_brandSage.withAlpha (0.40f));
+                g.drawRoundedRectangle (labelBounds.toFloat().expanded (3.0f, 2.0f),
+                                        2.0f, 1.2f);
+                g.setColour (kCol_brandCream);
+            }
             auto lf = sansFont (12.0f, true);
             g.setFont (lf);
-            g.drawFittedText ("FLOOR",
-                              juce::Rectangle<int> (kSitLineLabelX, (int) gy - 8, kVbiasLabelW, 16),
+            g.drawFittedText ("FLOOR", labelBounds,
                               juce::Justification::centredLeft, 1);
         }
 
@@ -2015,38 +2017,46 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
             g.reduceClipRegion (juce::Rectangle<int> ((int) sLeft, (int) sTop - 1,
                                                       (int) sWidth, (int) sH + 2));
 
-            // Floor-hold wash — full-lane sage behind the AGC curve
-            // while the floor is freezing the ride. The curve is often
-            // flat in those stretches, so flashing the FLOOR numeral
-            // isn't enough; this is the troubleshooting tell.
-            //
-            // Per-slot alpha from the tick's duty rather than a run of
-            // on/off rects: the hang is a ~300 ms event landing between
-            // 33 ms slots, so hard edges read as a picket fence even
-            // when the floor is behaving. Density carries it instead,
-            // with the hang far under a real gate close.
+            // Floor-hold wash — one sage band behind the AGC curve while
+            // the gate is closed. Binary, like v1.0.6: on or off, not a
+            // duty-cycle barcode. Consecutive held samples merge into a
+            // single rect so sub-pixel scroll can't open 1 px gaps.
             {
-                auto washAt = [&] (int i) -> float
+                auto washOn = [&] (int i) -> bool
                 {
                     if (i < kGrHistorySize)
                     {
                         const int idx = (grHistoryIdx + i) % kGrHistorySize;
-                        return floorGateHistory[(size_t) idx]
-                             + kFloorHangVisualWeight * floorHangHistory[(size_t) idx];
+                        return floorGateHistory[(size_t) idx] >= 0.5f;
                     }
-                    return currentFloorActivity;
+                    return currentFloorActivity >= 0.5f;
                 };
 
+                g.setColour (kCol_floorActive.withAlpha (0.16f));
+                int run0 = -1;
+                auto flushRun = [&] (int run1)
+                {
+                    if (run0 < 0)
+                        return;
+                    const float x0 = sLeft + (float) run0 * dx - xOff;
+                    const float x1 = sLeft + (float) run1 * dx - xOff;
+                    g.fillRect (juce::Rectangle<float> (
+                        x0, sTop, std::max (x1 - x0, 1.0f), sH));
+                    run0 = -1;
+                };
                 for (int i = 0; i < kPts; ++i)
                 {
-                    const float wash = juce::jlimit (0.0f, 1.0f, washAt (i));
-                    if (wash <= 0.01f) continue;
-
-                    // dx + 1 so adjacent slots butt together without seams.
-                    const float x0 = sLeft + (float) i * dx - xOff;
-                    g.setColour (kCol_floorActive.withAlpha (0.16f * wash));
-                    g.fillRect (juce::Rectangle<float> (x0, sTop, dx + 1.0f, sH));
+                    if (washOn (i))
+                    {
+                        if (run0 < 0)
+                            run0 = i;
+                    }
+                    else
+                    {
+                        flushRun (i);
+                    }
                 }
+                flushRun (kPts);
             }
 
             // Cut area (positive GR, below midline, coral).
@@ -2375,6 +2385,8 @@ void LivestreamLevelerEditor::applyShowModeLock()
     // showModeButton itself stays full-brightness and clickable so the
     // lock can be released. The Target marker drag and the INTEGRATED
     // reset on the LUFS hero are gated separately in mouseDown().
+    if (locked)
+        setFloorSelected (false);
 }
 
 void LivestreamLevelerEditor::setContentMode (int index)
@@ -2582,8 +2594,9 @@ juce::String LivestreamLevelerEditor::getTooltip()
         return juce::String (juce::CharPointer_UTF8 (
             "Floor — below this line the automatic gain control stops "
             "adjusting levels, so room noise and dead air don't get "
-            "boosted. Drag the label to move it. A sage wash on Gain "
-            "Activity shows when it's holding."));
+            "boosted. Click to select, then drag or use the arrow keys "
+            "(1 dB steps). A sage wash on Gain Activity shows when the "
+            "gate is holding."));
     return {};
 }
 
@@ -2642,12 +2655,14 @@ void LivestreamLevelerEditor::mouseDown (const juce::MouseEvent& e)
     // lock exists to prevent.
     if (integratedHalfBounds().contains (e.position))
     {
+        setFloorSelected (false);
         proc.resetIntegratedLoudness();
         return;
     }
 
     if (ceilingHitBounds.contains (e.getPosition()))
     {
+        setFloorSelected (false);
         showCeilingMenu();
         return;
     }
@@ -2658,6 +2673,7 @@ void LivestreamLevelerEditor::mouseDown (const juce::MouseEvent& e)
     switch (gutterHandleAt (e.position, ty, fy))
     {
         case GutterHandle::Target:
+            setFloorSelected (false);
             if (auto* param = proc.apvts.getParameter ("target"))
             {
                 activeDrag  = Drag::Target;
@@ -2667,6 +2683,8 @@ void LivestreamLevelerEditor::mouseDown (const juce::MouseEvent& e)
             break;
 
         case GutterHandle::Floor:
+            setFloorSelected (true);
+            grabKeyboardFocus();
             if (auto* param = proc.apvts.getParameter ("floor"))
             {
                 activeDrag  = Drag::Floor;
@@ -2676,6 +2694,7 @@ void LivestreamLevelerEditor::mouseDown (const juce::MouseEvent& e)
             break;
 
         case GutterHandle::None:
+            setFloorSelected (false);
             break;
     }
 }
@@ -2695,7 +2714,9 @@ void LivestreamLevelerEditor::mouseDrag (const juce::MouseEvent& e)
         return;
 
     const auto& range = param->getNormalisableRange();
-    const float clamped = juce::jlimit (range.start, range.end, lufs);
+    float clamped = juce::jlimit (range.start, range.end, lufs);
+    if (activeDrag == Drag::Floor)
+        clamped = range.snapToLegalValue (clamped);
     param->setValueNotifyingHost (range.convertTo0to1 (clamped));
 }
 
@@ -2715,6 +2736,57 @@ void LivestreamLevelerEditor::endMarkerGesture()
             param->endChangeGesture();
 
     activeDrag = Drag::None;
+}
+
+void LivestreamLevelerEditor::setFloorSelected (bool selected)
+{
+    if (floorSelected == selected)
+        return;
+    floorSelected = selected;
+    repaint (kMeterPanelX, kMeterPanelY,
+             kMeterPanelW, kWinH - kMeterPanelY - kMeterPanelB);
+}
+
+void LivestreamLevelerEditor::nudgeFloorByDb (int deltaDb)
+{
+    auto* param = proc.apvts.getParameter ("floor");
+    if (param == nullptr)
+        return;
+
+    const auto& range = param->getNormalisableRange();
+    const float current = param->convertFrom0to1 (param->getValue());
+    const float next = range.snapToLegalValue (
+        juce::jlimit (range.start, range.end, current + (float) deltaDb));
+    if (std::abs (next - current) < 0.01f)
+        return;
+
+    const bool gesturing = (activeDrag == Drag::Floor);
+    if (! gesturing)
+        param->beginChangeGesture();
+    param->setValueNotifyingHost (range.convertTo0to1 (next));
+    if (! gesturing)
+        param->endChangeGesture();
+}
+
+bool LivestreamLevelerEditor::keyPressed (const juce::KeyPress& key)
+{
+    if (! floorSelected || showModeLocked)
+        return false;
+
+    if (key.isKeyCode (juce::KeyPress::escapeKey))
+    {
+        setFloorSelected (false);
+        return true;
+    }
+
+    const int delta = key.isKeyCode (juce::KeyPress::upKey)   ?  1
+                    : key.isKeyCode (juce::KeyPress::downKey) ? -1
+                    : 0;
+    if (delta == 0)
+        return false;
+
+    nudgeFloorByDb (delta);
+    return true;
 }
 
 void LivestreamLevelerEditor::showCeilingMenu()
@@ -2845,25 +2917,11 @@ void LivestreamLevelerEditor::timerCallback()
     if (auto* peakChoice = dynamic_cast<juce::AudioParameterChoice*> (
             proc.apvts.getParameter ("truePeak")))
         tp = mkc::TruePeakCeilings::dbFromIndex (peakChoice->getIndex());
-    // Floor duty since the last tick, split gate vs hang.
-    float gateDuty = 0.0f;
-    float hangDuty = 0.0f;
-    {
-        const auto fa = proc.getFloorActivity();
-        const std::uint32_t dProc = fa.processedSamples - lastFloorProcessed;
-        const std::uint32_t dGate = fa.gateHeldSamples  - lastFloorGateHeld;
-        const std::uint32_t dHang = fa.hangHeldSamples  - lastFloorHangHeld;
-        lastFloorProcessed = fa.processedSamples;
-        lastFloorGateHeld  = fa.gateHeldSamples;
-        lastFloorHangHeld  = fa.hangHeldSamples;
-
-        if (dProc > 0)
-        {
-            const float inv = 1.0f / (float) dProc;
-            gateDuty = juce::jlimit (0.0f, 1.0f, (float) dGate * inv);
-            hangDuty = juce::jlimit (0.0f, 1.0f, (float) dHang * inv);
-        }
-    }
+    // Gate closed = wash on. Sample the flag, not a per-tick duty: a
+    // silent stretch still has the gate closed, but the host may not
+    // deliver a block between 30 Hz UI ticks, and a 0/1 duty then
+    // paints a barcode through dead air.
+    const float gateDuty = proc.isGateActive() ? 1.0f : 0.0f;
     const float il  = proc.getIntegratedLufs();
     const int   ils = proc.getIntegratedSeconds();
 
@@ -2938,7 +2996,7 @@ void LivestreamLevelerEditor::timerCallback()
         compHistory[(size_t) grHistoryIdx]      = std::max (cmp, 0.0f);
         limHistory[(size_t) grHistoryIdx]       = std::max (lim, 0.0f);
         floorGateHistory[(size_t) grHistoryIdx] = gateDuty;
-        floorHangHistory[(size_t) grHistoryIdx] = hangDuty;
+        floorHangHistory[(size_t) grHistoryIdx] = 0.0f;
         grHistoryIdx = (grHistoryIdx + 1) % kGrHistorySize;
         lastPushMs   = nowMs;
     }
@@ -3162,8 +3220,7 @@ void LivestreamLevelerEditor::timerCallback()
     currentIntegratedSecs = ils;
     // ~150 ms one-pole at the 30 Hz data tick.
     {
-        const float activityTarget = juce::jlimit (
-            0.0f, 1.0f, gateDuty + kFloorHangVisualWeight * hangDuty);
+        const float activityTarget = juce::jlimit (0.0f, 1.0f, gateDuty);
         currentFloorActivity += 0.2f * (activityTarget - currentFloorActivity);
     }
 

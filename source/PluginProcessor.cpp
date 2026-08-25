@@ -1055,7 +1055,7 @@ LivestreamLevelerProcessor::createLayout()
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pFloor, 1 }, "Floor",
-        juce::NormalisableRange<float>(-60.0f, -20.0f, 0.5f), -50.0f));
+        juce::NormalisableRange<float>(-60.0f, -20.0f, 1.0f), -50.0f));
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pVoiceBias, 1 }, "Voice Bias",
