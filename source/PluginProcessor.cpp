@@ -33,11 +33,6 @@ namespace
     constexpr auto pVariMode   = "variMode";  // 0 = Auto, 1 = Dialog, 2 = Music
     constexpr auto pVariSat    = "variSat";
     constexpr auto pBypass     = "bypass";
-    // Vocal Rider override — when on, the Speed knob's attack/release
-    // mapping is replaced with a fixed fast pair and Vari Comp is
-    // forced into Dialog mode regardless of the Vari Mode param. The
-    // user's Speed and Vari Mode settings are untouched while engaged.
-    constexpr auto pVocalRider = "vocalRider";
     // Content mode — pins the voice/music scenario so operators don't
     // have to reason about Voice Bias on a voice-only or music-only
     // stream. 0 = Mixed (bias knob live), 1 = Voice Only, 2 = Music Only.
@@ -1111,9 +1106,6 @@ void LivestreamLevelerProcessor::createInternalParams()
     add (std::make_unique<BParam>(
         juce::ParameterID { pBypass, 1 }, "Bypass", false));
 
-    add (std::make_unique<BParam>(
-        juce::ParameterID { pVocalRider, 1 }, "Vocal Rider", false));
-
     add (std::make_unique<CParam>(
         juce::ParameterID { pVariMode, 1 }, "Vari Mode",
         juce::StringArray { "Auto", "Dialog", "Music" }, 0));
@@ -1433,7 +1425,6 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     const float outTrim     = readParamValue (*this, pOutTrim,     0.0f, -12.0f,  12.0f);
     const float variCompAmt = readParamValue (*this, pVariComp,    5.0f,   0.0f,  10.0f);
     const float variSatAmt  = readParamValue (*this, pVariSat,     3.0f,   0.0f,  10.0f);
-    const bool  vocalRider  = readBoolParam  (*this, pVocalRider, false);
     // 0 = Mixed, 1 = Voice Only, 2 = Music Only. Outside Mixed the
     // Voice Bias knob is inert — force 0 so a voice-only or music-only
     // stream never seats against a music target the operator can't hear.
@@ -1486,18 +1477,10 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     const float attMs = cachedAttMs;
     const float relMs = cachedRelMs;
 
-    // Vocal Rider override: fixed fast attack/release, meaningfully
-    // quicker than Speed=10 (200 ms / 700 ms). Sized for tracking a
-    // live vocal phrase by phrase without pumping on consonants.
-    constexpr float kRiderAttMs = 80.0f;
-    constexpr float kRiderRelMs = 250.0f;
-    const float effAttMs = vocalRider ? kRiderAttMs : attMs;
-    const float effRelMs = vocalRider ? kRiderRelMs : relMs;
-
     mkc::dsp::AgcLoop::Params lp;
     lp.targetLufs = target;
-    lp.attackMs   = effAttMs;
-    lp.releaseMs  = effRelMs;
+    lp.attackMs   = attMs;
+    lp.releaseMs  = relMs;
     // Range 0..10 → boost (×2.0 dB/unit, capped at 20) and cut (×2.4 dB/unit,
     // capped at 24). v0.4.2 raised boost from ×1.2 → ×1.5 (12 → 15 dB) so a
     // quiet prayer at −39 LUFS PRE could reach its dialog sit. Board mixes
@@ -1639,10 +1622,8 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     constexpr float dbiasFullScale = 5.0f;   // leveler bias of 5 dB → full dialog endpoint
     // Content mode pins Vari Comp character to the chosen scenario.
     // Mixed → Auto (detector steers). Voice Only / Music Only force
-    // the matching endpoint. Vocal Rider still wins over everything —
-    // phrase-by-phrase vocal tracking; releasing Rider snaps back.
-    const int variModeChoice = vocalRider     ? 1
-                             : contentMode == 1 ? 1   // Voice Only
+    // the matching endpoint.
+    const int variModeChoice = contentMode == 1 ? 1   // Voice Only
                              : contentMode == 2 ? 2   // Music Only
                              : 0;                     // Mixed → Auto
 

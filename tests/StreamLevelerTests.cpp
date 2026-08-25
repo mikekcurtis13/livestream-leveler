@@ -2478,6 +2478,234 @@ namespace
         CHECK_GT (riderPickup, 1.2f);
     }
 
+    void testAgcSpokenRideSurvivesSilentPause()
+    {
+        // The latched fast-dialogue ballistics arm after 2.5 s of confirmed
+        // speech. This pins WHY a pause between sentences doesn't cost that
+        // arming, because the reason is indirect and easy to break: a pause
+        // drops below the floor, the gate closes, and a closed gate skips
+        // the whole detector update. scoreEnv and the arming both freeze
+        // rather than decaying, so the next sentence resumes at full speed.
+        //
+        // Without the freeze this would be a real problem. scoreEnv releases
+        // over 1.5 s, so from a sermon's ~0.9 only about 0.6 s of decay
+        // crosses the engage corner — well inside a normal beat between
+        // sentences — and every sentence would re-earn the full 2.5 s.
+        mkc::dsp::AgcLoop agc;
+        agc.prepare (kSampleRate, 2);
+
+        auto params = defaultAgcParams();
+        params.targetLufs = -14.0f;
+        params.depth = 0.8f;
+        params.dialogBias = 5.0f;
+        params.gateLufs = -80.0f;
+        agc.setParams (params);
+
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        double speechPhase = 0.0;
+
+        auto runSpeech = [&] (double seconds, float levelDb)
+        {
+            const int blocks = (int) (kSampleRate * seconds / kBlockSize);
+            for (int b = 0; b < blocks; ++b)
+            {
+                fillSpeechLike (buffer, speechPhase, dbToGain (levelDb));
+                agc.setSpectralFlatness (0.15f);
+                processAgcBlock (agc, buffer);
+            }
+        };
+
+        runSpeech (7.0, -24.0f);
+        const auto armed = agc.getDiagnostics();
+        CHECK (armed.dialogSectionActive);
+        CHECK_GT (armed.spokenRideW, 0.9f);
+
+        // 1.5 s of pause — well past the ~0.6 s that would cross the engage
+        // corner if the score were free to decay.
+        const int pauseBlocks = (int) (kSampleRate * 1.5 / kBlockSize);
+        for (int b = 0; b < pauseBlocks; ++b)
+        {
+            buffer.clear();
+            agc.setSpectralFlatness (0.15f);
+            processAgcBlock (agc, buffer);
+        }
+        const auto paused = agc.getDiagnostics();
+
+        std::cout << "spoken ride across a silent pause: armed=" << armed.spokenRideW
+                  << " paused=" << paused.spokenRideW
+                  << " (score " << paused.voiceScore
+                  << ", gate " << paused.gateActive
+                  << ", section " << paused.dialogSectionActive << ")" << std::endl;
+
+        // The gate must be what protects this. If a future change keeps the
+        // detector live through pauses, this is the assertion that fires.
+        CHECK (paused.gateActive);
+        CHECK (paused.dialogSectionActive);
+        CHECK_LT (std::abs (paused.voiceScore - armed.voiceScore), 0.001f);
+        CHECK_GT (paused.spokenRideW, 0.9f);
+    }
+
+    void testAgcSpokenRideEasesOffRatherThanStepping()
+    {
+        // Leaving the fast ballistics is a ramp, not a latch flip. Gain stays
+        // continuous either way, but stepping the cascade coefficients
+        // changes the SLOPE of a ride already in flight, which reads as an
+        // inflection. Music arriving under the last word is the live-content
+        // path (the gate never closes), so the ride eases out over ~400 ms.
+        mkc::dsp::AgcLoop agc;
+        agc.prepare (kSampleRate, 2);
+
+        auto params = defaultAgcParams();
+        params.targetLufs = -14.0f;
+        params.depth = 0.8f;
+        params.dialogBias = 5.0f;
+        params.gateLufs = -80.0f;
+        agc.setParams (params);
+
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        double speechPhase = 0.0, musicClock = 0.0;
+        std::uint32_t noiseState = 0x5a17c0deu;
+
+        const int armBlocks = (int) (kSampleRate * 7.0 / kBlockSize);
+        for (int b = 0; b < armBlocks; ++b)
+        {
+            fillSpeechLike (buffer, speechPhase, dbToGain (-24.0f));
+            agc.setSpectralFlatness (0.15f);
+            processAgcBlock (agc, buffer);
+        }
+        CHECK_GT (agc.getDiagnostics().spokenRideW, 0.9f);
+
+        // Quiet dense music stays live and above Floor without tripping the
+        // applause hold or show-level band-onset release. That makes this the
+        // actual score-loss path, not a frozen proxy for it.
+        const float startRide = agc.getDiagnostics().spokenRideW;
+        float prev = startRide;
+        float worstStep = 0.0f;
+        bool reachedReleasePoint = false;
+        const int musicBlocks = (int) (kSampleRate * 4.0 / kBlockSize);
+        for (int b = 0; b < musicBlocks; ++b)
+        {
+            fillDenseChorusLike (buffer, musicClock, noiseState, dbToGain (-36.0f));
+            agc.setSpectralFlatness (0.08f);
+            processAgcBlock (agc, buffer);
+            const float now = agc.getDiagnostics().spokenRideW;
+            worstStep = std::max (worstStep, prev - now);
+            prev = now;
+            if (agc.getDiagnostics().voiceScore < 0.45f)
+            {
+                reachedReleasePoint = true;
+                break;
+            }
+        }
+
+        const auto released = agc.getDiagnostics();
+        std::cout << "spoken ride easing out: end=" << prev
+                  << " worst per-block drop=" << worstStep
+                  << " score=" << released.voiceScore
+                  << " speechFrac=" << released.speechFrac
+                  << " applause=" << released.applauseHoldActive
+                  << " collapsed=" << released.spectrallyCollapsed
+                  << " gate=" << released.gateActive
+                  << " section=" << released.dialogSectionActive << std::endl;
+
+        // Ramped out, not snapped. A 400 ms one-pole at this block rate moves
+        // well under 0.1 per block; the old latch dropped 1.0 in one block.
+        CHECK (reachedReleasePoint);
+        CHECK_LT (prev, startRide - 0.3f);
+        CHECK_GT (prev, 0.05f);
+        CHECK_LT (worstStep, 0.5f);
+
+        // Returning speech restarts the 2.5 s qualification. Residual fast
+        // weight from the old phrase must keep releasing during that hold,
+        // not freeze until the new phrase has fully re-earned the ride.
+        bool rearmStarted = false;
+        float rearmStartRide = prev;
+        const int rearmBlocks = (int) (kSampleRate * 0.5 / kBlockSize);
+        for (int b = 0; b < rearmBlocks; ++b)
+        {
+            fillSpeechLike (buffer, speechPhase, dbToGain (-24.0f));
+            agc.setSpectralFlatness (0.15f);
+            processAgcBlock (agc, buffer);
+            const auto blockState = agc.getDiagnostics();
+            if (! rearmStarted && blockState.voiceScore > 0.6f)
+            {
+                rearmStarted = true;
+                rearmStartRide = blockState.spokenRideW;
+            }
+        }
+        const auto rearming = agc.getDiagnostics();
+        CHECK (rearming.dialogSectionActive);
+        CHECK_GT (rearming.voiceScore, 0.6f);
+        CHECK (rearmStarted);
+        CHECK_LT (rearming.spokenRideW, rearmStartRide - 0.1f);
+    }
+
+    void testAgcPartialSungWeightSnapsOffSpokenRide()
+    {
+        mkc::dsp::AgcLoop agc;
+        agc.prepare (kSampleRate, 2);
+
+        auto params = defaultAgcParams();
+        params.targetLufs = -14.0f;
+        params.depth = 0.8f;
+        params.dialogBias = 5.0f;
+        params.gateLufs = -80.0f;
+        agc.setParams (params);
+
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        double speechPhase = 0.0;
+        const int armBlocks = (int) (kSampleRate * 7.0 / kBlockSize);
+        for (int b = 0; b < armBlocks; ++b)
+        {
+            fillSpeechLike (buffer, speechPhase, dbToGain (-24.0f));
+            agc.setSpectralFlatness (0.15f);
+            processAgcBlock (agc, buffer);
+        }
+        CHECK_GT (agc.getDiagnostics().spokenRideW, 0.9f);
+
+        // Pair the exact boundary: 0.119 is still spoken, while 0.12 is the
+        // inclusive sung corner. Mosaic 14:28 reached about 0.14.
+        agc.setSungVoiceWeightForTest (0.119f);
+        fillSpeechLike (buffer, speechPhase, dbToGain (-24.0f));
+        agc.setSpectralFlatness (0.15f);
+        processAgcBlock (agc, buffer);
+        CHECK_GT (agc.getDiagnostics().spokenRideW, 0.9f);
+
+        agc.setSungVoiceWeightForTest (0.12f);
+        fillSpeechLike (buffer, speechPhase, dbToGain (-24.0f));
+        agc.setSpectralFlatness (0.15f);
+        processAgcBlock (agc, buffer);
+
+        const auto sungBoundary = agc.getDiagnostics();
+        CHECK (sungBoundary.dialogSectionActive);
+        CHECK_LT (sungBoundary.spokenRideW, 0.01f);
+
+        // The same sung cutoff owns word-hole hang. Partial sung content
+        // must close Floor immediately instead of receiving the 300 ms
+        // spoken hold after its fast ride has already been removed.
+        bool sawFloorHold = false;
+        const int silentBlocks = (int) (kSampleRate * 0.1 / kBlockSize);
+        for (int b = 0; b < silentBlocks; ++b)
+        {
+            buffer.clear();
+            processAgcBlock (agc, buffer);
+            sawFloorHold = sawFloorHold || agc.getDiagnostics().floorHoldActive;
+        }
+        CHECK (! sawFloorHold);
+
+        // Test injection is state, not configuration. reset() must restore
+        // the natural classifier before another scenario reuses this object.
+        agc.reset();
+        agc.setParams (params);
+        for (int b = 0; b < armBlocks; ++b)
+        {
+            fillSpeechLike (buffer, speechPhase, dbToGain (-24.0f));
+            agc.setSpectralFlatness (0.15f);
+            processAgcBlock (agc, buffer);
+        }
+        CHECK_GT (agc.getDiagnostics().spokenRideW, 0.9f);
+    }
+
     void testAgcSpokenWordHolesDoNotGate()
     {
         // Floor at −50 is the right place. The 4 ms detector still sees
@@ -3665,9 +3893,9 @@ namespace
         processor.prepareToPlay (kSampleRate, 512);
 
         CHECK (setProcessorParameter (processor, "bypass", 0.0f));
-        // Vocal Rider = fixed fast ballistics (80/250 ms) so the AGC
-        // converges on each program phase within test-friendly time.
-        CHECK (setProcessorParameter (processor, "vocalRider", 1.0f));
+        // Speed 10 = the fastest ballistics the map offers (200/700 ms) so
+        // the AGC converges on each program phase within test-friendly time.
+        CHECK (setProcessorParameter (processor, "speed", 10.0f));
         // Dialog bias off so the speech fixture is levelled against the
         // full Target LUFS — the point here is gain magnitude, not bias.
         CHECK (setProcessorParameter (processor, "voiceBias", 0.0f));
@@ -3989,6 +4217,43 @@ namespace
         CHECK (std::abs (readProcessorParameter (processor, "agcRange", 999.0f) - 0.0f) < 0.001f);
     }
 
+    void testProcessorRestoresStateContainingRetiredParameter()
+    {
+        // Sessions saved before Vocal Rider was retired still carry a
+        // <PARAM id="vocalRider"> entry. Restoring one must not throw the
+        // rest of the state away — the failure mode would be an operator
+        // reopening last Sunday's project to default settings.
+        LivestreamLevelerProcessor processor;
+
+        juce::MemoryBlock stateBlock;
+        processor.getStateInformation (stateBlock);
+        auto xml = std::unique_ptr<juce::XmlElement> (
+            LivestreamLevelerProcessor::getXmlFromBinary (stateBlock.getData(), (int) stateBlock.getSize()));
+        CHECK (xml != nullptr);
+        if (xml == nullptr)
+            return;
+
+        CHECK (findParameterXml (*xml, "vocalRider") == nullptr);
+
+        auto* targetXml = findParameterXml (*xml, "target");
+        CHECK (targetXml != nullptr);
+        if (targetXml == nullptr)
+            return;
+        targetXml->setAttribute ("value", -16.0);
+
+        auto* legacy = xml->createNewChildElement ("PARAM");
+        legacy->setAttribute ("id", "vocalRider");
+        legacy->setAttribute ("value", 1.0);
+
+        juce::MemoryBlock legacyStateBlock;
+        LivestreamLevelerProcessor::copyXmlToBinary (*xml, legacyStateBlock);
+        processor.setStateInformation (legacyStateBlock.getData(), (int) legacyStateBlock.getSize());
+
+        // The retired id stays unknown, and the neighbouring value survives.
+        CHECK (processor.apvts.getParameter ("vocalRider") == nullptr);
+        CHECK (std::abs (readProcessorParameter (processor, "target", 999.0f) - -16.0f) < 0.001f);
+    }
+
     void testProcessorParameterIdsAreCurrent()
     {
         LivestreamLevelerProcessor processor;
@@ -3996,7 +4261,7 @@ namespace
         const char* currentIds[] {
             "inTrim", "target", "speed", "floor", "agcRange",
             "pull", "voiceBias", "truePeak", "outTrim", "variComp",
-            "variSat", "bypass", "vocalRider", "variMode", "contentMode"
+            "variSat", "bypass", "variMode", "contentMode"
         };
 
         for (const auto* id : currentIds)
@@ -4010,7 +4275,7 @@ namespace
 
         const char* internalIds[] {
             "speed", "agcRange", "pull", "outTrim", "variComp",
-            "variSat", "bypass", "vocalRider", "variMode", "contentMode"
+            "variSat", "bypass", "variMode", "contentMode"
         };
         for (const auto* id : internalIds)
         {
@@ -4070,7 +4335,7 @@ namespace
 
         const char* hidden[] {
             "speed", "agcRange", "pull", "outTrim", "variComp",
-            "variSat", "bypass", "vocalRider", "variMode", "contentMode"
+            "variSat", "bypass", "variMode", "contentMode"
         };
         for (const auto* id : hidden)
         {
@@ -4743,6 +5008,9 @@ int main()
     testAgcSectionDoesNotSuckUpWhileScoreFalls();
     testAgcSpokenIntensityDropCatchesUp();
     testAgcSpokenRideNeverSlowerThanOperatorSpeed();
+    testAgcSpokenRideSurvivesSilentPause();
+    testAgcSpokenRideEasesOffRatherThanStepping();
+    testAgcPartialSungWeightSnapsOffSpokenRide();
     testAgcSpokenWordHolesDoNotGate();
     testAgcQuietDialogGapsStillClimb();
     testAgcDialogBiasZeroLeavesNoTail();
@@ -4767,6 +5035,7 @@ int main()
     testProcessorRampsTrimJumps();
     testProcessorRejectsMalformedState();
     testProcessorClampsRestoredParameterState();
+    testProcessorRestoresStateContainingRetiredParameter();
     testProcessorParameterIdsAreCurrent();
     testTruePeakCeilingsAreHalfDbSteps();
     testHostExposesOnlyOperatorParameters();

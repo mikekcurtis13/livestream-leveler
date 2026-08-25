@@ -57,3 +57,35 @@ The gate's flatness input comes from the processor's FFT. Unit tests drive it
 directly with `AgcLoop::setSpectralFlatness` (~0.15 reads as speech, ~0.01 as
 a tone); the offline renderer computes it from real audio, so no injection is
 needed there.
+
+### The voice score freezes far more often than it decays
+`scoreEnv` has an instant attack and a 1.5 s release, but the entire detector
+update sits behind `if (! gated && ! spectrallyCollapsed)`, and applause
+detection freezes the score on top of that. So the release only runs on live,
+above-floor, non-applause content that scores low as voice — music arriving,
+essentially. Anything quiet freezes the score instead of releasing it.
+
+This is load-bearing rather than incidental: it's what keeps the latched
+dialogue ballistics armed through a pause between sentences. Left free to
+decay, `scoreEnv` would cross the engage corner in roughly 0.6 s and every
+sentence would re-earn its 2.5 s of arming. `testAgcSpokenRideSurvivesSilentPause`
+asserts the gate is what protects this, so it fires if a change keeps the
+detector live through pauses.
+
+The same freeze makes "simulate a pause" surprisingly hard to write, and three
+plausible fixtures all fail silently by pinning the score instead of lowering
+it:
+
+- `fillSpeechLike` at a low level still scores as **voice** — the score reads
+  modulation, not level, so quiet speech is still speech.
+- Flat white noise reads as **applause** (low speechFrac, HF-rich, spectrally
+  flat), which freezes the score outright.
+- Low-passed rumble (a realistic HVAC room tone) reads as **spectrally
+  collapsed**, which skips the detector entirely.
+
+A vacuous pass here looks exactly like a real one, so print the score and
+confirm it actually moved before trusting a pause test. Note also that
+`spokenRideEnv` is updated *after* the section-gap / applause early return, so
+it holds a stale value while the gain integrator is stalled — harmless, since
+nothing rides during a stall, but it will freeze a ramp mid-flight and make a
+longer measurement window read a freeze as a ramp.

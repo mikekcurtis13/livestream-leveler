@@ -193,6 +193,9 @@ public:
         bool  spectrallyCollapsed = false;
         bool  dialogSectionActive = false;
         float gapDepth            = 0.0f;
+        // Latched spoken-ride weight, 0 = configured Speed, 1 = the faster
+        // dialogue ballistics. Ramped, so mid values are a real state.
+        float spokenRideW         = 0.0f;
         // Floor is holding the ride without the gate being closed: the
         // spoken word-hole hang. Separate from gateActive so the gate's
         // own meaning stays "closed", but the UI can show both as
@@ -341,6 +344,13 @@ public:
         musicAnchorAttCoef = timeCoef (sampleRate, 0.40);
         musicAnchorRelOneMinusCoef = oneMinusTimeCoef (sampleRate, 90.0);
         spokenRideHoldSamps = (int) (sampleRate * 2.5);
+        // Ramp the latched ride in and out instead of stepping the cascade
+        // coefficients. Gain stays continuous either way, but a step changes
+        // the SLOPE of a ride already in flight, which reads as an
+        // inflection. In is quick — the 2.5 s arming already supplies the
+        // deliberation; out is slower so returning to music eases off.
+        spokenRideAttCoef = timeCoef (sampleRate, 0.20);
+        spokenRideRelCoef = timeCoef (sampleRate, 0.40);
         // Spoken floor hang: stay ungated through syllable/word holes so
         // a −50 Floor doesn't chatter. Split from 400 ms so intimate
         // prayer pauses actually close the gate. Real pauses still close
@@ -421,6 +431,9 @@ public:
         spokenBelowFloorSamps = 0;
         holdGainForSpokenFloor = false;
         lastSungVoiceW = 0.0f;
+       #if STREAM_LEVELER_PROCESSOR_TEST
+        testSungVoiceWeight = -1.0f;
+       #endif
         subFracSlow  = 0.0f;
         spectrallyCollapsed = false;
         MbpMs        = 1.0e-12f;
@@ -507,6 +520,13 @@ public:
         extFlatness = std::clamp (finiteOr (flatness, 1.0f), 0.0f, 1.0f);
         extContrast = std::clamp (finiteOr (contrast, 1.0f), 0.0f, 1.0f);
     }
+
+   #if STREAM_LEVELER_PROCESSOR_TEST
+    void setSungVoiceWeightForTest (float weight) noexcept
+    {
+        testSungVoiceWeight = std::clamp (finiteOr (weight, 0.0f), 0.0f, 1.0f);
+    }
+   #endif
 
     // Magnitude of the active Dialog Bias target offset, in dB (positive).
     float getLastBiasDb() const noexcept { return lastBiasDb; }
@@ -675,7 +695,7 @@ private:
                 // that still scores as voice keeps riding; a
                 // show-level pause actually gates.
                 const bool spokenSection = dialogSectionActive
-                                        && lastSungVoiceW < 0.20f;
+                                        && lastSungVoiceW < 0.12f;
                 if (spokenSection)
                 {
                     if (spokenBelowFloorSamps < spokenGateHangSamps)
@@ -961,7 +981,11 @@ private:
         // prayer/sermon sit above 0.44 and keep the ride.
         const float speechMod = normalise01 (modAvg, 0.38f, 0.44f);
         const float voiceBandW = normalise01 (diagnostics.speechFrac, 0.85f, 0.89f);
-        const float sungVoiceW = (1.0f - speechMod) * voiceBandW;
+        float sungVoiceW = (1.0f - speechMod) * voiceBandW;
+       #if STREAM_LEVELER_PROCESSOR_TEST
+        if (testSungVoiceWeight >= 0.0f)
+            sungVoiceW = testSungVoiceWeight;
+       #endif
         lastSungVoiceW = sungVoiceW;
 
         // Dialog ride/floor are for articulated speech. Voice Bias may
@@ -976,25 +1000,40 @@ private:
         // partially clears sungVoiceW (Mosaic 14:28 still had rideW
         // ~0.14 and grabbed +10 dB on the new Speed-10 path). Require
         // sungVoiceW near 0.
-        const float spokenWanted = (dialogSectionActive
-                                    && sungVoiceW < 0.12f
-                                    && scoreEnv >= kBiasSureScore)
-                                   ? 1.0f : 0.0f;
-        if (! dialogSectionActive || sungVoiceW > 0.20f)
+        const bool spokenEngage = dialogSectionActive
+                               && sungVoiceW < 0.12f
+                               && scoreEnv >= kBiasSureScore;
+        if (! dialogSectionActive || sungVoiceW >= 0.12f)
         {
             spokenRideEnv = 0.0f;
             spokenRideSamps = 0;
         }
-        else if (spokenWanted > 0.5f)
+        else if (spokenEngage)
         {
             if (spokenRideSamps < spokenRideHoldSamps)
+            {
                 ++spokenRideSamps;
-            spokenRideEnv = (spokenRideSamps >= spokenRideHoldSamps) ? 1.0f : 0.0f;
+                // A new phrase has not re-earned the fast ride yet. Keep
+                // releasing any weight left by the previous handoff instead
+                // of pinning it through the whole qualification window.
+                spokenRideEnv = smoothToward (spokenRideEnv, spokenRideRelCoef, 0.0f);
+            }
+            else
+                spokenRideEnv = smoothToward (spokenRideEnv, spokenRideAttCoef, 1.0f);
         }
         else
         {
+            // Live content that no longer scores as spoken — instrumental
+            // coming up under the last word, or an ambiguous handoff. Re-arm
+            // from scratch, but ease the ballistics back rather than
+            // stepping them: gain is continuous either way, so a step
+            // changes the SLOPE of a ride already in flight.
+            //
+            // Note this is NOT the path a pause takes. A real pause closes
+            // the gate, which freezes the detector, so scoreEnv and the
+            // arming both hold — see testAgcSpokenRideSurvivesSilentPause.
             spokenRideSamps = 0;
-            spokenRideEnv = 0.0f;
+            spokenRideEnv = smoothToward (spokenRideEnv, spokenRideRelCoef, 0.0f);
         }
         // Quiet intimate prayer sits far under the band with a pad under
         // it. Speed-10 was grabbing those whispers so the next piano hit
@@ -1509,10 +1548,16 @@ private:
             --applauseProtectSamps;
         applauseCandidateActive = applauseProtectSamps > 0;
 
-        // Score hold: instant attack, ~800 ms release smooths brief
-        // mod dips through inter-phrase pauses. Applause freeze
+        // Score hold: instant attack, 1.5 s release (scoreRelCoef) smooths
+        // brief mod dips through inter-phrase pauses. Applause freeze
         // overrides the release so the score doesn't decay during
         // detected applause moments.
+        //
+        // Worth knowing how rarely this release actually runs: the whole
+        // detector update is skipped while gated or spectrally collapsed,
+        // so a real pause freezes the score instead of releasing it. This
+        // line only moves on live, above-floor, non-applause content that
+        // scores low — music coming in, essentially.
         if (rawScore >= scoreEnv)      scoreEnv = rawScore;
         else if (applauseHoldActive)   { /* hold scoreEnv — applause */ }
         else                           scoreEnv = smoothToward (scoreEnv, scoreRelCoef, rawScore);
@@ -1849,6 +1894,7 @@ private:
     {
         diagnostics.modulationIndex     = modAvg;
         diagnostics.voiceScore          = scoreEnv;
+        diagnostics.spokenRideW         = spokenRideEnv;
         diagnostics.dialogBiasDb        = lastBiasDb;
         diagnostics.presence            = presenceEma;
         diagnostics.applauseEvidence    = applauseEvidence;
@@ -1885,15 +1931,17 @@ private:
         rel2CoefFast = timeCoef (sr, params.releaseMs * 0.001 * kCascadeTcScale * 0.5);
         // Latched spoken ride: halfway between the configured Speed and
         // Speed 10 (200 / 700 ms). Full Speed 10 was grabbing dialogue
-        // a bit hard; music stays on the configured value. Clamped so
-        // the spoken path can never be SLOWER than what it was handed.
-        // The plain average only speeds things up while Speed is the
-        // slower of the two, and it isn't always: the legacy Vocal Rider
-        // path passes 80 / 250 ms, which the average dragged back to
-        // 140 / 475 ms — speech, the content this branch exists for,
-        // ending up slower than the setting asked for. Speed is internal
-        // (createInternalParams, no UI), so this trap surfaces during
-        // ballistics tuning rather than in an operator's session.
+        // a bit hard; music stays on the configured value.
+        //
+        // The min() enforces the invariant that this branch only ever
+        // speeds the ride up. Averaging alone does that only while the
+        // configured value is the slower of the two, and the Speed map
+        // bottoms out at exactly 200 / 700, so nothing currently trips
+        // the clamp. The retired Vocal Rider path did: it passed
+        // 80 / 250 ms, which the average dragged out to 140 / 475 ms,
+        // making speech slower than asked on the one branch meant to
+        // quicken it. Kept because re-tuning the Speed endpoints or
+        // adding another ballistics source reopens that trap silently.
         const double attS = params.attackMs  * 0.001;
         const double relS = params.releaseMs * 0.001;
         att2CoefSpoken = timeCoef (sr, std::min (attS, (attS + 0.200) * 0.5) * kCascadeTcScale);
@@ -2026,10 +2074,15 @@ private:
     float spokenRideEnv {0.0f};
     int   spokenRideSamps {0};
     int   spokenRideHoldSamps {0};
+    float spokenRideAttCoef {0};
+    float spokenRideRelCoef {0};
     int   spokenBelowFloorSamps {0};
     int   spokenGateHangSamps {0};
     bool  holdGainForSpokenFloor {false};
     float lastSungVoiceW {0.0f};
+   #if STREAM_LEVELER_PROCESSOR_TEST
+    float testSungVoiceWeight {-1.0f};
+   #endif
     FloorActivity floorActivity {};
 
     // M/S center-dominance for the speech band. Voice is mono and centered
