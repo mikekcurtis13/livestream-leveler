@@ -1059,7 +1059,7 @@ LivestreamLevelerProcessor::createLayout()
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pVoiceBias, 1 }, "Voice Bias",
-        juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 5.0f));
+        juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 7.0f));
 
     layout.add (std::make_unique<CParam>(
         juce::ParameterID { pTruePeak, 1 }, "Ceiling",
@@ -1417,7 +1417,7 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     const float floorLufs   = readParamValue (*this, pFloor,     -50.0f, -60.0f, -20.0f);
     const float agcRange    = readParamValue (*this, pAgcRange,   10.0f,   0.0f,  10.0f);
     const float pull        = readParamValue (*this, pPull,        8.0f,   0.0f,  10.0f);
-    const float dialogBiasParam = readParamValue (*this, pVoiceBias,  5.0f,   0.0f,  10.0f);
+    const float dialogBiasParam = readParamValue (*this, pVoiceBias,  7.0f,   0.0f,  10.0f);
     const int   truePeakIdx = readChoiceParam (*this, pTruePeak,
                                                mkc::TruePeakCeilings::defaultIndex,
                                                mkc::TruePeakCeilings::count - 1);

@@ -2911,7 +2911,7 @@ void LivestreamLevelerEditor::timerCallback()
     // Effective Dialog Bias matches processBlock: live in Mixed, pinned
     // to 0 in Dialog Only / Music Only so meter ticks and knob rings
     // don't advertise a bias the DSP isn't applying.
-    const float dbkStored = readUiParamValue (proc, "voiceBias", 5.0f, 0.0f, 10.0f);
+    const float dbkStored = readUiParamValue (proc, "voiceBias", 7.0f, 0.0f, 10.0f);
     const float dbk = (lastContentMode == 0) ? dbkStored : 0.0f;
     float tp = mkc::TruePeakCeilings::dbFromIndex (mkc::TruePeakCeilings::defaultIndex);
     if (auto* peakChoice = dynamic_cast<juce::AudioParameterChoice*> (

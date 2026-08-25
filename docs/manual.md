@@ -1,9 +1,9 @@
 ---
 title: Livestream Leveler — Manual
-version: v1.0.6
+version: v1.0.7
 description: Bumper-bowling for live stream feeds. Holds the loudness target without mangling tone.
 ---
-# Livestream Leveler · v1.0.6
+# Livestream Leveler · v1.0.7
 
 *Get consistent audio for your livestream listeners no matter what's happening in the room — without squashing the life out of your mix.*
 
@@ -90,9 +90,9 @@ The knob's inner ring maps the LUFS scale around the dial: a coral tick marks yo
 
 ### Voice Bias
 
-*Range: 0 to 10 LU · default 5 · active in Mixed mode only*
+*Range: 0 to 10 LU · default 7 · active in Mixed mode only*
 
-When the leveler's detector hears a person out front — talking or singing solo — this lowers the effective LUFS target by up to the knob value in LU. Same measured loudness reads perceptually louder on a lone voice than on a full mix — without this, a presenter or an anthem solo punches over the music or crowd bed. At the default 5, that voice is steered about 5 LU below the music target — enough to keep a solo from shouting over the bed without flattening a mix that already has real dynamic range.
+When the leveler's detector hears a person out front — talking or singing solo — this lowers the effective LUFS target by up to the knob value in LU. Same measured loudness reads perceptually louder on a lone voice than on a full mix — without this, a presenter or an anthem solo punches over the music or crowd bed. At the default 7, that voice is steered about 7 LU below the music target — enough to keep a solo from shouting over the bed without flattening a mix that already has real dynamic range.
 
 In **Voice** or **Music** content mode the knob is greyed out and bias is pinned to 0 — switch back to **Mixed** to adjust it (your Mixed setting is remembered).
 
@@ -106,7 +106,7 @@ A single pill under the Voice Bias knob — click to cycle Mixed → Voice → M
 
 | Mode | Use when | Voice Bias | Pill look |
 |------|----------|-------------|-----------|
-| **Mixed** | Voice and music on the same feed (default) | Live — default 5 | Coral text on sage |
+| **Mixed** | Voice and music on the same feed (default) | Live — default 7 | Coral text on sage |
 | **Voice** | Voice-only streams — podcasts, sermons, conference feeds | Pinned off | Sage fill |
 | **Music** | Music or bed with no solo voice | Pinned off | Coral fill |
 
@@ -315,5 +315,5 @@ If you mix audio for a living and you've benefited from Chris's code or videos, 
 
 ---
 
-*Livestream Leveler · v1.0.6*
+*Livestream Leveler · v1.0.7*
 *© 2026 Michael Curtis · [producedbymkc.com](https://producedbymkc.com)*
