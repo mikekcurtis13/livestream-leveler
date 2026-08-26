@@ -2300,6 +2300,67 @@ namespace
         CHECK (agc.getDiagnostics().dialogSectionActive);
     }
 
+    void testAgcSectionGapFreezeStillAllowsCuts()
+    {
+        // Applause freeze used to hold leftover boost in both directions
+        // and freeze the LUFS envelope, so show-level talking could not
+        // pull the ride down (live Voice Only recording). Cuts must land
+        // on speech; clap trains still must not drag GR (see
+        // testAgcLavClapTrainDoesNotDragGainRide).
+        mkc::dsp::AgcLoop agc;
+        agc.prepare (kSampleRate, 2);
+
+        auto params = defaultAgcParams();
+        params.targetLufs = -18.0f;
+        params.attackMs = 80.0f;
+        params.releaseMs = 250.0f;
+        params.maxBoostDb = 18.0f;
+        params.dialogBias = 0.0f;
+        params.depth = 1.0f;
+        params.gateLufs = -80.0f;
+        agc.setParams (params);
+
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        double speechPhase = 0.0;
+        float leftoverGrDb = 0.0f;
+        constexpr int speechBlocks = (int) (kSampleRate * 6.0 / kBlockSize);
+        for (int block = 0; block < speechBlocks; ++block)
+        {
+            fillSpeechLike (buffer, speechPhase, dbToGain (-36.0f));
+            agc.setSpectralFlatness (0.15f);
+            leftoverGrDb = processAgcBlock (agc, buffer);
+        }
+
+        CHECK (agc.getDiagnostics().dialogSectionActive);
+        CHECK_LT (leftoverGrDb, -4.0f);
+
+        double clapClock = 0.0;
+        std::uint32_t noiseState = 0x51e11e55u;
+        constexpr int clapBlocks = (int) (kSampleRate * 1.0 / kBlockSize);
+        for (int block = 0; block < clapBlocks; ++block)
+        {
+            fillApplauseLike (buffer, clapClock, noiseState, dbToGain (-12.0f));
+            agc.setSpectralFlatness (1.0f);
+            leftoverGrDb = processAgcBlock (agc, buffer);
+        }
+
+        CHECK (agc.getDiagnostics().applauseHoldActive);
+        CHECK (agc.getDiagnostics().dialogSectionActive);
+        CHECK_LT (leftoverGrDb, -4.0f);
+
+        float recoveredGrDb = leftoverGrDb;
+        constexpr int talkBlocks = (int) (kSampleRate * 2.0 / kBlockSize);
+        for (int block = 0; block < talkBlocks; ++block)
+        {
+            fillSpeechLike (buffer, speechPhase, dbToGain (-12.0f));
+            agc.setSpectralFlatness (0.15f);
+            recoveredGrDb = processAgcBlock (agc, buffer);
+        }
+
+        CHECK (agc.getDiagnostics().dialogSectionActive);
+        CHECK_GT (recoveredGrDb, leftoverGrDb + 2.0f);
+    }
+
     void testAgcSectionDoesNotSuckUpWhileScoreFalls()
     {
         // Mosaic Pat 13:34: scoreEnv's 800 ms release still said "voice
@@ -5027,6 +5088,7 @@ int main()
     testAgcPresenterVideoRollPresenterRoundTrip();
     testAgcNoiseFloorDoesNotCrawlUp();
     testAgcSectionGapFreezesGainRide();
+    testAgcSectionGapFreezeStillAllowsCuts();
     testAgcSectionDoesNotSuckUpWhileScoreFalls();
     testAgcSpokenIntensityDropCatchesUp();
     testAgcSpokenRideNeverSlowerThanOperatorSpeed();
