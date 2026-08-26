@@ -68,6 +68,15 @@ class AgcLoop
     // collapsed-sf pause at the noise floor cannot take this path.
     static constexpr float kPostSpeechBandOnsetLufs = -33.0f;
     static constexpr float kAmbiguousExitSpeechFrac = 0.80f;
+    // Instant speech-band fraction that still counts as "talking" when
+    // applause has frozen the LUFS envelope. Clap trains sit well below
+    // this; dry voice sits well above. Used so leftover boost can come
+    // down on show-level speech without letting applause drag the ride.
+    static constexpr float kVoiceLikeSpeechFrac = 0.85f;
+    static constexpr float kVoiceLikeMinCenter = 0.70f;
+    // Instant applauseTarget below this is "not a clap" — same floor as
+    // applauseCandidateNow in updateDialogScoreState.
+    static constexpr float kVoiceLikeMaxApplause = 0.03f;
     // Bias amount is a 0.10-wide smoothstep around engage, not a linear
     // scoreEnv multiply. Linear parked the meter at half-scale whenever
     // score sat in the 0.25–0.55 ambiguous band (inherited music tails,
@@ -153,6 +162,10 @@ class AgcLoop
     {
         float lufs = -120.0f;
         float gateLufs = -120.0f;
+        float msInst = 0.0f;
+        float instSpeechFrac = 0.0f;
+        float instApplause = 0.0f;
+        float instCenter = 1.0f;
     };
 
     struct DialogScoreFrame
@@ -604,7 +617,12 @@ public:
             {
                 const auto dialogScoreFrame = updateDialogScoreState();
 
-                if (dialogSectionActive && applauseCandidateActive)
+                const bool voiceLikeRise =
+                    detectorFrame.msInst > envMsBefore
+                    && detectorFrame.instSpeechFrac >= kVoiceLikeSpeechFrac
+                    && detectorFrame.instApplause < kVoiceLikeMaxApplause
+                    && detectorFrame.instCenter >= kVoiceLikeMinCenter;
+                if (dialogSectionActive && applauseCandidateActive && ! voiceLikeRise)
                 {
                     envMs = envMsBefore;
                     gateEnvMs = gateEnvMsBefore;
@@ -620,7 +638,8 @@ public:
                 // decay through a real pause) but freeze the integrator
                 // so Pull doesn't suck up into the gap.
                 if (! holdGainForSpokenFloor)
-                    updateGainRide (lufs, effTarget, inSectionGap, dialogScoreFrame.centerGate);
+                    updateGainRide (lufs, effTarget, inSectionGap,
+                                    dialogScoreFrame.centerGate, voiceLikeRise);
             }
 
             lastGrDb = applyCurrentGain (io, n);
@@ -881,7 +900,8 @@ private:
         return params.targetLufs - lastBiasDb;
     }
 
-    void updateGainRide (float lufs, float effTarget, bool inSectionGap, float centerGate) noexcept
+    void updateGainRide (float lufs, float effTarget, bool inSectionGap,
+                         float centerGate, bool voiceLikeRise) noexcept
     {
         // Capture falling-score before this sample's bookkeeping overwrites
         // the previous envelope. Instant-attack scoreEnv only falls on the
@@ -907,13 +927,11 @@ private:
             voicedFastPeakLufs = -120.0f;
         }
 
-        // Section-gap freeze: hold gainDb at its current value through
-        // the rest of this sample. Voice detection above keeps running
-        // so section state and scoreEnv update normally — only the
-        // gain integrator stalls. Skip the hold while still under the
-        // floor so off-mic prayer can climb (Mosaic 19:36–20:20).
-        if ((inSectionGap && ! lastVoicedUnderFloor)
-            || (applauseCandidateActive && dialogSectionActive))
+        // Real applause (not talking): hold gain, spoken-ride env, and
+        // the rest of this sample. Voice-like rises skip this so leftover
+        // boost can come down. Section-gap is boost-only further down —
+        // it must not return here or cuts stay pinned.
+        if (applauseCandidateActive && dialogSectionActive && ! voiceLikeRise)
             return;
 
         // Bed-aware depth: when audio sits well below target AND a
@@ -1003,37 +1021,41 @@ private:
         const bool spokenEngage = dialogSectionActive
                                && sungVoiceW < 0.12f
                                && scoreEnv >= kBiasSureScore;
-        if (! dialogSectionActive || sungVoiceW >= 0.12f)
+        const bool holdSpokenRide = inSectionGap && ! lastVoicedUnderFloor;
+        if (! holdSpokenRide)
         {
-            spokenRideEnv = 0.0f;
-            spokenRideSamps = 0;
-        }
-        else if (spokenEngage)
-        {
-            if (spokenRideSamps < spokenRideHoldSamps)
+            if (! dialogSectionActive || sungVoiceW >= 0.12f)
             {
-                ++spokenRideSamps;
-                // A new phrase has not re-earned the fast ride yet. Keep
-                // releasing any weight left by the previous handoff instead
-                // of pinning it through the whole qualification window.
-                spokenRideEnv = smoothToward (spokenRideEnv, spokenRideRelCoef, 0.0f);
+                spokenRideEnv = 0.0f;
+                spokenRideSamps = 0;
+            }
+            else if (spokenEngage)
+            {
+                if (spokenRideSamps < spokenRideHoldSamps)
+                {
+                    ++spokenRideSamps;
+                    // A new phrase has not re-earned the fast ride yet. Keep
+                    // releasing any weight left by the previous handoff instead
+                    // of pinning it through the whole qualification window.
+                    spokenRideEnv = smoothToward (spokenRideEnv, spokenRideRelCoef, 0.0f);
+                }
+                else
+                    spokenRideEnv = smoothToward (spokenRideEnv, spokenRideAttCoef, 1.0f);
             }
             else
-                spokenRideEnv = smoothToward (spokenRideEnv, spokenRideAttCoef, 1.0f);
-        }
-        else
-        {
-            // Live content that no longer scores as spoken — instrumental
-            // coming up under the last word, or an ambiguous handoff. Re-arm
-            // from scratch, but ease the ballistics back rather than
-            // stepping them: gain is continuous either way, so a step
-            // changes the SLOPE of a ride already in flight.
-            //
-            // Note this is NOT the path a pause takes. A real pause closes
-            // the gate, which freezes the detector, so scoreEnv and the
-            // arming both hold — see testAgcSpokenRideSurvivesSilentPause.
-            spokenRideSamps = 0;
-            spokenRideEnv = smoothToward (spokenRideEnv, spokenRideRelCoef, 0.0f);
+            {
+                // Live content that no longer scores as spoken — instrumental
+                // coming up under the last word, or an ambiguous handoff. Re-arm
+                // from scratch, but ease the ballistics back rather than
+                // stepping them: gain is continuous either way, so a step
+                // changes the SLOPE of a ride already in flight.
+                //
+                // Note this is NOT the path a pause takes. A real pause closes
+                // the gate, which freezes the detector, so scoreEnv and the
+                // arming both hold — see testAgcSpokenRideSurvivesSilentPause.
+                spokenRideSamps = 0;
+                spokenRideEnv = smoothToward (spokenRideEnv, spokenRideRelCoef, 0.0f);
+            }
         }
         // Quiet intimate prayer sits far under the band with a pad under
         // it. Speed-10 was grabbing those whispers so the next piano hit
@@ -1252,6 +1274,12 @@ private:
         }
 
         float gainClamped = std::clamp (gainTarget, -params.maxCutDb, params.maxBoostDb);
+        // Section-gap freeze: stop Pull sucking UP into a hole. Cuts
+        // still land — leftover boost pinned through show-level talking
+        // was the live failure. Skip the hold while still under the
+        // floor so off-mic prayer can climb (Mosaic 19:36–20:20).
+        if (inSectionGap && ! lastVoicedUnderFloor && gainClamped > gainDb)
+            gainClamped = gainDb;
         // Phrase-decay hold: in a latched section, scoreEnv's release
         // still says "voice sounding" while the phrase is already dying.
         // Pull then sucks up leftover boost into the hole (Mosaic Pat
@@ -1782,8 +1810,29 @@ private:
             // measurement that characterised the threshold values.
             rawMsInst += xRaw * xRaw;
         }
+        const float instDen = std::max (bpMsInst + subMsInst + hiMsInst, 1.0e-12f);
+        const float instSpeechFrac = bpMsInst / instDen;
+        const float LbpInst = lpY[0];
+        const float RbpInst = (nch >= 2) ? lpY[1] : LbpInst;
+        const float MbpInst = 0.5f * (LbpInst + RbpInst);
+        const float SbpInst = 0.5f * (LbpInst - RbpInst);
+        const float instCenter = (MbpInst * MbpInst)
+            / std::max (MbpInst * MbpInst + SbpInst * SbpInst, 1.0e-12f);
+        const float hiFracInst = hiMsInst / instDen;
+        const float instApplause =
+            std::clamp ((0.70f - instSpeechFrac) / 0.20f, 0.0f, 1.0f)
+          * std::clamp ((hiFracInst - 0.22f) / 0.12f, 0.0f, 1.0f)
+          * std::clamp ((extFlatness - 0.20f) / 0.30f, 0.0f, 1.0f);
         const bool freezeAgcLoudness = applauseCandidateActive && dialogSectionActive;
-        if (! freezeAgcLoudness)
+        const bool voiceLikeRise = (msInst > envMs)
+                                && (instSpeechFrac >= kVoiceLikeSpeechFrac)
+                                && (instApplause < kVoiceLikeMaxApplause)
+                                && (instCenter >= kVoiceLikeMinCenter);
+        // Applause holds the envelope against clap gaps so the ride
+        // doesn't cut. Follow a rising, speech-band frame anyway —
+        // that's talking, not a clap, and frozen-quiet envMs is what
+        // kept leftover boost pinned while the operator was speaking.
+        if (! freezeAgcLoudness || voiceLikeRise)
         {
             envMs     = smoothToward (envMs,     msCoef,     msInst);
             gateEnvMs = smoothToward (gateEnvMs, gateMsCoef, msInst);
@@ -1887,7 +1936,8 @@ private:
             gapDepthAvg = smoothToward (gapDepthAvg, gapAvgCoef, gapInst);
         }
 
-        return { lufsFromMeanSquare (envMs), lufsFromMeanSquare (gateEnvMs) };
+        return { lufsFromMeanSquare (envMs), lufsFromMeanSquare (gateEnvMs),
+                 msInst, instSpeechFrac, instApplause, instCenter };
     }
 
     void updateDiagnostics (float levelerGrDb) noexcept
