@@ -1,9 +1,9 @@
 ---
 title: Livestream Leveler — Manual
-version: v1.0.8
+version: v1.0.9
 description: Bumper-bowling for live stream feeds. Holds the loudness target without mangling tone.
 ---
-# Livestream Leveler · v1.0.8
+# Livestream Leveler · v1.0.9
 
 *Get consistent audio for your livestream listeners no matter what's happening in the room — without squashing the life out of your mix.*
 
@@ -315,5 +315,5 @@ If you mix audio for a living and you've benefited from Chris's code or videos, 
 
 ---
 
-*Livestream Leveler · v1.0.8*
+*Livestream Leveler · v1.0.9*
 *© 2026 Michael Curtis · [producedbymkc.com](https://producedbymkc.com)*
