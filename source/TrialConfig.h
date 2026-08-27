@@ -33,19 +33,29 @@ namespace mkc::trial
     }
 
     // Format on disk: "startMs|lastSeenMs" (decimal, ASCII).
-    // Missing / malformed file → empty State (not started).
+    // Missing / empty file → not started (first install).
+    // Non-empty but malformed → tampered (do not mint a fresh trial).
     inline State parse (const juce::String& text) noexcept
     {
         State s;
         const auto trimmed = text.trim();
+        if (trimmed.isEmpty())
+            return s;
+
         const int pipe = trimmed.indexOfChar ('|');
         if (pipe < 1)
+        {
+            s.tampered = true;
             return s;
+        }
 
         const auto start    = trimmed.substring (0, pipe).getLargeIntValue();
         const auto lastSeen = trimmed.substring (pipe + 1).getLargeIntValue();
         if (start <= 0 || lastSeen <= 0)
+        {
+            s.tampered = true;
             return s;
+        }
 
         s.startMs    = start;
         s.lastSeenMs = lastSeen;
@@ -92,6 +102,11 @@ namespace mkc::trial
     // adopts an existing clock instead of overwriting it.
     inline bool tryAdoptStarted (const State& prior, juce::int64 now, State& out) noexcept
     {
+        if (prior.tampered)
+        {
+            out = prior;
+            return true;   // refuse to mint over a corrupt stamp
+        }
         if (! hasStarted (prior))
             return false;
         out = touch (prior, now);
@@ -100,8 +115,8 @@ namespace mkc::trial
 
     inline bool isExpired (const State& s, juce::int64 now) noexcept
     {
-        if (! hasStarted (s)) return false;
         if (s.tampered) return true;
+        if (! hasStarted (s)) return false;
         return now >= s.startMs + kDurationMs;
     }
 

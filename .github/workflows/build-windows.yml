@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+  pull_request:
   workflow_dispatch:
 
 jobs:
@@ -11,7 +12,8 @@ jobs:
     runs-on: windows-latest
     # Pins Azure OIDC to one Entra FIC for both main and v* tags.
     # Subject: repo:mikekcurtis13/livestream-leveler:environment:windows-signing
-    # Do not add required reviewers — that would gate every Windows CI run.
+    # Do not add required reviewers — that would gate every Windows CI run
+    # (tests now also run on pull_request). Signing steps below are tag-only.
     environment: windows-signing
 
     # Tag pushes need write access to create the Release. id-token:write
@@ -125,6 +127,7 @@ jobs:
       # repo:mikekcurtis13/livestream-leveler:environment:windows-signing
       # (not refs/heads/main or refs/tags/v*).
       - name: Azure login (OIDC)
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: azure/login@v3
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
@@ -134,6 +137,7 @@ jobs:
       # artifact-signing-action installs its PowerShell module from PSGallery;
       # some windows-latest images ship without that repository registered.
       - name: Ensure PowerShell Gallery
+        if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
           [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -143,6 +147,7 @@ jobs:
           Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
 
       - name: Sign Windows binaries
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: azure/artifact-signing-action@v2
         with:
           endpoint: https://eus.codesigning.azure.net/
@@ -156,6 +161,7 @@ jobs:
             ${{ github.workspace }}\stage\Livestream Leveler.vst3\Contents\x86_64-win\Livestream Leveler.vst3
 
       - name: Verify Windows binary signatures
+        if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
           $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
@@ -188,6 +194,7 @@ jobs:
           retention-days: 30
 
       - name: Ensure Inno Setup
+        if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
           if (Get-Command ISCC.exe -ErrorAction SilentlyContinue) {
@@ -217,6 +224,7 @@ jobs:
           }
 
       - name: Build Windows installer
+        if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path installer-output -Force | Out-Null
@@ -246,6 +254,7 @@ jobs:
           Get-FileHash -Algorithm SHA256 $installer | Format-List
 
       - name: Sign Windows installer
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: azure/artifact-signing-action@v2
         with:
           endpoint: https://eus.codesigning.azure.net/
@@ -257,6 +266,7 @@ jobs:
           files: ${{ github.workspace }}\installer-output\LivestreamLeveler-${{ steps.version.outputs.version }}-windows-setup.exe
 
       - name: Verify Windows installer signature
+        if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
           $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
@@ -267,6 +277,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Installer signature verification failed" }
 
       - name: Upload Installer artifact
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@v4
         with:
           name: LivestreamLeveler-${{ steps.version.outputs.version }}-windows-installer

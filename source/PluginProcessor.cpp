@@ -128,6 +128,19 @@ namespace
                 p[n] = mkc::dsp::sanitizeAudioSample (p[n]);
         }
     }
+
+#if ! STREAM_LEVELER_PROCESSOR_TEST
+    mkc::trial::State readTrialStateFromDisk()
+    {
+        const auto file = LivestreamLevelerProcessor::getTrialStateFile();
+        const auto text = file.loadFileAsString();
+        auto s = mkc::trial::parse (text);
+        if (text.trim().isEmpty()
+            && file.getSiblingFile ("trial.started").existsAsFile())
+            s.tampered = true;
+        return s;
+    }
+#endif
 }
 
 // Owned network-activation worker. The MKCL- POST, token verification, and
@@ -152,10 +165,12 @@ public:
     {
     }
 
-    ~ActivationWorker() override { cancelAndJoin(); }
+    ~ActivationWorker() override { cancelAndJoin (-1); }
 
     // Abort any in-flight request and join the thread. Idempotent.
-    void cancelAndJoin()
+    // Returns true if the thread is gone (safe to destroy). False means
+    // stopThread timed out — do not delete this object.
+    bool cancelAndJoin (int timeoutMs = 3000)
     {
         signalThreadShouldExit();
         {
@@ -163,7 +178,7 @@ public:
             if (activeStream != nullptr)
                 activeStream->cancel();
         }
-        stopThread (3000);
+        return stopThread (timeoutMs);
     }
 
     // performNetworkActivation publishes the stream it is about to block on so
@@ -234,9 +249,9 @@ public:
     {
     }
 
-    ~DeactivationWorker() override { cancelAndJoin(); }
+    ~DeactivationWorker() override { cancelAndJoin (-1); }
 
-    void cancelAndJoin()
+    bool cancelAndJoin (int timeoutMs = 3000)
     {
         signalThreadShouldExit();
         {
@@ -244,7 +259,7 @@ public:
             if (activeStream != nullptr)
                 activeStream->cancel();
         }
-        stopThread (3000);
+        return stopThread (timeoutMs);
     }
 
     void setActiveStream (juce::WebInputStream* s)
@@ -397,14 +412,38 @@ LivestreamLevelerProcessor::LivestreamLevelerProcessor()
 
 LivestreamLevelerProcessor::~LivestreamLevelerProcessor()
 {
-    // Join license network workers before any member tears down. They may be
-    // blocked in a request; cancelAndJoin() aborts so the wait is bounded, and
-    // joining here guarantees a worker can't touch a half-destroyed processor
-    // or outlive the plugin module.
-    if (activationWorker != nullptr)
-        activationWorker->cancelAndJoin();
-    if (deactivationWorker != nullptr)
-        deactivationWorker->cancelAndJoin();
+    // Unbounded join after cancel: a timed-out delete of a live Thread
+    // crashes the host. Cancel already aborted the WebInputStream, so
+    // this should return quickly; if it does not, freeze the destructor
+    // rather than use-after-free.
+    stopActivationWorker (-1);
+    stopDeactivationWorker (-1);
+    for (auto& w : abandonedActivationWorkers)
+        if (w != nullptr)
+            w->cancelAndJoin (-1);
+    for (auto& w : abandonedDeactivationWorkers)
+        if (w != nullptr)
+            w->cancelAndJoin (-1);
+}
+
+void LivestreamLevelerProcessor::stopActivationWorker (int timeoutMs)
+{
+    if (activationWorker == nullptr)
+        return;
+    if (activationWorker->cancelAndJoin (timeoutMs))
+        activationWorker.reset();
+    else
+        abandonedActivationWorkers.push_back (std::move (activationWorker));
+}
+
+void LivestreamLevelerProcessor::stopDeactivationWorker (int timeoutMs)
+{
+    if (deactivationWorker == nullptr)
+        return;
+    if (deactivationWorker->cancelAndJoin (timeoutMs))
+        deactivationWorker.reset();
+    else
+        abandonedDeactivationWorkers.push_back (std::move (deactivationWorker));
 }
 
 juce::File LivestreamLevelerProcessor::getLicenseFile()
@@ -484,6 +523,9 @@ void LivestreamLevelerProcessor::writeTrialState() const
     auto f = getTrialStateFile();
     f.getParentDirectory().createDirectory();
     (void) f.replaceWithText (mkc::trial::serialise (s));
+    auto marker = f.getSiblingFile ("trial.started");
+    if (! marker.existsAsFile())
+        (void) marker.replaceWithText ("1");
    #endif
 }
 
@@ -500,7 +542,14 @@ void LivestreamLevelerProcessor::loadTrialState()
     juce::ignoreUnused (now);
     return;
    #else
-    const auto prior = mkc::trial::parse (getTrialStateFile().loadFileAsString());
+    const auto prior = readTrialStateFromDisk();
+    if (prior.tampered)
+    {
+        trialStartMs.store (prior.startMs, std::memory_order_relaxed);
+        trialLastSeenMs.store (prior.lastSeenMs, std::memory_order_relaxed);
+        trialTampered.store (true, std::memory_order_relaxed);
+        return;
+    }
     if (! mkc::trial::hasStarted (prior))
     {
         trialStartMs.store (0, std::memory_order_relaxed);
@@ -522,7 +571,7 @@ void LivestreamLevelerProcessor::loadTrialState()
 
 void LivestreamLevelerProcessor::startTrial()
 {
-    if (isTrialStarted())
+    if (isTrialStarted() || trialTampered.load (std::memory_order_relaxed))
         return;
 
    #if ! STREAM_LEVELER_PROCESSOR_TEST
@@ -530,7 +579,7 @@ void LivestreamLevelerProcessor::startTrial()
     // adopt before writing a newer start — otherwise a parked unstarted
     // instance can restart the clock.
     {
-        const auto prior = mkc::trial::parse (getTrialStateFile().loadFileAsString());
+        const auto prior = readTrialStateFromDisk();
         mkc::trial::State adopted;
         if (mkc::trial::tryAdoptStarted (prior, juce::Time::currentTimeMillis(), adopted))
         {
@@ -639,10 +688,8 @@ void LivestreamLevelerProcessor::startActivation (
     // Network stage on an OWNED worker (see ActivationWorker) so it can't
     // outlive this processor / the plugin module. Cancel any in-flight
     // activate/deactivate first so at most one license network op runs.
-    if (activationWorker != nullptr)
-        activationWorker->cancelAndJoin();
-    if (deactivationWorker != nullptr)
-        deactivationWorker->cancelAndJoin();
+    stopActivationWorker (3000);
+    stopDeactivationWorker (3000);
     deactivationEpoch.fetch_add (1, std::memory_order_relaxed);
     deactivationBusy.store (false, std::memory_order_relaxed);
 
@@ -736,10 +783,8 @@ void LivestreamLevelerProcessor::startDeactivation (
         return;
     }
 
-    if (activationWorker != nullptr)
-        activationWorker->cancelAndJoin();
-    if (deactivationWorker != nullptr)
-        deactivationWorker->cancelAndJoin();
+    stopActivationWorker (3000);
+    stopDeactivationWorker (3000);
 
     const auto epoch = deactivationEpoch.fetch_add (1, std::memory_order_relaxed) + 1;
     deactivationBusy.store (true, std::memory_order_relaxed);
