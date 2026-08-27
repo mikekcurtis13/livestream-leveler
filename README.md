@@ -51,7 +51,7 @@ Optional golden-audio regression tests accept WAV paths via CMake cache variable
 
 ## Release
 
-Tagged pushes (`v*`) trigger CI in `.github/workflows/` — Windows runs tests on every push; macOS builds, signs, and publishes installers on tags. Version in `CMakeLists.txt` must match the git tag.
+Tagged pushes (`v*`) trigger CI in `.github/workflows/` — Windows runs tests on pull requests and on `main`; signing and publishing the installer is tag-only. macOS builds, signs, and publishes installers on tags. Version in `CMakeLists.txt` must match the git tag.
 
 ## Utilities
 

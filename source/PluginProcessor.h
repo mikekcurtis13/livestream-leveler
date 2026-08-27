@@ -12,6 +12,8 @@
 #include "dsp/VariSaturator.h"
 #include "dsp/TruePeakLimiter.h"
 
+#include <vector>
+
 namespace mkc { class OscBridge; }   // forward decl; impl in OscBridge.h, lives behind a unique_ptr below
 
 class LivestreamLevelerProcessor final : public juce::AudioProcessor
@@ -350,8 +352,15 @@ private:
     // Owns the in-flight license network workers (at most one of each).
     // Cancelled + joined before a replacement and in the destructor so a
     // worker can never outlive this processor or the plugin module.
+    // If stopThread times out, the unique_ptr is parked here and joined
+    // with an unbounded wait in the destructor — deleting a live Thread
+    // is a host crash, leaking it across unload is a use-after-free.
+    void stopActivationWorker (int timeoutMs);
+    void stopDeactivationWorker (int timeoutMs);
     std::unique_ptr<ActivationWorker>   activationWorker;
     std::unique_ptr<DeactivationWorker> deactivationWorker;
+    std::vector<std::unique_ptr<ActivationWorker>>   abandonedActivationWorkers;
+    std::vector<std::unique_ptr<DeactivationWorker>> abandonedDeactivationWorkers;
     std::atomic<bool>     deactivationBusy  { false };
     // Bumped when a deactivate is cancelled/replaced so a late callAsync
     // from the old worker cannot clear busy or wipe in-memory state for

@@ -296,6 +296,26 @@ namespace
         }
     }
 
+    void fillIsolatedClap (juce::AudioBuffer<float>& buffer,
+                           double& sampleClock,
+                           std::uint32_t& noiseState,
+                           float gain)
+    {
+        constexpr int clapBurstSamples = (int) (kSampleRate * 0.026);
+
+        for (int n = 0; n < buffer.getNumSamples(); ++n)
+        {
+            const float env = (sampleClock < (double) clapBurstSamples)
+                ? std::exp ((float) -sampleClock / (float) (kSampleRate * 0.0045))
+                : 0.0f;
+            const float l = gain * env * nextNoiseSample (noiseState);
+            const float r = gain * 0.95f * env * nextNoiseSample (noiseState);
+            buffer.setSample (0, n, l);
+            buffer.setSample (1, n, r);
+            sampleClock += 1.0;
+        }
+    }
+
     void fillLavClapTrain (juce::AudioBuffer<float>& buffer,
                            double& sampleClock,
                            std::uint32_t& noiseState,
@@ -555,9 +575,16 @@ namespace
         constexpr juce::int64 day = 24LL * 60 * 60 * 1000;
 
         CHECK (mkc::trial::parse ({}).startMs == 0);
-        CHECK (mkc::trial::parse ("abc").startMs == 0);
-        CHECK (mkc::trial::parse ("12").startMs == 0);
+        CHECK (! mkc::trial::parse ({}).tampered);
         CHECK (! mkc::trial::hasStarted (mkc::trial::parse ({})));
+        CHECK (! mkc::trial::isExpired (mkc::trial::parse ({}), now));
+
+        const auto garbage = mkc::trial::parse ("abc");
+        CHECK (garbage.tampered);
+        CHECK (! mkc::trial::hasStarted (garbage));
+        CHECK (mkc::trial::isExpired (garbage, now));
+        CHECK (mkc::trial::parse ("12").tampered);
+        CHECK (mkc::trial::parse ("0|0").tampered);
 
         // touch() on a not-started state must NOT mint a start.
         const auto untouched = mkc::trial::touch ({}, now);
@@ -603,6 +630,11 @@ namespace
         mkc::trial::State adopted;
         CHECK (! mkc::trial::tryAdoptStarted ({}, now, adopted));
         CHECK (adopted.startMs == 0);
+
+        // Corrupt stamp → adopt as tampered; caller must not mint.
+        mkc::trial::State adoptedCorrupt;
+        CHECK (mkc::trial::tryAdoptStarted (garbage, now, adoptedCorrupt));
+        CHECK (adoptedCorrupt.tampered);
 
         // Started prior → adopt + touch lastSeen; never mint a new start.
         CHECK (mkc::trial::tryAdoptStarted (minted, now + day, adopted));
@@ -855,6 +887,43 @@ namespace
         CHECK (std::isfinite (lufs));
         CHECK_GT (lufs, -35.0f);
         CHECK_LT (lufs, -10.0f);
+    }
+
+    void testLoudnessMeterResetClearsWindow()
+    {
+        mkc::dsp::IntegratedLoudnessMeter meter;
+        meter.prepare (kSampleRate, 2);
+
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        double phase = 0.0;
+        constexpr double phaseInc = 2.0 * kPi * 1000.0 / kSampleRate;
+        const float* ptrs[2] = { buffer.getReadPointer (0), buffer.getReadPointer (1) };
+
+        for (int block = 0; block < 80; ++block)
+        {
+            for (int n = 0; n < buffer.getNumSamples(); ++n)
+            {
+                const float x = (float) (0.2 * std::sin (phase));
+                phase += phaseInc;
+                buffer.setSample (0, n, x);
+                buffer.setSample (1, n, x);
+            }
+            meter.process (ptrs, buffer.getNumSamples());
+        }
+
+        const float before = meter.getIntegratedLufs();
+        CHECK_GT (before, -30.0f);
+
+        meter.requestReset();
+        buffer.clear();
+        meter.process (ptrs, buffer.getNumSamples());
+        CHECK_LT (meter.getIntegratedLufs(), -90.0f);
+
+        const int silenceBlocks = (int) (kSampleRate * 0.5 / kBlockSize);
+        for (int block = 0; block < silenceBlocks; ++block)
+            meter.process (ptrs, buffer.getNumSamples());
+
+        CHECK_LT (meter.getIntegratedLufs(), -90.0f);
     }
 
     void testTruePeakLimiterCeiling()
@@ -1852,6 +1921,12 @@ namespace
 
     void testAgcQuietPauseAfterDialogKeepsSection()
     {
+        // Quiet above the gate (Mosaic Pat 13:36 leftover suck) must not
+        // dump the section or climb leftover boost. Do not use HF-flat
+        // noise — that reads as applause and freezes the score. Inject
+        // speech-band flatness so the detector stays live; broadband
+        // content still scores low as voice, so scoreEnv can actually
+        // release instead of pinning.
         mkc::dsp::AgcLoop agc;
         agc.prepare (kSampleRate, 2);
         agc.setParams (defaultAgcParams());
@@ -1870,8 +1945,14 @@ namespace
 
         CHECK (agc.getDiagnostics().dialogSectionActive);
         const float grAfterSpeech = agc.getDiagnostics().levelerGrDb;
+        const float scoreAfterSpeech = agc.getDiagnostics().voiceScore;
+        CHECK_GT (scoreAfterSpeech, 0.50f);
 
         bool dumped = false;
+        bool sawApplause = false;
+        bool sawGate = false;
+        bool sawCollapsed = false;
+        float scoreAtEnd = scoreAfterSpeech;
         constexpr int pauseBlocks = (int) (kSampleRate * 3.0 / kBlockSize);
         for (int block = 0; block < pauseBlocks; ++block)
         {
@@ -1881,15 +1962,36 @@ namespace
                 buffer.setSample (0, n, x);
                 buffer.setSample (1, n, 0.95f * x);
             }
-            agc.setSpectralFlatness (0.80f);
+            agc.setSpectralFlatness (0.15f);
             processAgcBlock (agc, buffer);
-            dumped = dumped || ! agc.getDiagnostics().dialogSectionActive;
+            const auto d = agc.getDiagnostics();
+            dumped = dumped || ! d.dialogSectionActive;
+            sawApplause = sawApplause || d.applauseHoldActive;
+            sawGate = sawGate || d.gateActive;
+            sawCollapsed = sawCollapsed || d.spectrallyCollapsed;
+            scoreAtEnd = d.voiceScore;
         }
 
+        if (std::getenv ("STREAM_LEVELER_PRINT_AUDIO_METRICS") != nullptr)
+        {
+            std::cout << "Quiet pause after dialog"
+                      << " scoreAfterSpeech=" << scoreAfterSpeech
+                      << " scoreAtEnd=" << scoreAtEnd
+                      << " applause=" << sawApplause
+                      << " gate=" << sawGate
+                      << " collapsed=" << sawCollapsed
+                      << " dumped=" << dumped
+                      << " grAfter=" << grAfterSpeech
+                      << " grEnd=" << agc.getDiagnostics().levelerGrDb
+                      << '\n';
+        }
+
+        CHECK (! sawApplause);
+        CHECK (! sawGate);
+        CHECK (! sawCollapsed);
+        CHECK_LT (scoreAtEnd, scoreAfterSpeech - 0.05f);
         CHECK (! dumped);
         CHECK (agc.getDiagnostics().dialogSectionActive);
-        // Quiet above the gate used to suck up 3–4 dB of leftover boost
-        // (Mosaic Pat 13:36–13:40). Freeze should hold GR, not climb.
         CHECK_GT (agc.getDiagnostics().levelerGrDb, grAfterSpeech - 0.5f);
     }
 
@@ -2361,9 +2463,154 @@ namespace
         CHECK_GT (recoveredGrDb, leftoverGrDb + 2.0f);
     }
 
+    void testAgcMixedModeLeftoverBoostComesDownAfterClaps()
+    {
+        // Live leftover-boost failure showed up in Voice Only, but that
+        // path zeros dialogBias in the processor. The dialogBias=0 test
+        // already covers that ride; this one keeps the factory Mixed
+        // Voice Bias sit (7) so freeze still has to let cuts land.
+        // Hold latches during applause and releases during talk — do
+        // not require applauseHoldActive at the recovery CHECK.
+        mkc::dsp::AgcLoop agc;
+        agc.prepare (kSampleRate, 2);
+
+        auto params = defaultAgcParams();
+        params.targetLufs = -18.0f;
+        params.attackMs = 80.0f;
+        params.releaseMs = 250.0f;
+        params.maxBoostDb = 18.0f;
+        params.depth = 1.0f;
+        params.gateLufs = -80.0f;
+        agc.setParams (params);
+
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        double speechPhase = 0.0;
+        float leftoverGrDb = 0.0f;
+        constexpr int speechBlocks = (int) (kSampleRate * 6.0 / kBlockSize);
+        for (int block = 0; block < speechBlocks; ++block)
+        {
+            fillSpeechLike (buffer, speechPhase, dbToGain (-36.0f));
+            agc.setSpectralFlatness (0.15f);
+            leftoverGrDb = processAgcBlock (agc, buffer);
+        }
+
+        CHECK (agc.getDiagnostics().dialogSectionActive);
+        CHECK_LT (leftoverGrDb, -4.0f);
+        CHECK_GT (agc.getLastBiasDb(), 3.0f);
+
+        double clapClock = 0.0;
+        std::uint32_t noiseState = 0x7e1e7e1eu;
+        constexpr int clapBlocks = (int) (kSampleRate * 1.0 / kBlockSize);
+        for (int block = 0; block < clapBlocks; ++block)
+        {
+            fillApplauseLike (buffer, clapClock, noiseState, dbToGain (-12.0f));
+            agc.setSpectralFlatness (1.0f);
+            leftoverGrDb = processAgcBlock (agc, buffer);
+        }
+
+        CHECK (agc.getDiagnostics().applauseHoldActive);
+        CHECK_LT (leftoverGrDb, -4.0f);
+
+        float recoveredGrDb = leftoverGrDb;
+        constexpr int talkBlocks = (int) (kSampleRate * 1.0 / kBlockSize);
+        for (int block = 0; block < talkBlocks; ++block)
+        {
+            fillSpeechLike (buffer, speechPhase, dbToGain (-12.0f));
+            agc.setSpectralFlatness (0.15f);
+            recoveredGrDb = processAgcBlock (agc, buffer);
+        }
+
+        const auto afterTalk = agc.getDiagnostics();
+        if (std::getenv ("STREAM_LEVELER_PRINT_AUDIO_METRICS") != nullptr)
+        {
+            std::cout << "Mixed-mode leftover after claps"
+                      << " leftoverGrDb=" << leftoverGrDb
+                      << " recoveredGrDb=" << recoveredGrDb
+                      << " hold=" << afterTalk.applauseHoldActive
+                      << " bias=" << agc.getLastBiasDb()
+                      << " score=" << afterTalk.voiceScore
+                      << '\n';
+        }
+
+        CHECK (afterTalk.dialogSectionActive);
+        CHECK_GT (recoveredGrDb, leftoverGrDb + 2.0f);
+    }
+
+    void testAgcIsolatedClapThenTalkStillCuts()
+    {
+        // A 26 ms burst can still latch applause hold. Talk in the
+        // 2.5 s protect window has to pull leftover boost down anyway.
+        // sawHold is print-only — this test is the recovery, not the
+        // hold-latch vs protect-window distinction.
+        mkc::dsp::AgcLoop agc;
+        agc.prepare (kSampleRate, 2);
+
+        auto params = defaultAgcParams();
+        params.targetLufs = -18.0f;
+        params.attackMs = 80.0f;
+        params.releaseMs = 250.0f;
+        params.maxBoostDb = 18.0f;
+        params.depth = 1.0f;
+        params.gateLufs = -80.0f;
+        agc.setParams (params);
+
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        double speechPhase = 0.0;
+        float leftoverGrDb = 0.0f;
+        constexpr int speechBlocks = (int) (kSampleRate * 6.0 / kBlockSize);
+        for (int block = 0; block < speechBlocks; ++block)
+        {
+            fillSpeechLike (buffer, speechPhase, dbToGain (-36.0f));
+            agc.setSpectralFlatness (0.15f);
+            leftoverGrDb = processAgcBlock (agc, buffer);
+        }
+
+        CHECK (agc.getDiagnostics().dialogSectionActive);
+        CHECK_LT (leftoverGrDb, -4.0f);
+
+        double clapClock = 0.0;
+        std::uint32_t noiseState = 0x0c1a0c1au;
+        constexpr int clapBlocks = (int) (kSampleRate * 0.12 / kBlockSize);
+        bool sawHold = false;
+        for (int block = 0; block < std::max (1, clapBlocks); ++block)
+        {
+            fillIsolatedClap (buffer, clapClock, noiseState, dbToGain (-6.0f));
+            agc.setSpectralFlatness (1.0f);
+            leftoverGrDb = processAgcBlock (agc, buffer);
+            sawHold = sawHold || agc.getDiagnostics().applauseHoldActive;
+        }
+
+        CHECK_LT (leftoverGrDb, -4.0f);
+
+        float recoveredGrDb = leftoverGrDb;
+        constexpr int talkBlocks = (int) (kSampleRate * 1.0 / kBlockSize);
+        for (int block = 0; block < talkBlocks; ++block)
+        {
+            fillSpeechLike (buffer, speechPhase, dbToGain (-12.0f));
+            agc.setSpectralFlatness (0.15f);
+            recoveredGrDb = processAgcBlock (agc, buffer);
+        }
+
+        const auto afterTalk = agc.getDiagnostics();
+        if (std::getenv ("STREAM_LEVELER_PRINT_AUDIO_METRICS") != nullptr)
+        {
+            std::cout << "Isolated clap then talk"
+                      << " leftoverGrDb=" << leftoverGrDb
+                      << " recoveredGrDb=" << recoveredGrDb
+                      << " sawHold=" << sawHold
+                      << " hold=" << afterTalk.applauseHoldActive
+                      << " evidence=" << afterTalk.applauseEvidence
+                      << " score=" << afterTalk.voiceScore
+                      << '\n';
+        }
+
+        CHECK (afterTalk.dialogSectionActive);
+        CHECK_GT (recoveredGrDb, leftoverGrDb + 2.0f);
+    }
+
     void testAgcSectionDoesNotSuckUpWhileScoreFalls()
     {
-        // Mosaic Pat 13:34: scoreEnv's 800 ms release still said "voice
+        // Mosaic Pat 13:34: scoreEnv's 1.5 s release still said "voice
         // sounding" (0.88 → 0.47) while Pull sucked +4.6 → +8.0 dB into
         // the decaying phrase. Freeze boost-direction on a falling score
         // inside a latched section; don't wait for the gap threshold.
@@ -5068,6 +5315,7 @@ int main()
     testKWeightingProducesFiniteOutput();
     testKWeightingRejectsInvalidSamples();
     testLoudnessMeterSanity();
+    testLoudnessMeterResetClearsWindow();
     testTruePeakLimiterCeiling();
     testTruePeakLimiterTortureInputs();
     testTruePeakLimiterReconfiguresLookahead();
@@ -5089,6 +5337,8 @@ int main()
     testAgcNoiseFloorDoesNotCrawlUp();
     testAgcSectionGapFreezesGainRide();
     testAgcSectionGapFreezeStillAllowsCuts();
+    testAgcMixedModeLeftoverBoostComesDownAfterClaps();
+    testAgcIsolatedClapThenTalkStillCuts();
     testAgcSectionDoesNotSuckUpWhileScoreFalls();
     testAgcSpokenIntensityDropCatchesUp();
     testAgcSpokenRideNeverSlowerThanOperatorSpeed();

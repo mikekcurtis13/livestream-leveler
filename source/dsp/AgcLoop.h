@@ -68,10 +68,13 @@ class AgcLoop
     // collapsed-sf pause at the noise floor cannot take this path.
     static constexpr float kPostSpeechBandOnsetLufs = -33.0f;
     static constexpr float kAmbiguousExitSpeechFrac = 0.80f;
-    // Instant speech-band fraction that still counts as "talking" when
-    // applause has frozen the LUFS envelope. Clap trains sit well below
-    // this; dry voice sits well above. Used so leftover boost can come
-    // down on show-level speech without letting applause drag the ride.
+    // Instant (per-sample) speech-band fraction that still counts as
+    // "talking" when applause has frozen the LUFS envelope. These are
+    // raw frame ratios, not the smoothed speechFrac / centerDominance
+    // envelopes — kVoiceLikeMinCenter is a duty cycle on envMs, not
+    // the 0.85/0.95 centerDom gate. Clap trains sit well below this;
+    // dry voice sits well above. Used so leftover boost can come down
+    // on show-level speech without letting applause drag the ride.
     static constexpr float kVoiceLikeSpeechFrac = 0.85f;
     static constexpr float kVoiceLikeMinCenter = 0.70f;
     // Instant applauseTarget below this is "not a clap" — same floor as
@@ -617,6 +620,10 @@ public:
             {
                 const auto dialogScoreFrame = updateDialogScoreState();
 
+                // applauseCandidateActive below is this sample's — score
+                // state just ran. updateDetectorFrame already used last
+                // sample's flag for freezeAgcLoudness. Do not hoist the
+                // two voiceLikeRise sites into one helper.
                 const bool voiceLikeRise =
                     detectorFrame.msInst > envMsBefore
                     && detectorFrame.instSpeechFrac >= kVoiceLikeSpeechFrac
@@ -905,7 +912,7 @@ private:
     {
         // Capture falling-score before this sample's bookkeeping overwrites
         // the previous envelope. Instant-attack scoreEnv only falls on the
-        // 800 ms release — that's phrase decay, not a held prayer word.
+        // 1.5 s release — that's phrase decay, not a held prayer word.
         const bool scoreFalling = scoreEnv < scoreEnvPrev;
         scoreEnvPrev = scoreEnv;
 
@@ -1824,6 +1831,9 @@ private:
           * std::clamp ((hiFracInst - 0.22f) / 0.12f, 0.0f, 1.0f)
           * std::clamp ((extFlatness - 0.20f) / 0.30f, 0.0f, 1.0f);
         const bool freezeAgcLoudness = applauseCandidateActive && dialogSectionActive;
+        // Same four predicates as the later process() copy. This site
+        // still has last sample's applause flag — score state has not
+        // run yet this sample. Do not share a helper with that site.
         const bool voiceLikeRise = (msInst > envMs)
                                 && (instSpeechFrac >= kVoiceLikeSpeechFrac)
                                 && (instApplause < kVoiceLikeMaxApplause)

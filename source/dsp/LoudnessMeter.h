@@ -160,16 +160,7 @@ public:
             return;
 
         if (resetRequested.exchange (false, std::memory_order_relaxed))
-        {
-            clearHistogram();
-            integratedLufs.store (-100.0f, std::memory_order_relaxed);
-            elapsedSeconds.store (0, std::memory_order_relaxed);
-            samplesSinceReset = 0;
-            hopCounter        = 0;
-            // The 400 ms analysis window deliberately survives a reset —
-            // the first post-reset block then measures real program
-            // instead of a half-empty window biased quiet.
-        }
+            serviceReset();
 
         const int windowSamples = (int) window.size();
         for (int n = 0; n < numSamples; ++n)
@@ -211,13 +202,7 @@ public:
             return;
 
         if (resetRequested.exchange (false, std::memory_order_relaxed))
-        {
-            clearHistogram();
-            integratedLufs.store (-100.0f, std::memory_order_relaxed);
-            elapsedSeconds.store (0, std::memory_order_relaxed);
-            samplesSinceReset = 0;
-            hopCounter        = 0;
-        }
+            serviceReset();
 
         const int windowSamples = (int) window.size();
         for (int n = 0; n < numSamples; ++n)
@@ -262,6 +247,20 @@ public:
 
 private:
     static constexpr int kNumBins = 701;   // −70.0 .. 0.0 LUFS in 0.1 LU steps
+
+    void serviceReset() noexcept
+    {
+        clearHistogram();
+        integratedLufs.store (-100.0f, std::memory_order_relaxed);
+        elapsedSeconds.store (0, std::memory_order_relaxed);
+        samplesSinceReset = 0;
+        hopCounter        = 0;
+        samplesSeen       = 0;
+        writeIdx          = 0;
+        sumSq             = 0.0;
+        std::fill (window.begin(), window.end(), 0.0f);
+        kw.reset();   // process() path; processPreWeighted uses the caller's filter
+    }
 
     void clearHistogram() noexcept
     {
