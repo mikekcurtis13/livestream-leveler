@@ -1224,32 +1224,33 @@ void LivestreamLevelerProcessor::prepareToPlay (double sampleRate, int blockSize
 {
     constexpr int kMinProcessingBlockSize = 64;
     const int safeBlockSize = std::max (kMinProcessingBlockSize, blockSize);
+    const int nch = juce::jlimit (1, 2, getMainBusNumInputChannels());
 
-    leveler.prepare (sampleRate, 2);
+    leveler.prepare (sampleRate, nch);
     flatness.prepare (sampleRate);
-    vari   .prepare (sampleRate, 2);
-    variSat.prepare (sampleRate, 2);
-    limiter.prepare (sampleRate, 2, safeBlockSize);
+    vari   .prepare (sampleRate, nch);
+    variSat.prepare (sampleRate, nch);
+    limiter.prepare (sampleRate, nch, safeBlockSize);
 
     // Reset detector so a fresh playback session doesn't open with a
     // stale "quiet" baseline triggering a surge on first block.
     variCompLfState1     = 0.0f;
     variCompLfState2     = 0.0f;
     variCompLfBaselineDb = -50.0f;
-    momentaryMeter     .prepare (sampleRate, 2, 0.4);
-    shortTermMeter     .prepare (sampleRate, 2, 3.0);
-    inputShortTermMeter.prepare (sampleRate, 2, 3.0);
-    integratedMeter    .prepare (sampleRate, 2);
-    outputKw.prepare (sampleRate, 2);
+    momentaryMeter     .prepare (sampleRate, nch, 0.4);
+    shortTermMeter     .prepare (sampleRate, nch, 3.0);
+    inputShortTermMeter.prepare (sampleRate, nch, 3.0);
+    integratedMeter    .prepare (sampleRate, nch);
+    outputKw.prepare (sampleRate, nch);
     outputKw.reset();
     meterMsScratch.assign ((size_t) safeBlockSize, 0.0f);
     heldPeakDb = -100.0f;
 
     dryDelayLength = std::max (1, limiter.getLatencySamples());
-    dryDelayBuf.setSize (2, dryDelayLength);
+    dryDelayBuf.setSize (nch, dryDelayLength);
     dryDelayBuf.clear();
     dryDelayPos = 0;
-    dryScratch.setSize (2, safeBlockSize);
+    dryScratch.setSize (nch, safeBlockSize);
     dryScratch.clear();
     bypassRamp = 0.0f;   // start in dry/passthrough until the chain settles
 
@@ -1286,8 +1287,13 @@ void LivestreamLevelerProcessor::releaseResources()
 
 bool LivestreamLevelerProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
-    return layouts.getMainInputChannelSet()  == juce::AudioChannelSet::stereo()
-        && layouts.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
+    const auto in  = layouts.getMainInputChannelSet();
+    const auto out = layouts.getMainOutputChannelSet();
+    if (in != out)
+        return false;
+
+    return in == juce::AudioChannelSet::mono()
+        || in == juce::AudioChannelSet::stereo();
 }
 
 void LivestreamLevelerProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
@@ -1306,10 +1312,13 @@ void LivestreamLevelerProcessor::processBlock (juce::AudioBuffer<float>& buffer,
 void LivestreamLevelerProcessor::captureDryDelay (const juce::AudioBuffer<float>& buffer, int numSamples)
 {
     jassert (dryScratch.getNumSamples() >= numSamples);
+    const int nch = juce::jmin (buffer.getNumChannels(),
+                                dryDelayBuf.getNumChannels(),
+                                dryScratch.getNumChannels());
 
     for (int n = 0; n < numSamples; ++n)
     {
-        for (int ch = 0; ch < 2; ++ch)
+        for (int ch = 0; ch < nch; ++ch)
         {
             float* line = dryDelayBuf.getWritePointer (ch);
             const float in = buffer.getReadPointer (ch)[n];
@@ -1332,35 +1341,39 @@ void LivestreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buff
     // delay, meters, or detector filters can store unsafe state.
     sanitizeUnsafeSamples (buffer, numSamples);
 
-    if (buffer.getNumChannels() < 2)
+    const int nch = juce::jmin (buffer.getNumChannels(), dryScratch.getNumChannels());
+    if (nch < 1)
         return;
 
     const int maxChunkSamples = dryScratch.getNumSamples();
     if (maxChunkSamples <= 0)
         return;
 
-    float* channels[2] = { buffer.getWritePointer (0), buffer.getWritePointer (1) };
+    float* channels[2] {};
+    for (int ch = 0; ch < nch; ++ch)
+        channels[ch] = buffer.getWritePointer (ch);
 
     if (numSamples > maxChunkSamples)
     {
         for (int offset = 0; offset < numSamples; offset += maxChunkSamples)
         {
             const int todo = std::min (maxChunkSamples, numSamples - offset);
-            juce::AudioBuffer<float> chunk (channels, 2, offset, todo);
+            juce::AudioBuffer<float> chunk (channels, nch, offset, todo);
             processInternalChunk (chunk, isBypassed);
         }
 
         return;
     }
 
-    juce::AudioBuffer<float> stereo (channels, 2, numSamples);
-    processInternalChunk (stereo, isBypassed);
+    juce::AudioBuffer<float> view (channels, nch, numSamples);
+    processInternalChunk (view, isBypassed);
 }
 
 void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>& buffer, bool isBypassed)
 {
     const int numSamples = buffer.getNumSamples();
-    if (numSamples == 0 || buffer.getNumChannels() < 2)
+    const int nch = buffer.getNumChannels();
+    if (numSamples == 0 || nch < 1)
         return;
 
     // Reasons to revert to passthrough:
@@ -1395,7 +1408,7 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
 
         captureDryDelay (buffer, numSamples);
 
-        for (int ch = 0; ch < 2; ++ch)
+        for (int ch = 0; ch < nch; ++ch)
             std::memcpy (buffer.getWritePointer (ch),
                          dryScratch.getReadPointer (ch),
                          sizeof (float) * (size_t) numSamples);
@@ -1502,7 +1515,10 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     // TRGT during a medium chorus; a bigger bridge a couple dB over is
     // correct — the AGC contains it and lifts what needs it.
     {
-        const float* inMet[2] = { buffer.getReadPointer (0), buffer.getReadPointer (1) };
+        const float* inMet[2] {
+            buffer.getReadPointer (0),
+            nch > 1 ? buffer.getReadPointer (1) : nullptr
+        };
         inputShortTermMeter.process (inMet, numSamples);
     }
 
@@ -1568,7 +1584,10 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     tpl.lookaheadMs = 1.0f;
     limiter.setParams (tpl);
 
-    float* io[2] = { buffer.getWritePointer (0), buffer.getWritePointer (1) };
+    float* io[2] {};
+    io[0] = buffer.getWritePointer (0);
+    if (nch > 1)
+        io[1] = buffer.getWritePointer (1);
 
     // Long-term loudness AGC drives toward the LUFS target. Dialog Bias inside
     // the AGC lowers the effective target on high-crest content (voice) so the
@@ -1577,7 +1596,7 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     // contrast of the same pre-gain input, so neither a sustained tonal
     // instrument (flute) nor an onset-rich one (fingerpicked guitar, piano)
     // reads as voice.
-    flatness.process (io, numSamples);
+    flatness.process (io, numSamples, nch);
     leveler.setSpectralFlatness (flatness.getFlatness(), flatness.getContrast());
     const float lvlGr = leveler.process (io, numSamples);
     levelerGrDb.store (lvlGr, std::memory_order_relaxed);
@@ -1630,10 +1649,11 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
 
     float lfPeakLin     = 0.0f;
     float widebandPeakLin = 0.0f;
+    const float* left  = buffer.getReadPointer (0);
+    const float* right = nch > 1 ? buffer.getReadPointer (1) : left;
     for (int n = 0; n < numSamples; ++n)
     {
-        const float mid = 0.5f * (buffer.getReadPointer (0)[n]
-                                + buffer.getReadPointer (1)[n]);
+        const float mid = 0.5f * (left[n] + right[n]);
         const float midAbs = std::abs (mid);
         if (midAbs > widebandPeakLin) widebandPeakLin = midAbs;
 
@@ -1743,7 +1763,7 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
             // per-sample mix. Fully active (wet==1) leaves the wet buffer as-is;
             // fully bypassed (wet==0) collapses to the latency-matched dry copy.
             if (juce::exactlyEqual (wetTarget, 0.0f))
-                for (int ch = 0; ch < 2; ++ch)
+                for (int ch = 0; ch < nch; ++ch)
                     buffer.copyFrom (ch, 0, dryScratch, ch, 0, numSamples);
         }
         else
@@ -1757,7 +1777,7 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
 
                 const float w = bypassRamp;
                 const float d = 1.0f - w;
-                for (int ch = 0; ch < 2; ++ch)
+                for (int ch = 0; ch < nch; ++ch)
                 {
                     const float wet = buffer.getReadPointer (ch)[n];
                     const float dry = dryScratch.getReadPointer (ch)[n];
@@ -1773,7 +1793,7 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
 
     // Post-everything peak (sample peak — close enough for display).
     float peak = 0.0f;
-    for (int ch = 0; ch < 2; ++ch)
+    for (int ch = 0; ch < nch; ++ch)
     {
         const float* p = buffer.getReadPointer (ch);
         for (int n = 0; n < numSamples; ++n)
@@ -1797,15 +1817,22 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     // here and hand each meter the per-sample mean-square — three identical
     // filter passes collapse to one. Scratch is sized to the max block in
     // prepareToPlay; clamp defensively in case a host exceeds it.
-    const float* metIn[2] = { buffer.getReadPointer (0), buffer.getReadPointer (1) };
+    const float* metIn[2] {
+        buffer.getReadPointer (0),
+        nch > 1 ? buffer.getReadPointer (1) : nullptr
+    };
     if ((int) meterMsScratch.size() >= numSamples)
     {
         float* ms = meterMsScratch.data();
         for (int n = 0; n < numSamples; ++n)
         {
-            const float k0 = outputKw.processSample (0, metIn[0][n]);
-            const float k1 = outputKw.processSample (1, metIn[1][n]);
-            ms[n] = k0 * k0 + k1 * k1;
+            float acc = 0.0f;
+            for (int ch = 0; ch < nch; ++ch)
+            {
+                const float k = outputKw.processSample (ch, metIn[ch][n]);
+                acc += k * k;
+            }
+            ms[n] = acc;
         }
         momentaryMeter.processPreWeighted (ms, numSamples);
         shortTermMeter.processPreWeighted (ms, numSamples);

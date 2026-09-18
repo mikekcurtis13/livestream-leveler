@@ -157,8 +157,8 @@ namespace
         {
             const float x = gain * (float) std::sin (phase);
             phase += phaseInc;
-            buffer.setSample (0, n, x);
-            buffer.setSample (1, n, x);
+            for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+                buffer.setSample (ch, n, x);
         }
     }
 
@@ -4023,6 +4023,60 @@ namespace
         }
     }
 
+    void testProcessorAcceptsMonoLayout()
+    {
+        auto makeLayout = [] (const juce::AudioChannelSet& set)
+        {
+            juce::AudioProcessor::BusesLayout layout;
+            layout.inputBuses.add (set);
+            layout.outputBuses.add (set);
+            return layout;
+        };
+
+        LivestreamLevelerProcessor processor;
+        const auto mono = makeLayout (juce::AudioChannelSet::mono());
+        const auto stereo = makeLayout (juce::AudioChannelSet::stereo());
+
+        juce::AudioProcessor::BusesLayout mismatch;
+        mismatch.inputBuses.add (juce::AudioChannelSet::mono());
+        mismatch.outputBuses.add (juce::AudioChannelSet::stereo());
+
+        CHECK (processor.isBusesLayoutSupported (mono));
+        CHECK (processor.isBusesLayoutSupported (stereo));
+        CHECK (! processor.isBusesLayoutSupported (mismatch));
+        CHECK (processor.setBusesLayout (mono));
+        CHECK (processor.getMainBusNumInputChannels() == 1);
+        CHECK (processor.getMainBusNumOutputChannels() == 1);
+
+        processor.setLicensedForTest (true);
+        processor.setRateAndBufferSizeDetails (kSampleRate, 128);
+        processor.prepareToPlay (kSampleRate, 128);
+
+        juce::MidiBuffer midi;
+        double phase = 0.0;
+        juce::AudioBuffer<float> buffer (1, 128);
+        for (int i = 0; i < 24; ++i)
+        {
+            fillSine (buffer, phase, 997.0, 0.25f);
+            processor.processBlock (buffer, midi);
+            CHECK (allSamplesFinite (buffer));
+        }
+
+        CHECK_LE (maxAbsSample (buffer), 64.0f);
+        CHECK_GT (processor.getOutputPeakDb(), -80.0f);
+        CHECK (std::isfinite (processor.getLevelerGrDb()));
+        CHECK (std::isfinite (processor.getLimiterGrDb()));
+
+        buffer.setSample (0, 0, std::numeric_limits<float>::quiet_NaN());
+        if (buffer.getNumSamples() > 3)
+            buffer.setSample (0, 3, std::numeric_limits<float>::infinity());
+        processor.processBlock (buffer, midi);
+        CHECK (allSamplesFinite (buffer));
+
+        processor.processBlockBypassed (buffer, midi);
+        CHECK (allSamplesFinite (buffer));
+    }
+
     void testProcessorGeneratedShowTorture()
     {
         LivestreamLevelerProcessor processor;
@@ -5361,6 +5415,7 @@ int main()
     testDspPrepareHandlesHostileHostInputs();
     testDspHandlesVariableBlockSizes();
     testProcessorHandlesHostileBlocks();
+    testProcessorAcceptsMonoLayout();
     testProcessorGeneratedShowTorture();
     testProcessorActivationAfterDemoExpiryResetsChain();
     testProcessorHandlesHostilePrepareBlockSizes();
