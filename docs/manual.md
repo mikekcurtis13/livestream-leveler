@@ -244,7 +244,7 @@ Values are plain floats (int accepted inbound) in real units, not normalized.
 | | |
 |---|---|
 | Formats | macOS: AU, VST3, Standalone · Windows: VST3, Standalone |
-| Channel configs | Stereo in / stereo out |
+| Channel configs | Mono or stereo in / matching out |
 | Sample rates | 44.1 – 192 kHz (runs at the host rate) |
 | Internal processing | 32-bit float |
 | Loudness measurement | ITU-R BS.1770-4 (K-weighted): short-term, gated integrated |

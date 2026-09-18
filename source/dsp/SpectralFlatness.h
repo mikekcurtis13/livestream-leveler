@@ -118,18 +118,21 @@ public:
         primed   = false;
     }
 
-    // Push a block of the detector input (stereo, pre-gain — the same samples
-    // AgcLoop's detector reads). Updates the smoothed flatness whenever a hop
-    // completes; returns the current smoothed value.
-    float process (const float* const* io, int numSamples) noexcept
+    // Push a block of the detector input (pre-gain — the same samples
+    // AgcLoop's detector reads). Mono sums as itself; stereo sums L+R.
+    // Updates the smoothed flatness whenever a hop completes; returns
+    // the current smoothed value.
+    float process (const float* const* io, int numSamples, int numChannels = 2) noexcept
     {
-        if (numSamples <= 0 || ! hasValidAudioPointers (io, 2))
+        const int nch = std::clamp (numChannels, 1, 2);
+        if (numSamples <= 0 || ! hasValidAudioPointers (io, nch))
             return flatness;
 
         for (int n = 0; n < numSamples; ++n)
         {
-            fifo[(size_t) fifoPos] = 0.5f * (sanitizeDetectorSample (io[0][n])
-                                           + sanitizeDetectorSample (io[1][n]));
+            const float l = sanitizeDetectorSample (io[0][n]);
+            const float r = (nch > 1) ? sanitizeDetectorSample (io[1][n]) : l;
+            fifo[(size_t) fifoPos] = 0.5f * (l + r);
             fifoPos = (fifoPos + 1) % fftSize;
             if (++hopCount >= fftSize / 2)
             {
