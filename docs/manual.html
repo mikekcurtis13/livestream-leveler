@@ -595,7 +595,7 @@
 <p>The standalone app is the lowest-variable live path — no DAW between the interface and the leveler.</p>
 
 <ul>
-  <li><strong>First launch: input is muted</strong> to prevent accidental speaker feedback. Open <strong>Options → Audio/MIDI Settings</strong>, select the show interface, confirm the intended input/output channels, then click <strong>Unmute Input</strong> when routing is safe.</li>
+  <li><strong>First launch: input is muted</strong> to prevent accidental speaker feedback. Open <strong>Options → Audio/MIDI Settings</strong>, select the show interface, confirm the intended input/output channels, then click <strong>Unmute Input</strong> when routing is safe. The dialog lists input first. It starts in stereo pairs; check <strong>Mono</strong> to pick one input channel and one output channel.</li>
   <li><strong>Your device selection is pinned.</strong> The stock behavior of most audio apps is to silently fall back to the system default device when an interface re-enumerates or a virtual driver appears — which on a live stream means the leveler quietly ends up on the built-in mic. The standalone app refuses to do that: it holds the device you chose, and changing devices in the Audio/MIDI Settings dialog is the only thing that changes the pin.</li>
   <li><strong>If the pinned device disappears</strong> (USB unplugged, interface power-cycled), the app goes silent and shows a red device-removed cover instead of following the OS fallback. Plug the device back in and it re-acquires it and resumes automatically.</li>
   <li>Device-lock events are logged to <code>~/Library/Logs/Livestream Leveler/io-lock.log</code> (macOS) so a field incident can be diagnosed after the fact.</li>

@@ -211,7 +211,7 @@ License files live at `~/Library/Application Support/StreamLeveler/` on macOS an
 
 The standalone app is the lowest-variable live path — no DAW between the interface and the leveler.
 
-- **First launch: input is muted** to prevent accidental speaker feedback. Open **Options → Audio/MIDI Settings**, select the show interface, confirm the intended input/output channels, then click **Unmute Input** when routing is safe.
+- **First launch: input is muted** to prevent accidental speaker feedback. Open **Options → Audio/MIDI Settings**, select the show interface, confirm the intended input/output channels, then click **Unmute Input** when routing is safe. The dialog lists input first. It starts in stereo pairs; check **Mono** to pick one input channel and one output channel.
 - **Your device selection is pinned.** The stock behavior of most audio apps is to silently fall back to the system default device when an interface re-enumerates or a virtual driver appears — which on a live stream means the leveler quietly ends up on the built-in mic. The standalone app refuses to do that: it holds the device you chose, and changing devices in the Audio/MIDI Settings dialog is the only thing that changes the pin.
 - **If the pinned device disappears** (USB unplugged, interface power-cycled), the app goes silent and shows a red device-removed cover instead of following the OS fallback. Plug the device back in and it re-acquires it and resumes automatically.
 - Device-lock events are logged to `~/Library/Logs/Livestream Leveler/io-lock.log` (macOS) so a field incident can be diagnosed after the fact.
