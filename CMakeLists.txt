@@ -22,6 +22,81 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(JUCE)
 
+# Point Options → Audio/MIDI Settings at our Mono-aware panel (inputs
+# first; one in / one out when Mono is on). Idempotent across reconfigure
+# and undoes a previous unpair-all patch of the stock selector.
+set(_sl_standalone_h
+    "${juce_SOURCE_DIR}/modules/juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h")
+set(_sl_patch_py "${CMAKE_CURRENT_BINARY_DIR}/patch_standalone_audio_settings.py")
+file(WRITE "${_sl_patch_py}" [=[
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text(encoding="utf-8")
+
+text = text.replace(
+    "(pluginHolder.processor.get() != nullptr && pluginHolder.processor->producesMidi()),\n                              false, false),",
+    "(pluginHolder.processor.get() != nullptr && pluginHolder.processor->producesMidi()),\n                              true, false),",
+)
+
+if "launchStandaloneAudioSettings" not in text:
+    needle = "namespace juce\n{"
+    idx = text.find(needle)
+    if idx < 0:
+        raise SystemExit("standalone header: namespace juce not found")
+    fwd = (
+        "namespace juce { class StandalonePluginHolder; }\n"
+        "namespace mkc { void launchStandaloneAudioSettings (juce::StandalonePluginHolder&); }\n\n"
+    )
+    text = text[:idx] + fwd + text[idx:]
+
+if "mkc::launchStandaloneAudioSettings" not in text:
+    start = text.find("    void showAudioSettingsDialog()")
+    if start < 0:
+        raise SystemExit("standalone header: showAudioSettingsDialog not found")
+    brace = text.find("{", start)
+    depth = 0
+    end = None
+    for i, ch in enumerate(text[brace:], brace):
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                end = i + 1
+                break
+    if end is None:
+        raise SystemExit("standalone header: unmatched braces in showAudioSettingsDialog")
+    replacement = (
+        "    void showAudioSettingsDialog()\n"
+        "    {\n"
+        "        mkc::launchStandaloneAudioSettings (*this);\n"
+        "    }"
+    )
+    text = text[:start] + replacement + text[end:]
+
+path.write_text(text, encoding="utf-8")
+print("Standalone Audio Settings: Mono checkbox + input-first layout")
+]=])
+find_program(_sl_python NAMES python3 python)
+if(EXISTS "${_sl_standalone_h}" AND NOT _sl_python)
+    message(FATAL_ERROR "python3 is required to patch standalone Audio Settings")
+endif()
+if(EXISTS "${_sl_standalone_h}" AND _sl_python)
+    execute_process(
+        COMMAND "${_sl_python}" "${_sl_patch_py}" "${_sl_standalone_h}"
+        RESULT_VARIABLE _sl_patch_rv
+        OUTPUT_VARIABLE _sl_patch_out
+        ERROR_VARIABLE _sl_patch_err
+    )
+    if(NOT _sl_patch_rv EQUAL 0)
+        message(FATAL_ERROR "Failed to patch standalone Audio Settings:\n${_sl_patch_err}")
+    endif()
+    string(STRIP "${_sl_patch_out}" _sl_patch_out)
+    message(STATUS "${_sl_patch_out}")
+endif()
+
 # AU is macOS-only; drop it on other platforms so cross-platform builds don't trip.
 if(APPLE)
     set(STREAM_LEVELER_FORMATS VST3 AU Standalone)
@@ -85,6 +160,7 @@ target_sources(StreamLeveler PRIVATE
     source/PluginEditor.cpp
     source/BetaOverlay.cpp
     source/OscBridge.cpp
+    source/StandaloneAudioSettings.cpp
 )
 
 juce_add_binary_data(StreamLevelerAssets SOURCES

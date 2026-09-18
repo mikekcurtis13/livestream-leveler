@@ -157,6 +157,9 @@ private:
         if (dynamic_cast<juce::AudioDeviceSelectorComponent*> (c) != nullptr)
             return true;
 
+        if (c->getComponentID() == "livestream-leveler-audio-settings")
+            return true;
+
         for (auto* child : c->getChildren())
             if (componentContainsAudioSelector (child))
                 return true;
