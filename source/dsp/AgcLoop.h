@@ -1910,13 +1910,32 @@ private:
         // 2–8 Hz syllabic rates. We square, average over ~250 ms, sqrt,
         // and normalize by the DC reference: a proper RMS modulation
         // index. Voice scores ~0.3–0.5; sustained music ~0.05–0.12.
-        envFast    = smoothToward (envFast, envFastCoef, detMonoAbs);
-        modSlowEnv = smoothToward (modSlowEnv, modSlowCoef, envFast);
-        const float ac = envFast - modSlowEnv;
-        modVarAvg = smoothToward (modVarAvg, modVarCoef, ac * ac);
-        const float modRms   = std::sqrt (std::max (modVarAvg, 0.0f));
-        const float modIndex = modRms / std::max (modSlowEnv, 1.0e-9f);
-        modAvg = smoothToward (modAvg, modAvgCoef, modIndex);
+        envFast = smoothToward (envFast, envFastCoef, detMonoAbs);
+        // Modulation index is AC/DC of this envelope. The variance EMA
+        // decays as a square root and the DC reference decays linearly, so
+        // once a pause collapses the reference the ratio runs away — tens,
+        // then thousands — and the 300 ms average remembers that for
+        // seconds after the program returns. Every consumer saturates by
+        // ~0.45 (voice ~0.3–0.5, music ~0.05–0.12); anything above 1 is
+        // the denominator, not syllabic depth. Freeze the cascade while
+        // the gate or a spectral collapse already says "this isn't
+        // program," and never let one sample pull the average past 1.
+        // envFast itself keeps moving so the gap-depth window still sees
+        // the valley.
+        const bool modMeasure = ! gated && ! spectrallyCollapsed;
+        if (modMeasure)
+        {
+            modSlowEnv = smoothToward (modSlowEnv, modSlowCoef, envFast);
+            const float ac = envFast - modSlowEnv;
+            modVarAvg = smoothToward (modVarAvg, modVarCoef, ac * ac);
+            constexpr float kModRefFloor = 1.0e-5f;
+            if (modSlowEnv >= kModRefFloor)
+            {
+                const float modRms = std::sqrt (std::max (modVarAvg, 0.0f));
+                const float modIndex = std::min (modRms / modSlowEnv, 1.0f);
+                modAvg = smoothToward (modAvg, modAvgCoef, modIndex);
+            }
+        }
 
         // Gap depth (v1.0.4): trailing 1.5 s valley/peak of envFast on a
         // ~1 ms grid. Speech articulation leaves near-silent inter-syllable
