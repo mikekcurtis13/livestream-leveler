@@ -42,6 +42,9 @@ public:
         os->initProcessing ((size_t) std::max (1, maxBlockSize));
         os->reset();
 
+        // Detector-only, but keep maximum quality: the standard FIR saves
+        // just 13 samples of latency at 48 k and under-reads ISP by ~0.13 dB
+        // against a maximum-quality meter, which eats half the post margin.
         postOs = std::make_unique<juce::dsp::Oversampling<float>>(
                      (size_t) nch,
                      2u,
@@ -54,6 +57,7 @@ public:
         postScratch.clear();
 
         osFactor = 4;
+        configurePostStage();
         configureLookaheadState();
         resetStartupSafety();
         updateReleaseCoef();
@@ -75,6 +79,7 @@ public:
         smoothSum1 = smoothSum2 = (double) smoothLen;
         smoothPos1 = smoothPos2 = 0;
         envelope = 1.0f;
+        resetPostStageState();
         resetStartupSafety();
     }
 
@@ -224,7 +229,7 @@ public:
                                         : 0.0f;
 
         os->processSamplesDown (bbBlock);
-        const float postGain = applyPostDownsampleSafetyTrim (work);
+        const float postGain = applyPostDownsampleStage (work);
         if (postGain < 1.0f)
         {
             const float grDb = -20.0f * std::log10 (std::max (postGain, 1.0e-6f));
@@ -296,24 +301,41 @@ private:
         return minGain;   // deepest trim in the block, for the GR meter
     }
 
-    float applyPostDownsampleSafetyTrim (juce::AudioBuffer<float>& buffer) noexcept
+    // Second brickwall at the project rate. The main loop bounds every
+    // OVERSAMPLED sample to the ceiling, but the decimation FIR that
+    // follows is a linear-phase lowpass, and a lowpass can overshoot a
+    // bounded input by up to its L1 norm (Gibbs) wherever the gain
+    // envelope moves fast — measured up to +1.3 dB over the ceiling on a
+    // hot band entrance, i.e. above 0 dBFS at a −1 dBTP setting.
+    //
+    // The previous version measured the re-upsampled ISP of the block and
+    // applied one gain to the whole block. postOs is a stateful FIR with
+    // ~40 samples of group delay, so at 32/64/128-sample buffers most of
+    // what it measured belonged to the PREVIOUS block, and the trim landed
+    // on the wrong samples. This stage delays the audio by that group
+    // delay (calibrated by impulse in configurePostStage — the identity
+    // tap of a half-band cascade lands exactly at the latency) plus a short
+    // lookahead, then runs the same running-min → two-boxcar → release
+    // structure as the main loop, per sample, at the base rate. Same
+    // guarantee argument: with W = 2S + 2 and audio delay
+    // D = ceil(Lu/4) + 2S − 1, every requirement within ±½ sample of the
+    // delayed sample sits inside the intersection of the averaged
+    // windows, so ctrl ≤ that requirement and full depth lands on the
+    // peak. Block size no longer enters.
+    //
+    // NOTE: gating the upsample on a sub-ceiling block peak was tried for
+    // a ~36% limiter speedup and rejected — postOs is stateful, so a gap
+    // in its history makes the next loud block reconstruct through a
+    // filter transient. The pass stays exact and unconditional.
+    float applyPostDownsampleStage (juce::AudioBuffer<float>& buffer) noexcept
     {
-        if (postOs == nullptr || postScratch.getNumChannels() != nch)
+        if (postOs == nullptr || postScratch.getNumChannels() != nch
+            || postDelay.getNumChannels() != nch || postReqBuffer.empty())
             return 1.0f;
 
         const int n = buffer.getNumSamples();
         if (n <= 0 || postScratch.getNumSamples() < n)
             return 1.0f;
-
-        // NOTE: gating this verification pass on a sub-ceiling block peak
-        // was tried (skip the upsample when basePeak < ceiling−6 dB) for a
-        // ~36% limiter speedup. Rejected: postOs is a stateful FIR, so
-        // skipping leaves a gap in its history and the next loud block
-        // reconstructs through a filter transient that reports a spurious
-        // peak — a small needless over-trim (≤0.2 dB, ceiling never
-        // breached, but measurable on ~1.7% of TMM). Resetting postOs on
-        // skip trades one boundary transient for another. The pass is the
-        // brickwall's last safety net; it stays exact and unconditional.
 
         for (int ch = 0; ch < nch; ++ch)
             postScratch.copyFrom (ch, 0, buffer, ch, 0, n);
@@ -321,26 +343,165 @@ private:
         juce::dsp::AudioBlock<float> scratchBlock (postScratch);
         auto activeBlock = scratchBlock.getSubBlock (0, (size_t) n);
         auto osBlock = postOs->processSamplesUp (activeBlock);
-
-        float peak = 0.0f;
         const int osN = (int) osBlock.getNumSamples();
-        for (int i = 0; i < osN; ++i)
-            for (int ch = 0; ch < nch; ++ch)
-                peak = std::max (peak, std::abs (osBlock.getSample (ch, i)));
 
-        // External true-peak meters can still see a little reconstruction
-        // energy after the main oversampled limiter has downsampled back to
-        // the project rate. Keep this final measurement trim conservative so
-        // rendered files land below the requested ceiling.
+        // Small margin for the residual this stage's own (slow) gain motion
+        // can add on re-reconstruction; the main loop already carries 0.1.
         constexpr float kPostSafetyMarginDb = 0.25f;
         const float ceiling = std::exp (0.11512925465f
                                         * (params.ceilingDb - kPostSafetyMarginDb));
-        if (peak <= ceiling)
-            return 1.0f;
+        float minEnv = 1.0f;
 
-        const float gain = ceiling / std::max (peak, 1.0e-12f);
-        buffer.applyGain (gain);
-        return gain;
+        for (int i = 0; i < n; ++i)
+        {
+            // Requirement for base index i: the four OS points that
+            // reconstruct around it (identity tap + three interpolants).
+            float peak = 0.0f;
+            const int osBase = i * osFactor;
+            for (int k = 0; k < osFactor; ++k)
+            {
+                const int idx = osBase + k;
+                if (idx >= osN) break;
+                for (int ch = 0; ch < nch; ++ch)
+                    peak = std::max (peak, std::abs (osBlock.getSample (ch, idx)));
+            }
+            const float reqGain = (peak > ceiling) ? (ceiling / peak) : 1.0f;
+
+            // Running min over the lookahead window (same expiry scheme as
+            // the main loop).
+            const int writePos = postReqWritePos;
+            postReqBuffer[(size_t) writePos] = reqGain;
+            if (reqGain <= postMinReq)
+            {
+                postMinReq = reqGain;
+                postMinReqPos = writePos;
+            }
+            else if (writePos == postMinReqPos)
+            {
+                postMinReq = 1.0f;
+                postMinReqPos = 0;
+                for (int pos = 0; pos < (int) postReqBuffer.size(); ++pos)
+                {
+                    const float g = postReqBuffer[(size_t) pos];
+                    if (g < postMinReq)
+                    {
+                        postMinReq = g;
+                        postMinReqPos = pos;
+                    }
+                }
+            }
+            if (++postReqWritePos >= (int) postReqBuffer.size()) postReqWritePos = 0;
+
+            // Two cascaded boxcars → continuous-slope control.
+            postSum1 += (double) postMinReq - (double) postSmooth1[(size_t) postPos1];
+            postSmooth1[(size_t) postPos1] = postMinReq;
+            if (++postPos1 >= postSmoothLen)
+            {
+                postPos1 = 0;
+                postSum1 = 0.0;
+                for (int k = 0; k < postSmoothLen; ++k) postSum1 += (double) postSmooth1[(size_t) k];
+            }
+            const float stage1 = (float) (postSum1 / (double) postSmoothLen);
+
+            postSum2 += (double) stage1 - (double) postSmooth2[(size_t) postPos2];
+            postSmooth2[(size_t) postPos2] = stage1;
+            if (++postPos2 >= postSmoothLen)
+            {
+                postPos2 = 0;
+                postSum2 = 0.0;
+                for (int k = 0; k < postSmoothLen; ++k) postSum2 += (double) postSmooth2[(size_t) k];
+            }
+            const float ctrl = std::min (1.0f, (float) (postSum2 / (double) postSmoothLen));
+
+            if (ctrl < postEnvelope) postEnvelope = ctrl;
+            else                     postEnvelope = postRelCoef * postEnvelope + (1.0f - postRelCoef) * ctrl;
+
+            // Delayed audio × envelope.
+            int readPos = postDelayWritePos + 1;
+            if (readPos > postAudioDelay) readPos = 0;
+            for (int ch = 0; ch < nch; ++ch)
+            {
+                float* d = postDelay.getWritePointer (ch);
+                const float delayed = d[readPos];
+                d[postDelayWritePos] = buffer.getSample (ch, i);
+                buffer.setSample (ch, i, delayed * postEnvelope);
+            }
+            if (++postDelayWritePos > postAudioDelay) postDelayWritePos = 0;
+
+            if (postEnvelope < minEnv) minEnv = postEnvelope;
+        }
+
+        return minEnv;
+    }
+
+    // Calibrate postOs's up-path group delay and size the post-stage
+    // rings. Runs in prepare() only (allocates). The half-band cascade
+    // passes the input through its centre taps unchanged, so an impulse's
+    // argmax in the oversampled output IS the latency, in OS samples.
+    void configurePostStage()
+    {
+        postUpLatencyOs = 0;
+        if (postOs != nullptr && postScratch.getNumChannels() >= 1 && postScratch.getNumSamples() >= 1)
+        {
+            postOs->reset();
+            const int probeBlock = std::max (1, std::min (postScratch.getNumSamples(), 64));
+            const int probeOsSamples = 4096;   // ≫ any plausible FIR latency
+            int   bestIdx = 0;
+            float best    = 0.0f;
+            int   base    = 0;
+            bool  impulseSent = false;
+            while (base < probeOsSamples)
+            {
+                postScratch.clear();
+                if (! impulseSent)
+                {
+                    postScratch.setSample (0, 0, 1.0f);
+                    impulseSent = true;
+                }
+                juce::dsp::AudioBlock<float> blk (postScratch);
+                auto up = postOs->processSamplesUp (blk.getSubBlock (0, (size_t) probeBlock));
+                for (int i = 0; i < (int) up.getNumSamples(); ++i)
+                {
+                    const float v = std::abs (up.getSample (0, i));
+                    if (v > best) { best = v; bestIdx = base + i; }
+                }
+                base += probeBlock * osFactor;
+            }
+            postOs->reset();
+            postScratch.clear();
+            // A real identity tap reads ~1.0; anything else means the
+            // oversampler isn't what we think it is — fall back to no
+            // extra delay (the stage still bounds, just less precisely).
+            if (best > 0.5f)
+                postUpLatencyOs = bestIdx;
+        }
+
+        // ~0.25 ms smoothing per boxcar; lookahead and delay follow from it
+        // (see the guarantee note on applyPostDownsampleStage).
+        postSmoothLen  = std::max (1, (int) std::lround (sr * 0.00025));
+        const int lookahead = 2 * postSmoothLen + 2;
+        postAudioDelay = (postUpLatencyOs + osFactor - 1) / osFactor + 2 * postSmoothLen - 1;
+
+        postDelay.setSize (nch, postAudioDelay + 1);
+        postReqBuffer.assign ((size_t) (lookahead + 1), 1.0f);
+        postSmooth1.assign ((size_t) postSmoothLen, 1.0f);
+        postSmooth2.assign ((size_t) postSmoothLen, 1.0f);
+        resetPostStageState();
+    }
+
+    void resetPostStageState() noexcept
+    {
+        postDelay.clear();
+        postDelayWritePos = 0;
+        std::fill (postReqBuffer.begin(), postReqBuffer.end(), 1.0f);
+        postReqWritePos = 0;
+        postMinReq      = 1.0f;
+        postMinReqPos   = 0;
+        std::fill (postSmooth1.begin(), postSmooth1.end(), 1.0f);
+        std::fill (postSmooth2.begin(), postSmooth2.end(), 1.0f);
+        postSum1 = postSum2 = (double) postSmoothLen;
+        postPos1 = postPos2 = 0;
+        postEnvelope = 1.0f;
     }
 
     static float finiteOr (float value, float fallback) noexcept
@@ -384,7 +545,8 @@ private:
     void updateReleaseCoef() noexcept
     {
         const double osRate = getOversampledRate();
-        relCoef = (float) std::exp (-1.0 / (osRate * params.releaseMs * 1.0e-3));
+        relCoef     = (float) std::exp (-1.0 / (osRate * params.releaseMs * 1.0e-3));
+        postRelCoef = (float) std::exp (-1.0 / (sr     * params.releaseMs * 1.0e-3));
     }
 
     void configureLookaheadState()
@@ -411,7 +573,8 @@ private:
 
         envelope = 1.0f;
         baseLatency = ((os != nullptr) ? (int) std::ceil (os->getLatencyInSamples()) : 0)
-                    + (osLookahead / osFactor);
+                    + (osLookahead / osFactor)
+                    + postAudioDelay;
     }
 
     static void sanitizeBuffer (juce::AudioBuffer<float>& buffer) noexcept
@@ -453,5 +616,21 @@ private:
     float envelope {1.0f};
     float currentMinReqGain {1.0f};
     float relCoef  {0};
+
+    // Post-downsample stage (see applyPostDownsampleStage).
+    int    postUpLatencyOs {0};      // postOs up-path group delay, OS samples
+    int    postAudioDelay  {0};      // base-rate audio delay, samples
+    int    postSmoothLen   {1};
+    juce::AudioBuffer<float> postDelay;
+    int    postDelayWritePos {0};
+    std::vector<float> postReqBuffer;
+    int    postReqWritePos {0};
+    float  postMinReq      {1.0f};
+    int    postMinReqPos   {0};
+    std::vector<float> postSmooth1, postSmooth2;
+    double postSum1 {0.0}, postSum2 {0.0};
+    int    postPos1 {0},   postPos2 {0};
+    float  postEnvelope {1.0f};
+    float  postRelCoef  {0};
 };
 } // namespace mkc::dsp

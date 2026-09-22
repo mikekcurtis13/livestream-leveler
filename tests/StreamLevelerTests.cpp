@@ -1188,6 +1188,57 @@ namespace
         }
     }
 
+    // The decimation FIR after the oversampled gain stage can overshoot a
+    // bounded input (Gibbs) wherever the envelope moves fast. The post-
+    // downsample stage exists to catch that, and it used to apply ONE gain
+    // per block from a peak measured through a ~40-sample-delayed FIR — so
+    // at 32/64/128-sample live buffers it trimmed the wrong samples and a
+    // hot entrance passed up to +1.3 dB over the ceiling. Every other
+    // limiter test runs at 512 and never saw it. Step from silence into
+    // hot broadband at small blocks, mono and stereo, and require the
+    // project-rate output to stay under the ceiling on every sample.
+    void testTruePeakLimiterCeilingHoldsAtSmallBlocks()
+    {
+        for (const int blockSize : { 32, 64, 128 })
+            for (const int nch : { 1, 2 })
+            {
+                mkc::dsp::TruePeakLimiter limiter;
+                limiter.prepare (kSampleRate, nch, blockSize);
+
+                mkc::dsp::TruePeakLimiter::Params params;
+                params.ceilingDb = -1.0f;
+                params.releaseMs = 60.0f;
+                params.lookaheadMs = 1.0f;
+                limiter.setParams (params);
+
+                juce::AudioBuffer<float> buffer (nch, blockSize);
+                std::uint32_t noise = 0x1234567u;
+                float maxPeak = 0.0f;
+                const int blocksPerSecond = (int) (kSampleRate / blockSize);
+
+                for (int block = 0; block < 3 * blocksPerSecond; ++block)
+                {
+                    // 1 s silence, then full-scale white noise, then a square.
+                    if (block < blocksPerSecond)
+                        buffer.clear();
+                    else if (block < 2 * blocksPerSecond)
+                        for (int n = 0; n < blockSize; ++n)
+                            for (int ch = 0; ch < nch; ++ch)
+                                buffer.setSample (ch, n, nextNoiseSample (noise));
+                    else
+                        for (int n = 0; n < blockSize; ++n)
+                            for (int ch = 0; ch < nch; ++ch)
+                                buffer.setSample (ch, n, (((block * blockSize + n) / 247) & 1) ? 1.0f : -1.0f);
+
+                    limiter.process (buffer);
+                    CHECK (allSamplesFinite (buffer));
+                    maxPeak = std::max (maxPeak, maxAbsSample (buffer));
+                }
+
+                CHECK_LE (maxPeak, dbToGain (params.ceilingDb) * 1.001f);
+            }
+    }
+
     void testTruePeakLimiterReconfiguresLookahead()
     {
         mkc::dsp::TruePeakLimiter limiter;
@@ -5453,6 +5504,7 @@ int main()
     testLoudnessMeterResetClearsWindow();
     testTruePeakLimiterCeiling();
     testTruePeakLimiterTortureInputs();
+    testTruePeakLimiterCeilingHoldsAtSmallBlocks();
     testTruePeakLimiterReconfiguresLookahead();
     testAgcGeneratedGainDirection();
     testAgcApplauseHoldsDialogScore();
