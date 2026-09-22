@@ -2853,6 +2853,87 @@ namespace
         CHECK_GT (paused.spokenRideW, 0.9f);
     }
 
+    void testAgcModulationIndexSurvivesSilentPause()
+    {
+        // The modulation index is a ratio. Left running through a closed
+        // gate, the DC reference collapses faster than the variance and
+        // the ratio runs away into the thousands; the 300 ms average then
+        // still reads "voice" seconds after a tone comes back. A pause
+        // must hold the last real reading, and nothing the detector
+        // reports may leave the range real program occupies.
+        mkc::dsp::AgcLoop agc;
+        agc.prepare (kSampleRate, 2);
+
+        auto params = defaultAgcParams();
+        params.gateLufs = -80.0f;
+        agc.setParams (params);
+
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        double phase = 0.0;
+
+        const int speechBlocks = (int) (kSampleRate * 5.0 / kBlockSize);
+        for (int b = 0; b < speechBlocks; ++b)
+        {
+            fillSpeechLike (buffer, phase, dbToGain (-24.0f));
+            agc.setSpectralFlatness (0.15f);
+            processAgcBlock (agc, buffer);
+        }
+
+        const float speechMod = agc.getDiagnostics().modulationIndex;
+        CHECK_GT (speechMod, 0.20f);
+        CHECK_LT (speechMod, 1.0f);
+
+        // The spoken floor hang (~300 ms) still measures the falling
+        // envelope, so the index may rise until the gate actually shuts.
+        // It must stop there. Left live, four seconds of silence drives
+        // it into the thousands.
+        const int settleBlocks = (int) (kSampleRate * 0.5 / kBlockSize);
+        for (int b = 0; b < settleBlocks; ++b)
+        {
+            buffer.clear();
+            agc.setSpectralFlatness (0.15f);
+            processAgcBlock (agc, buffer);
+        }
+        const auto settled = agc.getDiagnostics();
+        const float settledMod = settled.modulationIndex;
+
+        const int restBlocks = (int) (kSampleRate * 3.5 / kBlockSize);
+        for (int b = 0; b < restBlocks; ++b)
+        {
+            buffer.clear();
+            agc.setSpectralFlatness (0.15f);
+            processAgcBlock (agc, buffer);
+        }
+
+        const auto paused = agc.getDiagnostics();
+        std::cout << "mod index across a silent pause: speech=" << speechMod
+                  << " settled=" << settledMod
+                  << " paused=" << paused.modulationIndex
+                  << " (gate " << paused.gateActive << ")" << std::endl;
+
+        CHECK (settled.gateActive);
+        CHECK (paused.gateActive);
+        CHECK (std::isfinite (paused.modulationIndex));
+        CHECK_GT (paused.modulationIndex, 0.20f);
+        CHECK_LT (paused.modulationIndex, 1.0f);
+        CHECK_LT (std::abs (paused.modulationIndex - settledMod), 0.02f);
+
+        double tonePhase = 0.0;
+        const int toneBlocks = (int) (kSampleRate * 2.0 / kBlockSize);
+        for (int b = 0; b < toneBlocks; ++b)
+        {
+            fillSine (buffer, tonePhase, 997.0, dbToGain (-12.0f));
+            agc.setSpectralFlatness (0.01f, 0.0f);
+            processAgcBlock (agc, buffer);
+        }
+
+        const float afterTone = agc.getDiagnostics().modulationIndex;
+        std::cout << "mod index 2 s after the pause, on a tone: " << afterTone << std::endl;
+        CHECK (std::isfinite (afterTone));
+        CHECK_GT (afterTone, 0.0f);
+        CHECK_LT (afterTone, 0.25f);
+    }
+
     void testAgcSpokenRideEasesOffRatherThanStepping()
     {
         // Leaving the fast ballistics is a ramp, not a latch flip. Gain stays
@@ -5397,6 +5478,7 @@ int main()
     testAgcSpokenIntensityDropCatchesUp();
     testAgcSpokenRideNeverSlowerThanOperatorSpeed();
     testAgcSpokenRideSurvivesSilentPause();
+    testAgcModulationIndexSurvivesSilentPause();
     testAgcSpokenRideEasesOffRatherThanStepping();
     testAgcPartialSungWeightSnapsOffSpokenRide();
     testAgcSpokenWordHolesDoNotGate();
