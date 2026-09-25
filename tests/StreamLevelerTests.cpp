@@ -4787,7 +4787,7 @@ namespace
 
         CHECK (std::abs (readProcessorParameter (processor, "inTrim", 999.0f) - 0.0f) < 0.001f);
         CHECK (std::abs (readProcessorParameter (processor, "target", 999.0f) - -14.0f) < 0.001f);
-        CHECK (std::abs (readProcessorParameter (processor, "floor", 999.0f) - -50.0f) < 0.001f);
+        CHECK (std::abs (readProcessorParameter (processor, "floor", 999.0f) - -40.0f) < 0.001f);
         CHECK (std::abs (readProcessorParameter (processor, "voiceBias", 999.0f) - 7.0f) < 0.001f);
         CHECK (std::abs (readProcessorParameter (processor, "truePeak", 999.0f) - 0.0f) < 0.001f);
         CHECK (std::abs (mkc::TruePeakCeilings::dbFromIndex (0) - -1.0f) < 1.0e-6f);
@@ -4819,7 +4819,7 @@ namespace
         CHECK (std::abs (range.end + 20.0f) < 1.0e-6f);
         CHECK (std::abs (range.snapToLegalValue (-50.4f) + 50.0f) < 1.0e-6f);
         CHECK (std::abs (range.snapToLegalValue (-50.6f) + 51.0f) < 1.0e-6f);
-        CHECK (std::abs (readProcessorParameter (processor, "floor", 999.0f) + 50.0f) < 0.001f);
+        CHECK (std::abs (readProcessorParameter (processor, "floor", 999.0f) + 40.0f) < 0.001f);
     }
 
     void testHostExposesOnlyOperatorParameters()

@@ -6,7 +6,9 @@
 #include <cstdint>
 
 #include "BetaOverlay.h"
+#include "FactoryPresets.h"
 #include "PluginProcessor.h"
+#include "PresetBar.h"
 
 class StandaloneDeviceLock;
 
@@ -30,6 +32,7 @@ public:
 private:
     void timerCallback() override;
     void showCeilingMenu();
+    void showPresetMenu();
 
     LivestreamLevelerProcessor& proc;
     std::unique_ptr<juce::LookAndFeel> brandLnF;
@@ -78,18 +81,9 @@ private:
     // the show goes live.
     juce::ToggleButton showModeButton { "Show Mode" };
     bool               showModeLocked { false };
+    PresetBar          presetBar;
+    int                currentPresetIndex { 0 };
     void applyShowModeLock();
-
-    // Content mode — single cycling pill under Voice Bias. APVTS
-    // choice `contentMode` (default Mixed). Outside Mixed, Voice Bias
-    // is pinned to 0 in the DSP and the knob is greyed out so a
-    // talk-only or music-only operator never has to reason about bias.
-    // Visual: Mixed = coral text on sage fill; Dialog = sage fill /
-    // cream text; Music = coral fill / cream text.
-    juce::ToggleButton contentModeButton { "Mixed" };
-    int                lastContentMode   { -1 };   // sentinel → first sync
-    void setContentMode (int index);
-    void applyContentModeUi();
 
     // Learn — one-shot trim calibration, the "stop making the user do
     // expert work" move. Pill under the Input Trim knob: click, play a
@@ -126,7 +120,7 @@ private:
     float currentCompGr     {0.0f};
     float currentLimGr      {0.0f};
     float currentTargetLufs {-16.0f};
-    float currentFloorLufs  {-50.0f};
+    float currentFloorLufs  {-40.0f};
     float currentIntegratedLufs {-100.0f};   // gated integrated since reset — left hero readout
     int   currentIntegratedSecs {-1};        // elapsed since reset; -1 sentinel forces first paint
     float currentAgcBoostLimitDb {12.0f};
@@ -245,16 +239,19 @@ private:
     float readoutPeakDb  { -24.0f };
 
     // TRGT / FLOOR marker drag on the LUFS bar. Both labels sit in the
-    // gutter right of the bar. Click FLOOR to select it, then arrow
-    // keys nudge 1 dB. Show Mode disables both.
+    // gutter right of the bar. Click either to select it, then arrow
+    // keys nudge 1 LU. Show Mode disables both.
     enum class Drag { None, Target, Floor };
     Drag  activeDrag {Drag::None};
     float dragOffsetY {0.0f};
     bool  floorSelected { false };
+    bool  targetSelected { false };
 
     void endMarkerGesture();
+    void nudgeMarkerByDb (const char* paramId, int deltaDb, Drag drag);
     void nudgeFloorByDb (int deltaDb);
     void setFloorSelected (bool selected);
+    void setTargetSelected (bool selected);
 
     // Beta expiration check is rate-limited inside the 30Hz timer. Counter
     // ticks once per timerCallback; we re-check the wall clock once per
