@@ -152,7 +152,7 @@ int main (int argc, char* argv[])
                                parseFloatArg (argc, argv, "--true-peak", -1.0f)));
     setProcessorParameter (processor, "variComp", parseFloatArg (argc, argv, "--vari-comp", 5.0f));
     setProcessorParameter (processor, "variSat", parseFloatArg (argc, argv, "--vari-sat", 3.0f));
-    setProcessorParameter (processor, "floor", parseFloatArg (argc, argv, "--floor", -50.0f));
+    setProcessorParameter (processor, "floor", parseFloatArg (argc, argv, "--floor", -40.0f));
     setProcessorParameter (processor, "bypass", 0.0f);
     if (hasArg (argc, argv, "--max-boost"))
         processor.setOfflineMaxBoostDb (parseFloatArg (argc, argv, "--max-boost", 20.0f));

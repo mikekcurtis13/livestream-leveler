@@ -26,13 +26,13 @@ Current:
 
 
 
-### Voice Bias
+### Voice Offset
 
 `dialogBiasKnob` (param id `voiceBias`)
 
 Current:
 
-> Voice Bias — when a person is out front (talking or singing solo), lowers the effective LUFS target by up to the knob value in LU (0–10) so the perceived loudness matches full, musical content.
+> Voice Offset — a voice at the same LUFS sounds louder than the band, so this is how many LU the voice reading sits under the target. The meter goes down on purpose. The VOICE line is that lower reading.
 
 
 
@@ -42,7 +42,7 @@ Current:
 
 Current:
 
-> Floor — below this line the automatic gain control stops adjusting levels, so room noise and dead air don't get boosted. Drag the label to move it. A sage wash on Gain Activity shows when it's holding.
+> Floor — the shaded band is where the leveler stops chasing, so room noise and dead air don't get boosted up to the target. Drag the line to move it. It brightens while it's holding.
 
 
 
@@ -82,7 +82,7 @@ Current:
 
 Current:
 
-> Content mode — click to cycle Mixed / Voice / Music. Mixed: voice + music (Voice Bias live). Voice: voice-only, moves voice to loudness target. Music: music-only. Bias is pinned off outside Mixed.
+> Content mode — click to cycle Mixed / Voice / Music. Mixed: voice + music (Voice Offset live). Voice: voice-only, moves voice to loudness target. Music: music-only. Voice Offset is pinned off outside Mixed.
 
 
 
@@ -187,7 +187,7 @@ Current: *(none)*
 | ID              | Current                               |
 | --------------- | ------------------------------------- |
 | Banner          | AUTOMATIC GAIN CONTROL                |
-| Knob labels     | Input Trim / Target LUFS / Voice Bias |
+| Knob labels     | Input Trim / Target LUFS / Voice Offset |
 | Learn idle      | Learn                                 |
 | Learn listening | Learn 10s / Learn {n}s                |
 | Learn result    | Set +{n} / Set {n}                    |
@@ -226,7 +226,7 @@ These are the five mapped parameters. Floor shows up here even though the plugin
 | `inTrim`    | Input Trim   |
 | `target`    | Target LUFS  |
 | `floor`     | Floor        |
-| `voiceBias` | Voice Bias   |
+| `voiceBias` | Voice Offset |
 | `truePeak`  | Ceiling      |
 
 

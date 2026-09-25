@@ -1100,10 +1100,10 @@ LivestreamLevelerProcessor::createLayout()
 
     layout.add (std::make_unique<FParam>(
         juce::ParameterID { pFloor, 1 }, "Floor",
-        juce::NormalisableRange<float>(-60.0f, -20.0f, 1.0f), -50.0f));
+        juce::NormalisableRange<float>(-60.0f, -20.0f, 1.0f), -40.0f));
 
     layout.add (std::make_unique<FParam>(
-        juce::ParameterID { pVoiceBias, 1 }, "Voice Bias",
+        juce::ParameterID { pVoiceBias, 1 }, "Voice Offset",
         juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 7.0f));
 
     layout.add (std::make_unique<CParam>(
@@ -1472,7 +1472,7 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     const float inTrim      = readParamValue (*this, pInTrim,      0.0f, -24.0f,  24.0f);
     const float target      = readParamValue (*this, pTarget,    -14.0f, -32.0f,  -8.0f);
     const float speed       = readParamValue (*this, pSpeed,       5.0f,   0.0f,  10.0f);
-    const float floorLufs   = readParamValue (*this, pFloor,     -50.0f, -60.0f, -20.0f);
+    const float floorLufs   = readParamValue (*this, pFloor,     -40.0f, -60.0f, -20.0f);
     const float agcRange    = readParamValue (*this, pAgcRange,   10.0f,   0.0f,  10.0f);
     const float pull        = readParamValue (*this, pPull,        8.0f,   0.0f,  10.0f);
     const float dialogBiasParam = readParamValue (*this, pVoiceBias,  7.0f,   0.0f,  10.0f);
@@ -1483,11 +1483,10 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     const float outTrim     = readParamValue (*this, pOutTrim,     0.0f, -12.0f,  12.0f);
     const float variCompAmt = readParamValue (*this, pVariComp,    5.0f,   0.0f,  10.0f);
     const float variSatAmt  = readParamValue (*this, pVariSat,     3.0f,   0.0f,  10.0f);
-    // 0 = Mixed, 1 = Voice Only, 2 = Music Only. Outside Mixed the
-    // Voice Bias knob is inert — force 0 so a voice-only or music-only
-    // stream never seats against a music target the operator can't hear.
-    const int   contentMode = readChoiceParam (*this, pContentMode, 0, 2);
-    const float dialogBias  = (contentMode == 0) ? dialogBiasParam : 0.0f;
+    // 0 = Mixed, kept so older sessions still load. The editor no longer
+    // exposes it. Processing always auto-detects: Voice Offset is the
+    // only operator control, and 0 means "leave the voice on target."
+    const float dialogBias  = dialogBiasParam;
 
     constexpr float ln10over20 = 0.11512925465f;
 
@@ -1685,19 +1684,13 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     // detector parameters inside Vari Comp. Ramped per block at 10 ms
     // (surge), 300 ms (engaging dialog), or 150 ms (releasing to music).
     constexpr float dbiasFullScale = 5.0f;   // leveler bias of 5 dB → full dialog endpoint
-    // Content mode pins Vari Comp character to the chosen scenario.
-    // Mixed → Auto (detector steers). Voice Only / Music Only force
-    // the matching endpoint.
-    const int variModeChoice = contentMode == 1 ? 1   // Voice Only
-                             : contentMode == 2 ? 2   // Music Only
-                             : 0;                     // Mixed → Auto
-
-    float dbiasNormTarget;
-    if      (variModeChoice == 1) dbiasNormTarget = 1.0f;                              // forced Dialog
-    else if (variModeChoice == 2) dbiasNormTarget = 0.0f;                              // forced Music
-    else                          dbiasNormTarget = juce::jlimit (0.0f, 1.0f,          // Auto
-                                                     leveler.getLastBiasDb() / dbiasFullScale);
-    if (transientSurge) dbiasNormTarget = 0.0f;                                        // surge override
+    // Always auto. A latched voice section takes the voice compressor
+    // even when Voice Offset is 0 — the knob only moves the target,
+    // it does not switch the ballistics back to music.
+    float dbiasNormTarget = leveler.isDialogSection()
+        ? 1.0f
+        : juce::jlimit (0.0f, 1.0f, leveler.getLastBiasDb() / dbiasFullScale);
+    if (transientSurge) dbiasNormTarget = 0.0f;
 
     const float rampSec = transientSurge                            ? 0.010f
                         : (dbiasNormTarget > variDialogMixState)    ? 0.300f
@@ -1854,7 +1847,10 @@ void LivestreamLevelerProcessor::getStateInformation (juce::MemoryBlock& destDat
     // Stamp the save format so a future version can migrate old sessions
     // deliberately instead of guessing from which params are present.
     // Pre-0.9 saves carry no stamp and read back as version 0.
-    state.setProperty ("stateVersion", 1, nullptr);
+    // Version 2: under-the-hood range, pull, speed, and vari settings
+    // are the factory defaults. Older saves could carry a removed
+    // preset (Safe Corporate) that had pulled those down.
+    state.setProperty ("stateVersion", 2, nullptr);
     if (auto xml = std::unique_ptr<juce::XmlElement> (state.createXml()))
         copyXmlToBinary (*xml, destData);
 }
@@ -1909,7 +1905,18 @@ void LivestreamLevelerProcessor::setStateInformation (const void* data, int size
         auto restored = juce::ValueTree::fromXml (*xml);
         if (sanitizeRestoredState (restored, *this))
         {
+            const int stateVersion = (int) restored.getProperty ("stateVersion", 0);
             applyInternalParamsFromState (restored);
+            if (stateVersion < 2)
+            {
+                const char* engineIds[] {
+                    "speed", "agcRange", "pull", "outTrim",
+                    "variComp", "variSat", "variMode", "contentMode"
+                };
+                for (auto* id : engineIds)
+                    if (auto* p = findParameter (id))
+                        p->setValueNotifyingHost (p->getDefaultValue());
+            }
             for (int i = restored.getNumChildren(); --i >= 0;)
             {
                 auto child = restored.getChild (i);

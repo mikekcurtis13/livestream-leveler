@@ -354,6 +354,9 @@ public:
         // music-context value rather than relaxing it. Used to scale the
         // engage-hold dwell so song drops don't trip DBIAS.
         musicCtxOneMinusCoef = oneMinusTimeCoef (sampleRate, 30.0);
+        // Duck-peak release ~4 s: a chorus plants the peak instantly, a
+        // ducked bed falls off before the next phrase re-arms the long hold.
+        duckPeakRelCoef = timeCoef (sampleRate, 4.0);
         // Chorus-level LUFS memory: fast attack so a chorus plants the
         // anchor, ~90 s release so a verse doesn't dump it. Frozen for
         // real while dialogSectionActive (see updateEffectiveTarget).
@@ -462,6 +465,7 @@ public:
         applauseProtectSamps = 0;
         applauseHoldActive = false;
         musicCtx     = 0.0f;
+        duckPeakLufs = -120.0f;
         modAboveSamples = 0;
         // Cold start counts as "after long silence" for the mod cascade —
         // the DC reference starts at zero, so the first second of modIndex
@@ -1413,7 +1417,22 @@ private:
         constexpr float beddedSpeechFrac = 0.74f;
         const float bedPresent     = std::clamp ((noBedSpeechFrac - speechFrac)
                                                   / (noBedSpeechFrac - beddedSpeechFrac), 0.0f, 1.0f);
-        const float engageHoldSec  = 0.5f + 12.0f * musicCtx * bedPresent;
+        // A ducked bed keeps out-of-band energy, so bedPresent stays high
+        // and the 12 s hold would leave the incoming voice quiet. Track a
+        // fast peak of program loudness; once the live level sits 6–12 dB
+        // under it while modulation is already in the speech range, collapse
+        // that hold. A vocal sitting in an unducked mix does not drop level,
+        // so it keeps the long dwell.
+        const float programLufs = lufsFromMeanSquare (envMs);
+        if (programLufs > duckPeakLufs)
+            duckPeakLufs = programLufs;
+        else
+            duckPeakLufs = smoothToward (duckPeakLufs, duckPeakRelCoef, programLufs);
+        const float duckDb = duckPeakLufs - programLufs;
+        const float duckHoldScale = (modAvg > modEngage)
+            ? 1.0f - std::clamp ((duckDb - 6.0f) / 6.0f, 0.0f, 1.0f)
+            : 1.0f;
+        const float engageHoldSec  = 0.5f + 12.0f * musicCtx * bedPresent * duckHoldScale;
         const int   engageHoldSamps = (int) (sr * engageHoldSec);
         // Cold-start / post-silence warmup: modIndex is invalid while its
         // DC reference re-converges (see updateGateState) — hold the latch
@@ -2194,6 +2213,8 @@ private:
     // sustained sermon (or silence), this decays and engagement is fast.
     float musicCtxOneMinusCoef {0};   // stores (1−coef); see smoothTowardOM
     float musicCtx     {0.0f};
+    float duckPeakLufs { -120.0f };
+    float duckPeakRelCoef {0};
     int   modAboveSamples {0};
 
     // Gap-depth veto state (v1.0.4): 1.5 s of envFast on a ~1 ms grid.
