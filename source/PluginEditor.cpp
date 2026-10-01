@@ -2408,8 +2408,10 @@ void LivestreamLevelerEditor::applyShowModeLock()
     // lock can be released. The Target marker drag and the INTEGRATED
     // reset on the LUFS hero are gated separately in mouseDown().
     if (locked)
+    {
         setFloorSelected (false);
         setTargetSelected (false);
+    }
 }
 
 // ─── Learn (trim calibration) ────────────────────────────────────────────────
