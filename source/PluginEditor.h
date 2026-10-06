@@ -33,6 +33,12 @@ private:
     void timerCallback() override;
     void showCeilingMenu();
     void showPresetMenu();
+    // Selects name as current: clears the modified flag, resnapshots full
+    // state, updates the bar. Shared by factory and user preset loads.
+    void selectPreset (const juce::String& name);
+    // Save As dialog → confirm-overwrite → saveUserPreset + selectPreset.
+    void promptSaveUserPreset();
+    void updatePresetModified();
 
     LivestreamLevelerProcessor& proc;
     std::unique_ptr<juce::LookAndFeel> brandLnF;
@@ -82,7 +88,13 @@ private:
     juce::ToggleButton showModeButton { "Show Mode" };
     bool               showModeLocked { false };
     PresetBar          presetBar;
-    int                currentPresetIndex { 0 };
+    juce::String       currentPresetName { "START HERE" };
+    // Full-state snapshot taken when a preset was selected; the 10 Hz
+    // timer compares captureFullState() against it to light the bar's
+    // modified flag.
+    juce::ValueTree    presetSnapshot;
+    bool               presetModified { false };
+    int                presetDirtyCount { 0 };
     void applyShowModeLock();
 
     // Learn — one-shot trim calibration, the "stop making the user do

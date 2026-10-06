@@ -178,6 +178,16 @@ class AgcLoop
     };
 
 public:
+    // DBIAS modulation: intimate dialog (sparseness ≈ 1) reduces the
+    // knob by this fraction so quiet prayer gets extra lift when the
+    // gate was eating words. Was 0.55; with Floor −50 and a 300 ms
+    // spoken hang those words already reach the rider, so relief is
+    // 25% — still a little extra vs projected, not a shove toward TRGT.
+    // Projected dialog (sparseness=0) keeps the full knob so it still
+    // sits below the band. Shared with the sparse-scaled bias
+    // assertion in the test suite.
+    static constexpr float kIntimateBiasRelief = 0.25f;
+
     struct Params
     {
         float targetLufs = -16.0f;
@@ -834,16 +844,6 @@ private:
         const float sparseness  = deltaSpars * hfGate;
         lastSparseness = sparseness;
 
-        // DBIAS modulation: intimate dialog (sparseness ≈ 1) used to
-        // reduce the knob by up to 55% so quiet prayer got extra lift
-        // when the gate was eating words. With Floor −50 and a 300 ms
-        // spoken hang, those words already reach the rider, so relief
-        // is 25% — still a little extra vs projected, not a shove
-        // toward TRGT. Projected dialog (sparseness=0) keeps the
-        // full knob so it still sits below the band.
-        constexpr float kIntimateBiasRelief = 0.25f;   // was 0.55; gate now lets
-                                                       // quiet words through, so
-                                                       // intimate needs less extra lift
         float effDialogBias = std::max (
             params.dialogBias * (1.0f - sparseness * kIntimateBiasRelief),
             0.0f);

@@ -42,6 +42,54 @@ int numDeviceChannels (juce::AudioIODevice* device, bool isInput)
                    : device->getOutputChannelNames().size();
 }
 
+int countValidBits (juce::BigInteger bits, int numDeviceChans)
+{
+    int n = 0;
+    for (int i = bits.findNextSetBit (0); i >= 0 && i < numDeviceChans; i = bits.findNextSetBit (i + 1))
+        ++n;
+    return n;
+}
+
+int firstValidBit (juce::BigInteger bits, int numDeviceChans)
+{
+    for (int i = bits.findNextSetBit (0); i >= 0 && i < numDeviceChans; i = bits.findNextSetBit (i + 1))
+        return i;
+    return 0;
+}
+
+// True when `bits` was rewritten to agree with `mono`. Only bits the device
+// actually has count — a stale mask from a different interface (e.g. a lone
+// bit 10 on a 10-input device) is not a valid mono channel or stereo pair.
+bool reconcileSide (juce::BigInteger& bits, bool mono, int numDeviceChans)
+{
+    if (numDeviceChans <= 0)
+        return false;
+
+    const int set  = bits.countNumberOfSetBits();
+    const int valid = countValidBits (bits, numDeviceChans);
+
+    if (mono)
+    {
+        if (valid == 1 || (valid == 0 && set == 0))
+            return false;
+
+        juce::BigInteger one;
+        one.setBit (valid > 0 ? firstValidBit (bits, numDeviceChans) : 0);
+        bits = one;
+        return true;
+    }
+
+    if (valid >= 2)
+        return false;
+
+    juce::BigInteger pair;
+    pair.setBit (0);
+    if (numDeviceChans >= 2)
+        pair.setBit (1);
+    bits = pair;
+    return true;
+}
+
 juce::String pairName (const juce::String& a, const juce::String& b)
 {
     juce::String common;
@@ -625,5 +673,29 @@ void launchStandaloneAudioSettings (juce::StandalonePluginHolder& holder)
     o.useNativeTitleBar = true;
     o.resizable = true;
     o.launchAsync();
+}
+
+void reconcileStandaloneChannelMode (juce::StandalonePluginHolder& holder)
+{
+    bool mono = false;
+    if (auto* props = holder.settings.get())
+        mono = props->getBoolValue (kMonoIOKey, false);
+
+    auto& deviceManager = holder.deviceManager;
+    auto* device = deviceManager.getCurrentAudioDevice();
+    if (device == nullptr)
+        return;
+
+    // Only sides with explicitly restored masks are touched — a default-channel
+    // side is already the device's first channels and stays on the default flag.
+    auto setup = deviceManager.getAudioDeviceSetup();
+    bool changed = false;
+    if (! setup.useDefaultInputChannels)
+        changed = reconcileSide (setup.inputChannels, mono, numDeviceChannels (device, true)) || changed;
+    if (! setup.useDefaultOutputChannels)
+        changed = reconcileSide (setup.outputChannels, mono, numDeviceChannels (device, false)) || changed;
+
+    if (changed)
+        deviceManager.setAudioDeviceSetup (setup, true);
 }
 } // namespace mkc

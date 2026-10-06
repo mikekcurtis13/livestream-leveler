@@ -1239,6 +1239,47 @@ namespace
             }
     }
 
+    void testTruePeakLimiterSlicesOversizeBlocks()
+    {
+        // Oversampler stage buffers are sized in prepare(). A caller handing
+        // over a much larger block must be sliced internally instead of
+        // running past the prepared size; the ceiling must hold across slices.
+        for (const int preparedSize : { 64, 128 })
+        {
+            mkc::dsp::TruePeakLimiter limiter;
+            limiter.prepare (kSampleRate, 2, preparedSize);
+
+            mkc::dsp::TruePeakLimiter::Params params;
+            params.ceilingDb = -1.0f;
+            limiter.setParams (params);
+
+            constexpr int oversize = 1024;
+            juce::AudioBuffer<float> buffer (2, oversize);
+            std::uint32_t noise = 0x5eed1234u;
+            float maxPeak = 0.0f;
+            float maxGr   = 0.0f;
+
+            for (int block = 0; block < 200; ++block)
+            {
+                if (block < 20)
+                    buffer.clear();
+                else
+                    for (int n = 0; n < oversize; ++n)
+                        for (int ch = 0; ch < 2; ++ch)
+                            buffer.setSample (ch, n, nextNoiseSample (noise));
+
+                const float gr = limiter.process (buffer);
+                CHECK (std::isfinite (gr));
+                CHECK (allSamplesFinite (buffer));
+                maxPeak = std::max (maxPeak, maxAbsSample (buffer));
+                maxGr   = std::max (maxGr, gr);
+            }
+
+            CHECK_GT (maxGr, 0.0f);
+            CHECK_LE (maxPeak, dbToGain (params.ceilingDb) * 1.001f);
+        }
+    }
+
     void testTruePeakLimiterReconfiguresLookahead()
     {
         mkc::dsp::TruePeakLimiter limiter;
@@ -3258,6 +3299,7 @@ namespace
 
         CHECK (agc.getDiagnostics().dialogSectionActive);
         const float grAfterLoud = agc.getDiagnostics().levelerGrDb;
+        const float scoreAfterLoud = agc.getDiagnostics().voiceScore;
 
         constexpr int holeBlocks = (int) (kSampleRate * 2.0 / kBlockSize);
         for (int block = 0; block < holeBlocks; ++block)
@@ -3272,6 +3314,11 @@ namespace
             processAgcBlock (agc, buffer);
         }
 
+        const float grAfterGap1 = agc.getDiagnostics().levelerGrDb;
+        const float scoreAfterGap1 = agc.getDiagnostics().voiceScore;
+        CHECK_LT (grAfterGap1, grAfterLoud - 0.5f);
+        CHECK_LT (scoreAfterGap1, scoreAfterLoud - 0.10f);
+
         constexpr int quietBlocks = (int) (kSampleRate * 4.0 / kBlockSize);
         for (int block = 0; block < quietBlocks; ++block)
         {
@@ -3284,6 +3331,7 @@ namespace
         CHECK_LT (agc.getDiagnostics().levelerGrDb, grAfterLoud - 2.0f);
 
         const float grAfterQuietSpeech = agc.getDiagnostics().levelerGrDb;
+        const float scoreAfterQuiet = agc.getDiagnostics().voiceScore;
         constexpr int gapBlocks = (int) (kSampleRate * 2.0 / kBlockSize);
         for (int block = 0; block < gapBlocks; ++block)
         {
@@ -3297,12 +3345,25 @@ namespace
             processAgcBlock (agc, buffer);
         }
 
+        const float grAfterGap2 = agc.getDiagnostics().levelerGrDb;
+        const float scoreAfterGap2 = agc.getDiagnostics().voiceScore;
+
         CHECK (agc.getDiagnostics().dialogSectionActive);
         // Quiet speech may already be at the boost ceiling, so the gap
         // has no headroom left to climb. It must not recede, and must
         // stay well above the loud-dialog sit.
         CHECK_LT (agc.getDiagnostics().levelerGrDb, grAfterLoud - 2.0f);
         CHECK_LE (agc.getDiagnostics().levelerGrDb, grAfterQuietSpeech + 0.05f);
+        CHECK_LT (scoreAfterGap2, scoreAfterQuiet - 0.20f);
+
+        std::cout << "climb: gr loud=" << grAfterLoud
+                  << " gap1=" << grAfterGap1
+                  << " quiet=" << grAfterQuietSpeech
+                  << " gap2=" << grAfterGap2
+                  << " | score loud=" << scoreAfterLoud
+                  << " gap1=" << scoreAfterGap1
+                  << " quiet=" << scoreAfterQuiet
+                  << " gap2=" << scoreAfterGap2 << '\n';
     }
 
     void testAgcDialogBiasZeroLeavesNoTail()
@@ -3374,7 +3435,8 @@ namespace
         // (more lift on intimate). The knee must not dim further on a
         // score that is already ~1: bias should sit near that reduced
         // knob, not at half-scale.
-        const float sparseScale = 1.0f - agc.getSparseness() * 0.55f;
+        const float sparseScale = 1.0f
+            - agc.getSparseness() * mkc::dsp::AgcLoop::kIntimateBiasRelief;
         CHECK_GT (d.dialogBiasDb, 0.65f * params.dialogBias * sparseScale);
     }
 
@@ -3480,6 +3542,198 @@ namespace
             CHECK_LT (maxDriftDb, 0.05f);
             CHECK (! agc.getDiagnostics().gateActive);
         }
+    }
+
+    void testAgcSpectralCollapseExitsOnSpeechBandContent()
+    {
+        // Entering collapse is covered by testAgcGateAndCollapseFreezeGainRide;
+        // the exit path is separate code (subFracSlow < 0.55, not gated) and
+        // was untested — a latch that never releases would freeze the ride
+        // for the rest of the stream.
+        mkc::dsp::AgcLoop agc;
+        agc.prepare (kSampleRate, 2);
+
+        auto params = defaultAgcParams();
+        params.targetLufs = -24.0f;
+        params.attackMs = 80.0f;
+        params.releaseMs = 250.0f;
+        params.depth = 1.0f;
+        params.dialogBias = 0.0f;
+        params.gateLufs = -120.0f;
+        agc.setParams (params);
+
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        double phase = 0.0;
+
+        bool entered = false;
+        constexpr int seekCollapseBlocks = (int) (kSampleRate * 4.0 / kBlockSize);
+        for (int block = 0; block < seekCollapseBlocks; ++block)
+        {
+            fillSine (buffer, phase, 40.0, dbToGain (-6.0f));
+            agc.setSpectralFlatness (0.01f);
+            processAgcBlock (agc, buffer);
+            if (agc.getDiagnostics().spectrallyCollapsed)
+            {
+                entered = true;
+                break;
+            }
+        }
+        CHECK (entered);
+
+        int exitBlocks = 0;
+        bool exited = false;
+        constexpr int maxExitBlocks = (int) (kSampleRate * 6.0 / kBlockSize);
+        for (int block = 0; block < maxExitBlocks; ++block)
+        {
+            fillSpeechLike (buffer, phase, dbToGain (-24.0f));
+            agc.setSpectralFlatness (0.15f);
+            processAgcBlock (agc, buffer);
+            ++exitBlocks;
+            if (! agc.getDiagnostics().spectrallyCollapsed)
+            {
+                exited = true;
+                break;
+            }
+        }
+        CHECK (exited);
+
+        constexpr int holdBlocks = (int) (kSampleRate * 1.0 / kBlockSize);
+        for (int block = 0; block < holdBlocks; ++block)
+        {
+            fillSpeechLike (buffer, phase, dbToGain (-24.0f));
+            agc.setSpectralFlatness (0.15f);
+            processAgcBlock (agc, buffer);
+            CHECK (! agc.getDiagnostics().spectrallyCollapsed);
+        }
+
+        std::cout << "collapse exit after " << exitBlocks << " blocks ("
+                  << (exitBlocks * kBlockSize / kSampleRate) << " s)\n";
+    }
+
+    void testAgcSectionExpiresAfterLongGatedSilence()
+    {
+        // The 20 s expiry (updateGateState) fires when the gate REOPENS
+        // after ≥ 20 s of counted gated quiet: the section context is stale
+        // by then and must not bias the first post-silence content. The
+        // freeze while gated and the expiry on reopen were both untested.
+        mkc::dsp::AgcLoop agc;
+        agc.prepare (kSampleRate, 2);
+
+        auto params = defaultAgcParams();
+        params.gateLufs = -60.0f;
+        agc.setParams (params);
+
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        double phase = 0.0;
+
+        constexpr int speechBlocks = (int) (kSampleRate * 6.0 / kBlockSize);
+        for (int block = 0; block < speechBlocks; ++block)
+        {
+            fillSpeechLike (buffer, phase, dbToGain (-24.0f));
+            agc.setSpectralFlatness (0.15f);
+            processAgcBlock (agc, buffer);
+        }
+        CHECK (agc.getDiagnostics().dialogSectionActive);
+
+        bool foundGate = false;
+        constexpr int silenceBlocks = (int) (kSampleRate * 22.0 / kBlockSize);
+        for (int block = 0; block < silenceBlocks; ++block)
+        {
+            buffer.clear();
+            agc.setSpectralFlatness (0.15f);
+            processAgcBlock (agc, buffer);
+            if (agc.getDiagnostics().gateActive)
+                foundGate = true;
+        }
+        CHECK (foundGate);
+        // The section freezes while gated — expiry only runs on reopen.
+        CHECK (agc.getDiagnostics().dialogSectionActive);
+
+        for (int block = 0; block < 8; ++block)
+        {
+            fillSpeechLike (buffer, phase, dbToGain (-24.0f));
+            agc.setSpectralFlatness (0.15f);
+            processAgcBlock (agc, buffer);
+        }
+        CHECK (! agc.getDiagnostics().dialogSectionActive);
+
+        // And a fresh 2.5 s confident-voice dwell re-engages it.
+        constexpr int reengageBlocks = (int) (kSampleRate * 6.0 / kBlockSize);
+        for (int block = 0; block < reengageBlocks; ++block)
+        {
+            fillSpeechLike (buffer, phase, dbToGain (-24.0f));
+            agc.setSpectralFlatness (0.15f);
+            processAgcBlock (agc, buffer);
+        }
+        CHECK (agc.getDiagnostics().dialogSectionActive);
+    }
+
+    void testAgcMidStreamRePrepareResetsStateAndContinues()
+    {
+        // Hosts may call prepareToPlay mid-session (rate or buffer change).
+        // prepare() must wipe live detector/gain state, leave the FloorActivity
+        // counters untouched (deliberately not cleared — a mid-session prepare
+        // must not look like a wrap), and the loop must re-engage at the new
+        // rate. Every other agc.prepare() in this suite runs on a freshly
+        // constructed object.
+        mkc::dsp::AgcLoop agc;
+        agc.prepare (kSampleRate, 2);
+
+        auto params = defaultAgcParams();
+        params.gateLufs = -80.0f;
+        agc.setParams (params);
+
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        double phase = 0.0;
+        constexpr int warmBlocks = (int) (kSampleRate * 6.0 / kBlockSize);
+        for (int block = 0; block < warmBlocks; ++block)
+        {
+            fillSpeechLike (buffer, phase, dbToGain (-24.0f));
+            agc.setSpectralFlatness (0.15f);
+            processAgcBlock (agc, buffer);
+        }
+
+        const auto warmDiag = agc.getDiagnostics();
+        CHECK (warmDiag.dialogSectionActive);
+        CHECK_GT (warmDiag.voiceScore, 0.60f);
+        CHECK (std::isfinite (warmDiag.levelerGrDb));
+
+        const auto before = agc.getFloorActivity();
+        CHECK_GT (before.processedSamples, 0u);
+
+        constexpr double newRate = 44100.0;
+        agc.prepare (newRate, 2);
+
+        const auto wiped = agc.getDiagnostics();
+        CHECK (! wiped.dialogSectionActive);
+        CHECK_LT (wiped.voiceScore, 1.0e-6f);
+        CHECK (! wiped.spectrallyCollapsed);
+        CHECK (! agc.isGated());
+        CHECK_LT (std::abs (agc.getLastBiasDb()), 1.0e-6f);
+
+        const auto afterPrepare = agc.getFloorActivity();
+        CHECK (afterPrepare.processedSamples == before.processedSamples);
+        CHECK (afterPrepare.gateHeldSamples == before.gateHeldSamples);
+        CHECK (afterPrepare.hangHeldSamples == before.hangHeldSamples);
+
+        agc.setParams (params);
+        constexpr int reengageBlocks = (int) (newRate * 8.0 / kBlockSize);
+        for (int block = 0; block < reengageBlocks; ++block)
+        {
+            fillSpeechLike (buffer, phase, dbToGain (-24.0f));
+            agc.setSpectralFlatness (0.15f);
+            const float grDb = processAgcBlock (agc, buffer);
+            CHECK (std::isfinite (grDb));
+        }
+
+        const auto reDiag = agc.getDiagnostics();
+        CHECK (reDiag.dialogSectionActive);
+        CHECK_GT (reDiag.voiceScore, 0.60f);
+
+        const auto after = agc.getFloorActivity();
+        CHECK (after.processedSamples
+               == before.processedSamples + (std::uint32_t) reengageBlocks * kBlockSize);
+        CHECK_GT (after.processedSamples, afterPrepare.processedSamples);
     }
 
     void testVariCompAndSatGeneratedSafety()
@@ -4748,6 +5002,148 @@ namespace
         CHECK (std::abs (readProcessorParameter (processor, "target", 999.0f) - -16.0f) < 0.001f);
     }
 
+    // Preset tests run against a throwaway directory instead of the real
+    // ~/Library/Application Support/StreamLeveler folder.
+    struct PresetDirGuard
+    {
+        PresetDirGuard()
+            : dir (juce::File::getSpecialLocation (juce::File::tempDirectory)
+                       .getChildFile ("slvl_presets_" + juce::String (juce::Random().nextInt64())))
+        {
+            dir.createDirectory();
+            LivestreamLevelerProcessor::setUserPresetDirectoryForTest (dir);
+        }
+
+        ~PresetDirGuard()
+        {
+            LivestreamLevelerProcessor::setUserPresetDirectoryForTest (juce::File());
+            dir.deleteRecursively();
+        }
+
+        juce::File dir;
+    };
+
+    void testUserPresetSaveLoadRoundtrip()
+    {
+        // A preset rides the getStateInformation/setStateInformation path,
+        // so a save captures host params AND internal engine params (speed
+        // etc.) and a load restores both.
+        PresetDirGuard presets;
+        LivestreamLevelerProcessor processor;
+
+        CHECK (setProcessorParameter (processor, "target", -17.0f));
+        CHECK (setProcessorParameter (processor, "inTrim", 3.5f));
+        CHECK (setProcessorParameter (processor, "speed", 7.0f));
+
+        CHECK (processor.saveUserPreset ("Sunday Broadcast"));
+        CHECK (processor.getUserPresetNames().contains ("Sunday Broadcast"));
+
+        CHECK (setProcessorParameter (processor, "target", -8.0f));
+        CHECK (setProcessorParameter (processor, "inTrim", -6.0f));
+        CHECK (setProcessorParameter (processor, "speed", 1.0f));
+
+        CHECK (processor.loadUserPreset ("Sunday Broadcast"));
+        CHECK (std::abs (readProcessorParameter (processor, "target", 999.0f) - -17.0f) < 0.001f);
+        CHECK (std::abs (readProcessorParameter (processor, "inTrim", 999.0f) - 3.5f) < 0.001f);
+        CHECK (std::abs (readProcessorParameter (processor, "speed", 999.0f) - 7.0f) < 0.001f);
+
+        // Saving under the same name overwrites in place — still one entry.
+        CHECK (setProcessorParameter (processor, "target", -12.0f));
+        CHECK (processor.saveUserPreset ("Sunday Broadcast"));
+        CHECK (processor.getUserPresetNames().size() == 1);
+        CHECK (setProcessorParameter (processor, "target", -8.0f));
+        CHECK (processor.loadUserPreset ("Sunday Broadcast"));
+        CHECK (std::abs (readProcessorParameter (processor, "target", 999.0f) - -12.0f) < 0.001f);
+
+        // Unknown names don't load and don't delete.
+        CHECK (! processor.loadUserPreset ("Nope"));
+        CHECK (! processor.deleteUserPreset ("Nope"));
+
+        CHECK (processor.deleteUserPreset ("Sunday Broadcast"));
+        CHECK (processor.getUserPresetNames().isEmpty());
+        CHECK (! processor.deleteUserPreset ("Sunday Broadcast"));
+    }
+
+    void testUserPresetRejectsCorruptFiles()
+    {
+        PresetDirGuard presets;
+        LivestreamLevelerProcessor processor;
+
+        CHECK (setProcessorParameter (processor, "target", -18.0f));
+        const float targetBefore = readProcessorParameter (processor, "target", 999.0f);
+
+        const auto dir = LivestreamLevelerProcessor::getUserPresetDirectory();
+        CHECK (dir.createDirectory().wasOk());
+
+        CHECK (dir.getChildFile ("junk.slvp").replaceWithText ("not a juce plugin state blob"));
+        CHECK (! processor.loadUserPreset ("junk"));
+
+        CHECK (dir.getChildFile ("empty.slvp").create());
+        CHECK (! processor.loadUserPreset ("empty"));
+
+        juce::MemoryBlock huge;
+        huge.setSize (70 * 1024);   // past the 64 KB state guard
+        dir.getChildFile ("huge.slvp").replaceWithData (huge.getData(), huge.getSize());
+        CHECK (! processor.loadUserPreset ("huge"));
+
+        // Files on disk are listed even when their contents won't load.
+        CHECK (processor.getUserPresetNames().size() == 3);
+        CHECK (std::abs (readProcessorParameter (processor, "target", 999.0f) - targetBefore) < 0.001f);
+
+        // Deeply nested XML, well under the size cap, must be rejected by
+        // the nesting pre-scan before JUCE's recursive parser sees it.
+        juce::XmlElement deep ("PARAM");
+        auto* node = &deep;
+        for (int i = 0; i < 600; ++i)
+            node = node->createNewChildElement ("PARAM");
+        juce::MemoryBlock deepBlock;
+        LivestreamLevelerProcessor::copyXmlToBinary (deep, deepBlock);
+        CHECK (deepBlock.getSize() < 64 * 1024);
+        dir.getChildFile ("deep.slvp").replaceWithData (deepBlock.getData(), deepBlock.getSize());
+        CHECK (! processor.loadUserPreset ("deep"));
+        CHECK (std::abs (readProcessorParameter (processor, "target", 999.0f) - targetBefore) < 0.001f);
+    }
+
+    void testUserPresetNamesAreSanitizedToThePresetFolder()
+    {
+        PresetDirGuard presets;
+        LivestreamLevelerProcessor processor;
+
+        CHECK (LivestreamLevelerProcessor::sanitizeUserPresetName ("   ").isEmpty());
+        CHECK (LivestreamLevelerProcessor::sanitizeUserPresetName ("a/b\\c:d*e?f").containsChar ('/') == false);
+        CHECK (LivestreamLevelerProcessor::sanitizeUserPresetName ("a/b\\c:d*e?f").containsChar (':') == false);
+
+        CHECK (! processor.saveUserPreset (""));
+        CHECK (! processor.saveUserPreset ("   "));
+        CHECK (! processor.saveUserPreset ("///"));
+
+        // Traversal characters flatten to underscores and the edge dots go
+        // away: the file lands inside the preset folder as "evil.slvp" and
+        // loads through the same sanitized name.
+        CHECK (processor.saveUserPreset ("../evil"));
+        CHECK (processor.getUserPresetNames().size() == 1);
+        CHECK (presets.dir.getNumberOfChildFiles (juce::File::findFiles, "*") == 1);
+        CHECK (presets.dir.getChildFile ("evil.slvp").existsAsFile());
+
+        CHECK (setProcessorParameter (processor, "target", -10.0f));
+        CHECK (processor.saveUserPreset ("../evil"));
+        CHECK (setProcessorParameter (processor, "target", -20.0f));
+        CHECK (processor.loadUserPreset ("../evil"));
+        CHECK (std::abs (readProcessorParameter (processor, "target", 999.0f) - -10.0f) < 0.001f);
+    }
+
+    void testUserPresetUniqueDefaultName()
+    {
+        PresetDirGuard presets;
+        LivestreamLevelerProcessor processor;
+
+        CHECK (LivestreamLevelerProcessor::makeUniqueUserPresetName() == "New Preset");
+        CHECK (processor.saveUserPreset ("New Preset"));
+        CHECK (LivestreamLevelerProcessor::makeUniqueUserPresetName() == "New Preset 2");
+        CHECK (processor.saveUserPreset ("New Preset 2"));
+        CHECK (LivestreamLevelerProcessor::makeUniqueUserPresetName() == "New Preset 3");
+    }
+
     void testProcessorParameterIdsAreCurrent()
     {
         LivestreamLevelerProcessor processor;
@@ -5505,6 +5901,7 @@ int main()
     testTruePeakLimiterCeiling();
     testTruePeakLimiterTortureInputs();
     testTruePeakLimiterCeilingHoldsAtSmallBlocks();
+    testTruePeakLimiterSlicesOversizeBlocks();
     testTruePeakLimiterReconfiguresLookahead();
     testAgcGeneratedGainDirection();
     testAgcApplauseHoldsDialogScore();
@@ -5538,6 +5935,9 @@ int main()
     testAgcDialogBiasZeroLeavesNoTail();
     testAgcDialogBiasIsDecisiveOnConfidentSpeech();
     testAgcGateAndCollapseFreezeGainRide();
+    testAgcSpectralCollapseExitsOnSpeechBandContent();
+    testAgcSectionExpiresAfterLongGatedSilence();
+    testAgcMidStreamRePrepareResetsStateAndContinues();
     testVariCompAndSatGeneratedSafety();
     testVariCompOffClearsStaleState();
     testVariCompAndSatRejectUnsafeSamples();
@@ -5559,6 +5959,10 @@ int main()
     testProcessorRejectsMalformedState();
     testProcessorClampsRestoredParameterState();
     testProcessorRestoresStateContainingRetiredParameter();
+    testUserPresetSaveLoadRoundtrip();
+    testUserPresetRejectsCorruptFiles();
+    testUserPresetNamesAreSanitizedToThePresetFolder();
+    testUserPresetUniqueDefaultName();
     testProcessorParameterIdsAreCurrent();
     testTruePeakCeilingsAreHalfDbSteps();
     testFloorParameterUsesOneDbIncrements();

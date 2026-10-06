@@ -32,6 +32,8 @@ public:
         sr  = sanitizeSampleRate (sampleRate);
         nch = std::clamp (numChannels, 1, 64);
 
+        preparedBlockSize = std::max (1, maxBlockSize);
+
         os = std::make_unique<juce::dsp::Oversampling<float>>(
                  (size_t) nch,
                  2u,   // 2^2 = 4× oversampling
@@ -39,7 +41,7 @@ public:
                  true,
                  true);
 
-        os->initProcessing ((size_t) std::max (1, maxBlockSize));
+        os->initProcessing ((size_t) preparedBlockSize);
         os->reset();
 
         // Detector-only, but keep maximum quality: the standard FIR saves
@@ -51,9 +53,9 @@ public:
                      juce::dsp::Oversampling<float>::filterHalfBandFIREquiripple,
                      true,
                      true);
-        postOs->initProcessing ((size_t) std::max (1, maxBlockSize));
+        postOs->initProcessing ((size_t) preparedBlockSize);
         postOs->reset();
-        postScratch.setSize (nch, std::max (1, maxBlockSize));
+        postScratch.setSize (nch, preparedBlockSize);
         postScratch.clear();
 
         osFactor = 4;
@@ -102,6 +104,18 @@ public:
     {
         const int n = buffer.getNumSamples();
         if (n == 0 || os == nullptr || buffer.getNumChannels() < nch) return 0.0f;
+
+        if (preparedBlockSize > 0 && n > preparedBlockSize)
+        {
+            float peakGr = 0.0f;
+            for (int offset = 0; offset < n; offset += preparedBlockSize)
+            {
+                const int todo = std::min (preparedBlockSize, n - offset);
+                juce::AudioBuffer<float> slice (buffer.getArrayOfWritePointers(), nch, offset, todo);
+                peakGr = std::max (peakGr, process (slice));
+            }
+            return peakGr;
+        }
 
         // Oversampler is prepared for nch. Extra host channels used to
         // fail an exact-channel equality check and no-op the brickwall,
@@ -595,6 +609,7 @@ private:
     int    gainWritePos {0};
     int    currentMinReqGainPos {0};
     int    baseLatency {0};
+    int    preparedBlockSize {0};
     int    startupSafetySamplesRemaining {0};
     int    startupSafetyRampSamples {1};    // ~5 ms tail ramp back to unity
     bool   startupSafetyDecided {false};    // loud/quiet latched once per window

@@ -45,6 +45,10 @@ public:
 
     void getStateInformation (juce::MemoryBlock&) override;
     void setStateInformation (const void*, int) override;
+    // Full state (host params + internal params + version stamp) as a
+    // ValueTree — exactly what getStateInformation serializes. Exposed so
+    // the editor can snapshot on preset load and detect later edits.
+    juce::ValueTree captureFullState();
 
     juce::AudioProcessorValueTreeState apvts;
 
@@ -227,7 +231,26 @@ public:
     // Offline renderer only: pin AGC max boost without changing Range/cut.
     // Negative leaves the Range × 2.0 mapping in place.
     void setOfflineMaxBoostDb (float db) noexcept { offlineMaxBoostDb = db; }
-#endif
+    // Preset tests must not write into the build machine's real app-data
+    // folder; point this at a temp dir. Invalid File clears the override.
+    static void setUserPresetDirectoryForTest (const juce::File& dir);
+   #endif
+
+    // User presets — named snapshots of the full state, one file per preset
+    // under .../StreamLeveler/Presets. Save/load reuse getStateInformation /
+    // setStateInformation, so a preset inherits the same hostile-input guards
+    // (size cap, nesting pre-scan, sanitize) as a host project file.
+    static juce::File        getUserPresetDirectory();
+    static juce::StringArray getUserPresetNames();
+    // Default name for Save As: "New Preset", bumped to "New Preset 2", ...
+    // while a preset of that name already exists.
+    static juce::String      makeUniqueUserPresetName();
+    bool        saveUserPreset (const juce::String& name);
+    bool        loadUserPreset (const juce::String& name);
+    bool        deleteUserPreset (const juce::String& name);
+    // Trim, strip path separators / illegal filename characters, cap length.
+    // Empty result means the name is unusable.
+    static juce::String      sanitizeUserPresetName (const juce::String& raw);
 
     static juce::File getLicenseFile();
     static juce::File getActivationTokenFile();   // sibling file in the same dir, holds the ACTV- token
@@ -275,6 +298,9 @@ private:
     void createInternalParams();
     void appendInternalParamsToState (juce::ValueTree&) const;
     void applyInternalParamsFromState (const juce::ValueTree&);
+    // Shared by setStateInformation and loadUserPreset: size cap, nesting
+    // pre-scan, parse, sanitize, apply. False when the data was rejected.
+    bool tryApplyState (const void* data, int sizeInBytes);
     juce::OwnedArray<juce::RangedAudioParameter> internalParams;
 
     // OSC control surface for Bitfocus Companion.

@@ -38,6 +38,13 @@ namespace
     // stream. 0 = Mixed (bias knob live), 1 = Voice Only, 2 = Music Only.
     constexpr auto pContentMode = "contentMode";
 
+    // User-preset files hold the getStateInformation binary blob verbatim.
+    constexpr auto kPresetExtension = ".slvp";
+
+   #if STREAM_LEVELER_PROCESSOR_TEST
+    juce::File userPresetDirForTest;
+   #endif
+
     float readParamValue (const juce::RangedAudioParameter* param,
                           float fallback,
                           float minValue,
@@ -508,6 +515,115 @@ juce::File LivestreamLevelerProcessor::getActivationSeatsFile()
 juce::File LivestreamLevelerProcessor::getTrialStateFile()
 {
     return getLicenseFile().getParentDirectory().getChildFile ("trial.state");
+}
+
+juce::File LivestreamLevelerProcessor::getUserPresetDirectory()
+{
+   #if STREAM_LEVELER_PROCESSOR_TEST
+    if (userPresetDirForTest != juce::File())
+        return userPresetDirForTest;
+   #endif
+    return getLicenseFile().getParentDirectory().getChildFile ("Presets");
+}
+
+#if STREAM_LEVELER_PROCESSOR_TEST
+void LivestreamLevelerProcessor::setUserPresetDirectoryForTest (const juce::File& dir)
+{
+    userPresetDirForTest = dir;
+}
+#endif
+
+juce::String LivestreamLevelerProcessor::sanitizeUserPresetName (const juce::String& raw)
+{
+    juce::String out;
+    for (const auto c : raw.trim())
+    {
+        const bool illegal = c == '/' || c == '\\' || c == ':' || c == '*'
+                          || c == '?' || c == '"' || c == '<' || c == '>'
+                          || c == '|' || c < 0x20;
+        out << (illegal ? juce::juce_wchar ('_') : c);
+    }
+    // Strip leading/trailing '.' and '_' so a name that was all-illegal
+    // ("///") or all-dots comes back empty and is rejected, instead of
+    // becoming a run of underscores or a hidden file.
+    auto trimmed = out.trim();
+    int start = 0;
+    int end   = trimmed.length();
+    while (start < end && (trimmed[start] == '.' || trimmed[start] == '_'))
+        ++start;
+    while (end > start && (trimmed[end - 1] == '.' || trimmed[end - 1] == '_'))
+        --end;
+    return trimmed.substring (start, end).substring (0, 64);
+}
+
+juce::StringArray LivestreamLevelerProcessor::getUserPresetNames()
+{
+    juce::StringArray names;
+    for (const auto& f : getUserPresetDirectory().findChildFiles (
+             juce::File::findFiles, false, juce::String ("*") + kPresetExtension))
+        names.add (f.getFileNameWithoutExtension());
+    names.sortNatural();
+    return names;
+}
+
+juce::String LivestreamLevelerProcessor::makeUniqueUserPresetName()
+{
+    const auto existing = getUserPresetNames();
+    if (! existing.contains ("New Preset"))
+        return "New Preset";
+
+    for (int n = 2;; ++n)
+    {
+        const auto candidate = "New Preset " + juce::String (n);
+        if (! existing.contains (candidate))
+            return candidate;
+    }
+}
+
+bool LivestreamLevelerProcessor::saveUserPreset (const juce::String& name)
+{
+    const auto clean = sanitizeUserPresetName (name);
+    if (clean.isEmpty())
+        return false;
+
+    juce::MemoryBlock state;
+    getStateInformation (state);
+    if (state.getSize() == 0)
+        return false;
+
+    const auto dir = getUserPresetDirectory();
+    if (! dir.createDirectory().wasOk())
+        return false;
+
+    return dir.getChildFile (clean + kPresetExtension)
+              .replaceWithData (state.getData(), state.getSize());
+}
+
+bool LivestreamLevelerProcessor::loadUserPreset (const juce::String& name)
+{
+    const auto clean = sanitizeUserPresetName (name);
+    if (clean.isEmpty())
+        return false;
+
+    const auto file = getUserPresetDirectory().getChildFile (clean + kPresetExtension);
+    if (! file.existsAsFile())
+        return false;
+
+    juce::MemoryBlock data;
+    if (! file.loadFileAsData (data) || data.isEmpty())
+        return false;
+
+    return tryApplyState (data.getData(), (int) data.getSize());
+}
+
+bool LivestreamLevelerProcessor::deleteUserPreset (const juce::String& name)
+{
+    const auto clean = sanitizeUserPresetName (name);
+    if (clean.isEmpty())
+        return false;
+
+    const auto file = getUserPresetDirectory().getChildFile (clean + kPresetExtension);
+    return file.existsAsFile() && file.deleteFile();
 }
 
 void LivestreamLevelerProcessor::writeTrialState() const
@@ -1840,7 +1956,7 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     }
 }
 
-void LivestreamLevelerProcessor::getStateInformation (juce::MemoryBlock& destData)
+juce::ValueTree LivestreamLevelerProcessor::captureFullState()
 {
     auto state = apvts.copyState();
     appendInternalParamsToState (state);
@@ -1851,14 +1967,25 @@ void LivestreamLevelerProcessor::getStateInformation (juce::MemoryBlock& destDat
     // are the factory defaults. Older saves could carry a removed
     // preset (Safe Corporate) that had pulled those down.
     state.setProperty ("stateVersion", 2, nullptr);
+    return state;
+}
+
+void LivestreamLevelerProcessor::getStateInformation (juce::MemoryBlock& destData)
+{
+    auto state = captureFullState();
     if (auto xml = std::unique_ptr<juce::XmlElement> (state.createXml()))
         copyXmlToBinary (*xml, destData);
 }
 
 void LivestreamLevelerProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
+    tryApplyState (data, sizeInBytes);
+}
+
+bool LivestreamLevelerProcessor::tryApplyState (const void* data, int sizeInBytes)
+{
     if (data == nullptr || sizeInBytes <= 0)
-        return;
+        return false;
 
     // Hostile-project-file guards, applied BEFORE parsing because JUCE's
     // XML parser recurses once per nesting level — a crafted chunk of
@@ -1867,7 +1994,7 @@ void LivestreamLevelerProcessor::setStateInformation (const void* data, int size
     //     headroom and bounds the pre-scan below.
     constexpr int kMaxStateBytes = 64 * 1024;
     if (sizeInBytes > kMaxStateBytes)
-        return;
+        return false;
     // (2) Nesting-depth pre-scan: byte size alone doesn't bound depth
     //     (64 KB of "<a>" is ~20k levels — past a 1 MB Windows stack).
     //     Count opening tags, skipping closers, comments/declarations,
@@ -1895,39 +2022,41 @@ void LivestreamLevelerProcessor::setStateInformation (const void* data, int size
             const bool selfClosing = j < sizeInBytes && j > 0
                                   && bytes[j - 1] == (unsigned char) '/';
             if (! selfClosing && ++depth > 512)
-                return;
+                return false;
             i = j;
         }
     }
 
-    if (auto xml = std::unique_ptr<juce::XmlElement> (getXmlFromBinary (data, sizeInBytes)))
+    auto xml = std::unique_ptr<juce::XmlElement> (getXmlFromBinary (data, sizeInBytes));
+    if (xml == nullptr)
+        return false;
+
+    auto restored = juce::ValueTree::fromXml (*xml);
+    if (! sanitizeRestoredState (restored, *this))
+        return false;
+
+    const int stateVersion = (int) restored.getProperty ("stateVersion", 0);
+    applyInternalParamsFromState (restored);
+    if (stateVersion < 2)
     {
-        auto restored = juce::ValueTree::fromXml (*xml);
-        if (sanitizeRestoredState (restored, *this))
-        {
-            const int stateVersion = (int) restored.getProperty ("stateVersion", 0);
-            applyInternalParamsFromState (restored);
-            if (stateVersion < 2)
-            {
-                const char* engineIds[] {
-                    "speed", "agcRange", "pull", "outTrim",
-                    "variComp", "variSat", "variMode", "contentMode"
-                };
-                for (auto* id : engineIds)
-                    if (auto* p = findParameter (id))
-                        p->setValueNotifyingHost (p->getDefaultValue());
-            }
-            for (int i = restored.getNumChildren(); --i >= 0;)
-            {
-                auto child = restored.getChild (i);
-                if (! child.hasType ("PARAM"))
-                    continue;
-                if (apvts.getParameter (child.getProperty ("id").toString()) == nullptr)
-                    restored.removeChild (i, nullptr);
-            }
-            apvts.replaceState (restored);
-        }
+        const char* engineIds[] {
+            "speed", "agcRange", "pull", "outTrim",
+            "variComp", "variSat", "variMode", "contentMode"
+        };
+        for (auto* id : engineIds)
+            if (auto* p = findParameter (id))
+                p->setValueNotifyingHost (p->getDefaultValue());
     }
+    for (int i = restored.getNumChildren(); --i >= 0;)
+    {
+        auto child = restored.getChild (i);
+        if (! child.hasType ("PARAM"))
+            continue;
+        if (apvts.getParameter (child.getProperty ("id").toString()) == nullptr)
+            restored.removeChild (i, nullptr);
+    }
+    apvts.replaceState (restored);
+    return true;
 }
 
 juce::AudioProcessorEditor* LivestreamLevelerProcessor::createEditor()

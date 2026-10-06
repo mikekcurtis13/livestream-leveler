@@ -20,6 +20,15 @@ public:
         repaint();
     }
 
+    // Lit while the current state differs from the loaded preset — the
+    // header's "this setup has drifted" tell.
+    void setModified (bool shouldBeModified)
+    {
+        if (modified == shouldBeModified) return;
+        modified = shouldBeModified;
+        repaint();
+    }
+
     void setColours (juce::Colour bg, juce::Colour outline, juce::Colour text, juce::Colour arrow)
     {
         bgColour      = bg;
@@ -41,8 +50,10 @@ public:
         auto textArea = getLocalBounds().reduced (12, 0).withTrimmedRight (arrowZone);
         g.setColour (textColour);
         g.setFont (juce::Font (juce::FontOptions (13.0f)));
-        g.drawText (displayText.isEmpty() ? juce::String ("START HERE") : displayText,
-                    textArea, juce::Justification::centred, true);
+        auto text = displayText.isEmpty() ? juce::String ("START HERE") : displayText;
+        if (modified)
+            text << " *";
+        g.drawText (text, textArea, juce::Justification::centred, true);
 
         const float ax = (float) (getWidth() - 14);
         const float ay = (float) getHeight() * 0.5f;
@@ -64,6 +75,7 @@ public:
 
 private:
     juce::String displayText { "START HERE" };
+    bool modified { false };
     bool isHovering { false };
     juce::Colour bgColour, outlineColour, textColour, arrowColour;
 

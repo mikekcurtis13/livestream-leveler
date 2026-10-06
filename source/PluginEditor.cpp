@@ -6,6 +6,7 @@
 #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
 
 #include "BetaConfig.h"
+#include "StandaloneAudioSettings.h"
 #include "StandaloneDeviceLock.h"
 #include "TrialConfig.h"
 #include "TruePeakCeilings.h"
@@ -995,9 +996,12 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
                           kCol_brandCream,
                           kCol_brandCream.withAlpha (0.65f));
     presetBar.setPresetText ("START HERE");
-    presetBar.setTooltip ("Presets — START HERE is the default. Pick another to load a saved setup.");
+    presetBar.setTooltip ("Presets — START HERE is the default. Pick another to load "
+                          "a saved setup, or Save As New Preset... to keep your own.");
     presetBar.onClick = [this] { showPresetMenu(); };
     addAndMakeVisible (presetBar);
+    // Baseline for the modified flag: whatever state the editor opened with.
+    presetSnapshot = proc.captureFullState();
 
     // Labels — positioned manually in resized() so they sit below value text.
     styleLabel (inTrimLbl,     "Input Trim");
@@ -1114,10 +1118,15 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     // moves onto the wrong interface. The lock holds the chosen device,
     // going briefly silent and re-acquiring it rather than following the
     // default. getInstance() is null when hosted, so this is a no-op in
-    // the VST3/AU builds.
+    // the VST3/AU builds. Reconcile the restored channel masks with the
+    // saved Mono/stereo mode first, so the lock pins the corrected setup —
+    // a stale mono mask would otherwise be pinned for the whole session.
     if (proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone)
         if (auto* holder = juce::StandalonePluginHolder::getInstance())
+        {
+            mkc::reconcileStandaloneChannelMode (*holder);
             deviceLock = std::make_unique<StandaloneDeviceLock> (holder->deviceManager);
+        }
 }
 
 LivestreamLevelerEditor::~LivestreamLevelerEditor()
@@ -2408,8 +2417,10 @@ void LivestreamLevelerEditor::applyShowModeLock()
     // lock can be released. The Target marker drag and the INTEGRATED
     // reset on the LUFS hero are gated separately in mouseDown().
     if (locked)
+    {
         setFloorSelected (false);
         setTargetSelected (false);
+    }
 }
 
 // ─── Learn (trim calibration) ────────────────────────────────────────────────
@@ -2793,22 +2804,163 @@ void LivestreamLevelerEditor::showPresetMenu()
     if (showModeLocked)
         return;
 
+    constexpr int kFactoryBase = 1;
+    constexpr int kUserBase    = 1000;
+    constexpr int kSaveAs      = 2000;
+    constexpr int kDeleteBase  = 3000;
+
+    const auto userNames = proc.getUserPresetNames();
+    const bool unmodified = ! presetModified;
+
     juce::PopupMenu menu;
     for (int i = 0; i < mkc::factoryPresetCount(); ++i)
-        menu.addItem (i + 1, mkc::factoryPresetName (i), true, i == currentPresetIndex);
+        menu.addItem (kFactoryBase + i, mkc::factoryPresetName (i), true,
+                      unmodified && currentPresetName == mkc::factoryPresetName (i));
 
+    menu.addSeparator();
+    if (userNames.isEmpty())
+        menu.addItem (0, "No saved presets yet", false, false);
+    else
+        for (int i = 0; i < userNames.size(); ++i)
+            menu.addItem (kUserBase + i, userNames[i], true,
+                          unmodified && currentPresetName == userNames[i]);
+
+    menu.addSeparator();
+    menu.addItem (kSaveAs, "Save As New Preset...");
+
+    juce::PopupMenu deleteMenu;
+    for (int i = 0; i < userNames.size(); ++i)
+        deleteMenu.addItem (kDeleteBase + i, userNames[i]);
+    menu.addSubMenu ("Delete Preset", deleteMenu, ! userNames.isEmpty());
+
+    juce::Component::SafePointer<LivestreamLevelerEditor> safe (this);
     menu.showMenuAsync (juce::PopupMenu::Options()
                             .withTargetComponent (&presetBar)
                             .withMinimumWidth (presetBar.getWidth()),
-                        [this] (int result)
+                        [safe, userNames] (int result)
                         {
-                            if (result <= 0)
+                            if (safe == nullptr || result <= 0)
                                 return;
-                            const int index = result - 1;
-                            mkc::applyFactoryPreset (proc, index);
-                            currentPresetIndex = index;
-                            presetBar.setPresetText (mkc::factoryPresetName (index));
+
+                            if (result == kSaveAs)
+                            {
+                                safe->promptSaveUserPreset();
+                                return;
+                            }
+
+                            if (result >= kDeleteBase)
+                            {
+                                const auto name = userNames[result - kDeleteBase];
+                                juce::AlertWindow::showAsync (
+                                    juce::MessageBoxOptions()
+                                        .withIconType (juce::MessageBoxIconType::QuestionIcon)
+                                        .withTitle ("Delete Preset?")
+                                        .withMessage ("Delete \"" + name + "\"? This can't be undone.")
+                                        .withButton ("Delete")
+                                        .withButton ("Cancel")
+                                        .withAssociatedComponent (safe.getComponent()),
+                                    [safe, name] (int button)
+                                    {
+                                        if (button != 1 || safe == nullptr)
+                                            return;
+                                        if (safe->proc.deleteUserPreset (name)
+                                            && safe->currentPresetName == name)
+                                            safe->currentPresetName.clear();
+                                    });
+                                return;
+                            }
+
+                            if (result >= kUserBase)
+                            {
+                                const int index = result - kUserBase;
+                                if (index >= userNames.size())
+                                    return;
+                                const auto name = userNames[index];
+                                if (safe->proc.loadUserPreset (name))
+                                    safe->selectPreset (name);
+                                return;
+                            }
+
+                            const int index = result - kFactoryBase;
+                            if (index < 0 || index >= mkc::factoryPresetCount())
+                                return;
+                            mkc::applyFactoryPreset (safe->proc, index);
+                            safe->selectPreset (mkc::factoryPresetName (index));
                         });
+}
+
+void LivestreamLevelerEditor::selectPreset (const juce::String& name)
+{
+    currentPresetName = name;
+    presetSnapshot = proc.captureFullState();
+    presetModified = false;
+    presetBar.setPresetText (name);
+    presetBar.setModified (false);
+}
+
+void LivestreamLevelerEditor::promptSaveUserPreset()
+{
+    if (showModeLocked)
+        return;
+
+    auto* window = new juce::AlertWindow ("Save Preset", "Name this setup:",
+                                           juce::MessageBoxIconType::NoIcon);
+    // Prefill with an unused default ("New Preset", bumped while taken) — not
+    // the current preset's name, so the field can't be saved over by accident.
+    window->addTextEditor ("presetName", LivestreamLevelerProcessor::makeUniqueUserPresetName());
+    if (auto* editor = window->getTextEditor ("presetName"))
+        editor->selectAll();   // first keystroke replaces the suggested name
+    window->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+
+    juce::Component::SafePointer<LivestreamLevelerEditor> safe (this);
+    window->enterModalState (true, juce::ModalCallbackFunction::create (
+        [safe, window] (int result)
+        {
+            if (safe == nullptr || result != 1)
+                return;
+
+            const auto name = LivestreamLevelerProcessor::sanitizeUserPresetName (
+                window->getTextEditorContents ("presetName"));
+            if (name.isEmpty())
+                return;
+
+            auto saveNow = [safe] (const juce::String& presetName)
+            {
+                if (safe->proc.saveUserPreset (presetName))
+                    safe->selectPreset (presetName);
+            };
+
+            if (safe->proc.getUserPresetNames().contains (name))
+            {
+                juce::AlertWindow::showAsync (
+                    juce::MessageBoxOptions()
+                        .withIconType (juce::MessageBoxIconType::QuestionIcon)
+                        .withTitle ("Replace Preset?")
+                        .withMessage ("A preset named \"" + name
+                                      + "\" already exists. Replace it?")
+                        .withButton ("Replace")
+                        .withButton ("Cancel")
+                        .withAssociatedComponent (safe.getComponent()),
+                    [safe, name, saveNow] (int button)
+                    {
+                        if (button == 1 && safe != nullptr)
+                            saveNow (name);
+                    });
+                return;
+            }
+
+            saveNow (name);
+        }), true);
+}
+
+void LivestreamLevelerEditor::updatePresetModified()
+{
+    const bool dirty = ! proc.captureFullState().isEquivalentTo (presetSnapshot);
+    if (dirty == presetModified)
+        return;
+    presetModified = dirty;
+    presetBar.setModified (dirty);
 }
 
 void LivestreamLevelerEditor::showCeilingMenu()
@@ -2885,6 +3037,15 @@ void LivestreamLevelerEditor::timerCallback()
     }
     if (dataTick)
         syncOverlayState();
+
+    // Modified-since-preset-load flag — full-state value compare at 10 Hz.
+    // The snapshot only changes on preset actions, so this only flips when
+    // a knob, bypass, or host automation drifts off the loaded setup.
+    if (++presetDirtyCount >= 6)
+    {
+        presetDirtyCount = 0;
+        updatePresetModified();
+    }
 
     // Repaint the trial badge when the displayed day count changes.
     // Cheap repaint — just the 14 px strip below the title.
