@@ -1,0 +1,83 @@
+# Architecture
+
+[Home](Home.md) · [Signal chain](Signal-Chain.md)
+
+`LivestreamLevelerProcessor` (`source/PluginProcessor.h`) owns the audio path, license state, and the editor. DSP classes live as values on the processor. `OscBridge` is a `unique_ptr` so the processor header can forward-declare it.
+
+```mermaid
+flowchart TB
+    subgraph host [Host]
+        APVTS[APVTS — five operator params]
+    end
+    subgraph proc [LivestreamLevelerProcessor]
+        Internal[internalParams — engine knobs]
+        Chain[processInternalChunk]
+        License[license + trial atomics]
+        OSC[OscBridge]
+    end
+    subgraph dsp [source/dsp]
+        Flat[SpectralFlatness]
+        AGC[AgcLoop]
+        VC[VariComp]
+        VS[VariSaturator]
+        Lim[TruePeakLimiter]
+        Meters[LoudnessMeter x3 + input short-term]
+    end
+    Editor[LivestreamLevelerEditor]
+    APVTS --> Chain
+    Internal --> Chain
+    Chain --> Flat --> AGC --> VC --> VS --> Lim
+    Lim --> Meters
+    Chain --> Editor
+    License --> Chain
+    OSC --> APVTS
+    proc --> Editor
+```
+
+## Two parameter lists
+
+Hosts such as Gig Performer list every `AudioProcessor` parameter, even when `isAutomatable()` is false. Engine knobs therefore never join the processor parameter list.
+
+**Host APVTS** (`createLayout`) — the operator surface:
+
+| ID | Name | Range | Default |
+|----|------|-------|---------|
+| `inTrim` | Input Trim | −24 … +24 dB | 0 |
+| `target` | Target LUFS | −32 … −8 | −14 |
+| `floor` | Floor | −60 … −20 LUFS | −40 |
+| `voiceBias` | Voice Offset | 0 … 10 | 7 |
+| `truePeak` | Ceiling | −1 … −6 dBTP, 0.5 steps | −1 |
+
+**Internal** (`createInternalParams`) — saved in the session, not listed by the host:
+
+| ID | Default | What the chain does with it |
+|----|---------|------------------------------|
+| `speed` | 5 | AGC attack/release |
+| `agcRange` | 10 | Max boost ×2.0 dB, max cut ×2.4 dB |
+| `pull` | 8 | AGC depth 0.80 |
+| `outTrim` | 0 | Gain before the limiter, −12 … +12 dB |
+| `variComp` | 5 | Compressor amount 0.50 |
+| `variSat` | 3 | Saturator amount 0.30 |
+| `bypass` | off | 50 ms wet/dry crossfade |
+| `variMode` | Auto | Kept for old sessions. The chain ignores it and always auto-detects. |
+| `contentMode` | Mixed | Same. Voice Offset is the only voice control. |
+
+`findParameter` searches APVTS first, then `internalParams`.
+
+Session XML is stamped `stateVersion` 2. Saves older than that reset the engine IDs above to factory defaults so a removed preset cannot keep a pulled-down range or compressor. Restore refuses blobs over 64 KB and XML nested deeper than 512, before JUCE parses them.
+
+## Process entry
+
+`processBlock` and `processBlockBypassed` both call `processInternal`. Host bypass keeps the detectors running and outputs the latency-matched dry signal, so coming out of bypass does not re-attack the AGC from unity.
+
+`processInternal` sanitizes non-finite samples, then chunks the buffer to the dry-delay scratch size and calls `processInternalChunk`. The chunk is the real chain. See [Signal chain](Signal-Chain.md).
+
+Reported latency equals the true-peak limiter (`4×` oversampling plus 1 ms lookahead). A dry delay of that length is what bypass crossfades against.
+
+## Editor
+
+`PluginEditor.cpp` is the meters, the three knobs, Learn, LOCK, the trial/activate overlay, and standalone input mute. Unit tests compile the processor with `STREAM_LEVELER_PROCESSOR_TEST`, and `createEditor()` returns null in that build. The test binary also forces `licensed = true` after load so DSP tests are not stuck in passthrough.
+
+## Standalone
+
+On macOS, CMake patches JUCE's `juce_StandaloneFilterWindow.h` so Audio/MIDI Settings calls `mkc::launchStandaloneAudioSettings`. That panel is mono-aware: one input and one output when Mono is on. The standalone app starts with input muted. Post-build copies a hand-built `Icon.icns` and ad-hoc signs the bundle so microphone permission sticks.

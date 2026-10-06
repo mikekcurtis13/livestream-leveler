@@ -4,6 +4,8 @@ Broadcast loudness leveling for live stream feeds — AU, VST3, and Standalone f
 
 **Product docs:** [`docs/manual.md`](docs/manual.md) · [`docs/index.html`](docs/index.html) (sales page)
 
+**Code wiki:** [`wiki/Home.md`](wiki/Home.md)
+
 ## Build
 
 Requires CMake 3.22+, a C++20 compiler, and network access on first configure (JUCE is fetched via `FetchContent`).

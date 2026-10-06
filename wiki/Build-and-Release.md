@@ -1,0 +1,50 @@
+# Build, test, release
+
+[Home](Home.md) · [Licensing and trial](Licensing.md)
+
+CMake 3.22+, C++20. First configure fetches JUCE 8.0.4 with `FetchContent` (network once, then `build/_deps/`).
+
+```bash
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+```
+
+Paid-config defaults: beta expiry off, and therefore legacy SLVL- keys off. Pass `ON` only for a time-gated beta.
+
+```bash
+-DSTREAM_LEVELER_ENABLE_BETA_EXPIRY=OFF
+-DSTREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS=OFF
+-DSTREAM_LEVELER_COPY_AFTER_BUILD=OFF
+```
+
+`COPY_AFTER_BUILD` defaults on for local dev so the plugin lands in the system folder. CI passes off. On macOS, `cmake --build build --target StreamLeveler_InstallLocalMac` copies AU and VST3 after a build. Formats are VST3, AU, and Standalone on Apple; VST3 and Standalone elsewhere. Deployment target 10.15, universal `arm64;x86_64`.
+
+On Linux images where `c++` is clang and libstdc++ will not link, configure with `CC=gcc CXX=g++`.
+
+## Targets
+
+| Target | CTest? | Role |
+|--------|--------|------|
+| `StreamLeveler` | — | The plugin |
+| `StreamLevelerTests` | yes | Processor + DSP + license checks. No third-party framework. |
+| `StreamLevelerRender` | no | `StreamLevelerRender in.wav out.wav`. Full chain, prints activity stats. |
+| `StreamLevelerBench` | no | Manual DSP cost. Does not link the processor. |
+| `StreamLevelerKeygen` | no | Prints an SLVL- key for a tester name. |
+| `StreamLevelerInitKeys` | no | RSA keypair for a keyserver. |
+
+```bash
+cmake --build build --target StreamLevelerTests
+ctest --test-dir build --output-on-failure
+```
+
+Optional golden-audio tests take WAV paths as CMake cache variables (`STREAM_LEVELER_MOSAIC_PRE_WAV` and the other `STREAM_LEVELER_*_WAV` entries in `CMakeLists.txt`). Unset, those cases skip. The renderer is the right tool for a long fixture. Speech-like audio exercises AGC boost. A loud burst exercises the leveler cut and the limiter. A bare tone will not look like dialog — see [AGC and voice](AGC.md).
+
+`StreamLevelerTests` compiles `PluginProcessor.cpp` with `STREAM_LEVELER_PROCESSOR_TEST`. That build starts licensed, skips trial disk writes, and has no editor.
+
+## CI
+
+`.github/workflows/build-windows.yml` runs tests on pull requests and on `main`. Signing and the installer are tag-only.
+
+`.github/workflows/build-macos.yml` runs on `v*` tags and on `workflow_dispatch`. A tag must match `project(StreamLeveler VERSION …)` in `CMakeLists.txt` (`v1.0.13` or `v1.0.13-rc1`). The signed, notarized macOS installer is published to the public `livestream-leveler-dist` repo, alongside the Windows assets from the other workflow.
+
+Local macOS post-build also ad-hoc signs each bundle after swapping `Icon.icns`, and stamps a Bluetooth usage string on the Standalone `Info.plist`. That seal is what lets microphone permission persist across relaunch.
