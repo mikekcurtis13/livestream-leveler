@@ -3,444 +3,766 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Livestream Leveler — loudness that holds, for live stream feeds</title>
-<meta name="description" content="Bumper-bowling for stream feeds. Livestream Leveler holds your loudness target through music, dialog, and unpredictable transitions — without squashing the life out of your mix. AU, VST3, and Standalone for macOS and Windows.">
+<title>Livestream Leveler — the stream feed holds</title>
+<meta name="description" content="Bumper bowling for the stream bus. Livestream Leveler holds loudness through music, voice, and the swings between them, while you mix the room. AU, VST3, and Standalone for macOS and Windows.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500..700;1,9..144,500..700&family=Mulish:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="icon" href="brand/mkc-logo-primary.svg" type="image/svg+xml">
 <style>
   :root {
-    --bg:        #080e10;
-    --panel:     #050b0d;
-    --panel2:    #0a141a;
-    --teal:      #01414c;
-    --teal-mid:  #0f6878;
-    --teal-bri:  #2aabbd;
-    --coral:     #e55a53;
-    --sage:      #83ada3;
-    --tan:       #a18d6c;
-    --cream:     #ece3d2;
-    --border:    rgba(236, 227, 210, 0.15);
-    --dim:       rgba(236, 227, 210, 0.42);
-    --mid:       rgba(236, 227, 210, 0.65);
+    --ink: #01414c;
+    --ink-soft: #3d6670;
+    --ink-deep: #022f37;
+    --paper: #ece3d2;
+    --paper-muted: #f5efde;
+    --paper-bright: #fff;
+    --line: #d9cfbd;
+    --coral: #e55a53;
+    --coral-deep: #c64a44;
+    --coral-soft: #f28b84;
+    --sage: #83ada3;
+    --sage-deep: #3b6c63;
+    --tan: #a18d6c;
+    --display: "Fraunces", Georgia, "Times New Roman", serif;
+    --body: "Mulish", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --shadow-card: 0 1px 2px #01414c0f, 0 2px 8px #01414c0d;
+    --shadow-hover: 0 2px 4px #01414c14, 0 10px 24px #01414c1f;
+    --shadow-panel: 0 1rem 3rem #01414c2e;
   }
 
   * { box-sizing: border-box; }
-
   html { scroll-behavior: smooth; }
-
-  html, body {
-    margin: 0; padding: 0;
-    background: var(--bg);
-    color: var(--cream);
-    font-family: -apple-system, "Helvetica Neue", "Segoe UI", system-ui, sans-serif;
-    font-size: 16px;
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--body);
+    font-size: 17px;
     line-height: 1.6;
     -webkit-font-smoothing: antialiased;
   }
-
-  a { color: var(--teal-bri); text-decoration: none; }
-  a:hover { text-decoration: underline; }
-
-  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 28px; }
+  img { max-width: 100%; display: block; }
+  a { color: inherit; }
+  .wrap { width: min(72rem, calc(100% - 3rem)); margin: 0 auto; }
 
   .eyebrow {
-    color: var(--teal-bri);
-    font-size: 12.5px;
-    letter-spacing: 0.18em;
+    display: flex;
+    align-items: center;
+    gap: 0.7rem;
+    margin: 0 0 0.85rem;
+    font-size: 0.75rem;
+    font-weight: 800;
+    letter-spacing: 0.16em;
     text-transform: uppercase;
-    font-weight: 600;
-    margin: 0 0 14px;
+    color: var(--ink-soft);
+  }
+  .eyebrow::before {
+    content: "";
+    width: 1.6rem;
+    height: 2px;
+    background: var(--coral);
+    flex: none;
   }
 
-  /* ---------- Top nav ---------- */
-  nav.top {
-    position: sticky; top: 0; z-index: 50;
-    background: rgba(8, 14, 16, 0.82);
-    backdrop-filter: saturate(140%) blur(12px);
-    -webkit-backdrop-filter: saturate(140%) blur(12px);
-    border-bottom: 1px solid var(--border);
+  /* ---------- Nav ---------- */
+  .site-nav {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    background: rgba(255, 255, 255, 0.78);
+    backdrop-filter: blur(14px) saturate(1.2);
+    -webkit-backdrop-filter: blur(14px) saturate(1.2);
+    border-bottom: 1px solid rgba(1, 65, 76, 0.1);
+    box-shadow: inset 0 1px rgba(255, 255, 255, 0.7), 0 8px 24px rgba(1, 65, 76, 0.07);
   }
-  nav.top .wrap {
-    display: flex; align-items: center; gap: 28px;
-    height: 62px;
+  .site-nav .wrap {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1.25rem;
+    min-height: 4.25rem;
+    padding: 0.7rem 0;
   }
-  nav.top .brand {
-    font-weight: 600; font-size: 16px; color: var(--cream);
-    letter-spacing: 0.01em; margin-right: auto;
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    text-decoration: none;
   }
-  nav.top .brand .mkc { color: var(--coral); font-weight: 700; }
-  nav.top a.link {
-    color: var(--mid); font-size: 14px; font-weight: 500;
+  .brand img { height: 2.15rem; width: auto; }
+  .brand span {
+    font-size: 0.92rem;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    color: var(--ink-soft);
   }
-  nav.top a.link:hover { color: var(--cream); text-decoration: none; }
-  @media (max-width: 760px) { nav.top a.link { display: none; } }
+  .nav-links { display: flex; align-items: center; gap: 1.35rem; }
+  .nav-links a {
+    text-decoration: none;
+    font-size: 0.92rem;
+    font-weight: 600;
+    color: var(--ink-soft);
+  }
+  .nav-links a:hover { color: var(--ink); }
 
   .btn {
-    display: inline-block;
-    font-size: 14.5px; font-weight: 600;
-    padding: 11px 20px; border-radius: 999px;
-    border: 1px solid transparent; cursor: pointer;
-    transition: transform 0.08s ease, background 0.15s ease, border-color 0.15s ease;
-    letter-spacing: 0.01em;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    padding: 0.72rem 1.05rem;
+    border-radius: 0.45rem;
+    border: 1px solid transparent;
+    font-family: inherit;
+    font-size: 0.95rem;
+    font-weight: 700;
+    text-decoration: none;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
   }
-  .btn:hover { text-decoration: none; transform: translateY(-1px); }
-  .btn-primary { background: var(--coral); color: #120605; border-color: var(--coral); }
-  .btn-primary:hover { background: #f06a62; }
-  .btn-ghost { background: transparent; color: var(--cream); border-color: var(--border); }
-  .btn-ghost:hover { border-color: var(--teal-bri); color: var(--teal-bri); }
-  .btn-sm { padding: 8px 16px; font-size: 13.5px; }
+  .btn:hover { transform: translateY(-1px); }
+  .btn-coral { background: var(--coral-deep); color: white; box-shadow: 0 1px 2px #c64a4459, 0 4px 12px #c64a4440; }
+  .btn-coral:hover { background: var(--ink); color: var(--coral-soft); }
+  .btn-ghost { background: transparent; color: var(--ink); border-color: var(--line); }
+  .btn-ghost:hover { border-color: var(--ink); background: var(--paper-bright); }
+  .btn-on-dark { background: var(--coral-deep); color: white; }
+  .btn-on-dark:hover { background: var(--paper); color: var(--ink); }
+  .btn-ghost-light { background: transparent; color: var(--paper); border-color: rgba(236, 227, 210, 0.35); }
+  .btn-ghost-light:hover { border-color: var(--paper); color: white; }
 
   /* ---------- Hero ---------- */
-  header.hero { padding: 92px 0 64px; border-bottom: 1px solid var(--border); }
-  header.hero h1 {
-    font-size: 60px; font-weight: 500; line-height: 1.04;
-    letter-spacing: -0.02em; margin: 0 0 22px; max-width: 16ch;
+  .hero { position: relative; overflow: hidden; padding: 4.5rem 0 1rem; }
+  .hero-wash {
+    pointer-events: none;
+    position: absolute;
+    inset: -6% -4% auto;
+    height: min(34rem, 80vw);
   }
-  header.hero h1 .accent { color: var(--coral); }
-  header.hero .lede {
-    font-size: 20px; color: var(--mid); max-width: 56ch; margin: 0 0 32px;
+  .hero-wash svg { width: 100%; height: 100%; }
+  .hero h1 {
+    margin: 0;
+    max-width: 16em;
+    font-family: var(--display);
+    font-weight: 560;
+    font-size: clamp(2.45rem, 5vw, 4.35rem);
+    letter-spacing: -0.025em;
+    line-height: 1.04;
   }
-  header.hero .lede strong { color: var(--cream); font-weight: 600; }
-  .cta-row { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
-  .microcopy { color: var(--dim); font-size: 13.5px; margin: 18px 0 0; }
-  .microcopy .badge {
-    font-family: "SF Mono", Menlo, monospace; font-size: 12px;
-    color: var(--sage); border: 1px solid var(--border); border-radius: 4px;
-    padding: 2px 7px; margin-right: 8px;
+  .hero h1 .accent {
+    display: block;
+    margin-top: 0.22em;
+    color: var(--coral-deep);
+    font-style: italic;
+    font-weight: 500;
   }
-  .hero-shot {
-    margin-top: 54px; border: 1px solid var(--border); border-radius: 10px;
-    overflow: hidden; box-shadow: 0 30px 80px rgba(0,0,0,0.55);
-    line-height: 0;
+  .lede {
+    max-width: 40rem;
+    margin: 1.35rem 0 0;
+    font-size: 1.12rem;
+    line-height: 1.65;
+    color: var(--ink-soft);
   }
-  .hero-shot img { width: 100%; height: auto; display: block; }
-  @media (max-width: 760px) {
-    header.hero { padding: 56px 0 44px; }
-    header.hero h1 { font-size: 38px; }
-    header.hero .lede { font-size: 17px; }
+  .cta-row { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 1.7rem; }
+  .micro {
+    margin: 0.9rem 0 0;
+    color: var(--ink-soft);
+    font-size: 0.92rem;
+  }
+  .platforms {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    margin: 1.15rem 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .platforms li {
+    padding: 0.28rem 0.6rem;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.55);
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: var(--ink-soft);
   }
 
-  /* ---------- Section scaffolding ---------- */
-  section { padding: 78px 0; border-bottom: 1px solid var(--border); }
-  .sec-num {
-    font-family: "SF Mono", Menlo, monospace; color: var(--teal-bri);
-    font-size: 13px; letter-spacing: 0.1em; margin: 0 0 10px;
+  .hero-frame {
+    margin: 2.4rem 0 0;
+    padding: 0.55rem;
+    background: rgba(255, 255, 255, 0.72);
+    border: 1px solid rgba(1, 65, 76, 0.08);
+    border-radius: 1.1rem;
+    box-shadow: var(--shadow-panel);
   }
+  .hero-frame img {
+    width: 100%;
+    height: auto;
+    border-radius: 0.7rem;
+    background: var(--ink-deep);
+  }
+  .video-slot {
+    margin: 1rem 0 0;
+    border-radius: 1.1rem;
+    overflow: hidden;
+    background:
+      radial-gradient(ellipse at 50% 120%, rgba(229, 90, 83, 0.28), transparent 55%),
+      linear-gradient(160deg, var(--ink) 0%, var(--ink-deep) 100%);
+    min-height: 18rem;
+    display: grid;
+    place-items: center;
+    text-align: center;
+    color: var(--paper);
+    box-shadow: var(--shadow-card);
+  }
+  .play {
+    width: 4.2rem;
+    height: 4.2rem;
+    border-radius: 999px;
+    border: 1.5px solid rgba(236, 227, 210, 0.45);
+    display: grid;
+    place-items: center;
+    margin: 0 auto 0.9rem;
+  }
+  .play span {
+    display: block;
+    width: 0;
+    height: 0;
+    border-style: solid;
+    border-width: 0.55rem 0 0.55rem 0.9rem;
+    border-color: transparent transparent transparent var(--paper);
+    margin-left: 0.2rem;
+  }
+  .video-slot strong {
+    display: block;
+    font-family: var(--display);
+    font-size: 1.7rem;
+    font-weight: 560;
+  }
+  .video-slot p { margin: 0.35rem 0 0; color: rgba(236, 227, 210, 0.72); font-size: 0.95rem; }
+
+  /* ---------- Sections ---------- */
+  section { padding: 4.75rem 0; }
   h2 {
-    font-size: 34px; font-weight: 500; letter-spacing: -0.015em;
-    margin: 0 0 18px; line-height: 1.12; max-width: 22ch;
+    margin: 0;
+    font-family: var(--display);
+    font-weight: 560;
+    font-size: clamp(2rem, 3.4vw, 2.7rem);
+    letter-spacing: -0.02em;
+    line-height: 1.12;
   }
-  .sec-lede { font-size: 18px; color: var(--mid); max-width: 60ch; margin: 0 0 8px; }
-  .sec-lede strong { color: var(--cream); font-weight: 600; }
-  p { color: var(--mid); }
-  em { color: var(--cream); font-style: italic; }
+  .sec-intro { max-width: 40rem; color: var(--ink-soft); font-size: 1.08rem; }
 
-  /* contrast list (the "while you mix FOH" triad) */
-  .swap { list-style: none; padding: 0; margin: 26px 0 0; display: grid; gap: 12px; max-width: 60ch; }
-  .swap li {
-    display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 16px;
-    background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
-    padding: 14px 18px; color: var(--cream); font-size: 15px;
+  .swings {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 0.9rem;
+    margin-top: 1.8rem;
   }
-  .swap .arrow { color: var(--coral); font-family: "SF Mono", monospace; }
-  @media (max-width: 600px) { .swap li { grid-template-columns: 1fr; gap: 4px; text-align: left; } .swap .arrow { display: none; } }
-
-  /* signal flow */
-  .flow {
-    background: var(--panel); border: 1px solid var(--border);
-    border-left: 3px solid var(--teal-bri); border-radius: 0 6px 6px 0;
-    padding: 18px 22px; margin: 26px 0; font-family: "SF Mono", Menlo, monospace;
-    font-size: 14.5px; color: var(--cream); overflow-x: auto;
+  .swing {
+    background: var(--paper-bright);
+    border: 1px solid var(--line);
+    border-radius: 1rem;
+    padding: 1.2rem 1.15rem 1.15rem;
+    box-shadow: var(--shadow-card);
   }
-  .flow .stage { color: var(--tan); }
-  .flow .arrow { color: var(--dim); margin: 0 8px; }
-
-  /* chain list */
-  .chain { list-style: none; padding: 0; margin: 22px 0 0; max-width: 64ch; }
-  .chain li { color: var(--mid); font-size: 16px; padding: 12px 0; border-top: 1px solid var(--border); }
-  .chain li:first-child { border-top: none; }
-  .chain b { color: var(--cream); font-weight: 600; }
-
-  /* feature grid */
-  .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 1px; background: var(--border);
-    border: 1px solid var(--border); border-radius: 10px; overflow: hidden; margin-top: 36px; }
-  .grid .cell { background: var(--bg); padding: 28px 26px; }
-  .grid .cell h3 {
-    font-size: 17px; font-weight: 600; color: var(--cream); margin: 0 0 8px;
-    display: flex; align-items: center; gap: 10px;
+  .swap-from { margin: 0; font-weight: 800; color: var(--ink); }
+  .swap-arrow {
+    margin: 0.55rem 0;
+    color: var(--coral-deep);
+    font-weight: 800;
+    letter-spacing: 0.08em;
   }
-  .grid .cell h3::before {
-    content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--tan); flex: none;
+  .swap-to { margin: 0; color: var(--ink-soft); }
+
+  .chain {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 0.7rem;
+    margin: 1.6rem 0 0.4rem;
+    padding: 0;
+    list-style: none;
   }
-  .grid .cell.coral h3::before { background: var(--coral); }
-  .grid .cell.sage  h3::before { background: var(--sage); }
-  .grid .cell.teal  h3::before { background: var(--teal-bri); }
-  .grid .cell p { margin: 0; font-size: 15px; }
-  .grid .cell .q { color: var(--cream); font-size: 16px; line-height: 1.55; }
-  .grid .cell .who { color: var(--dim); font-size: 14px; margin: 16px 0 0; }
-  .grid .cell .who b { color: var(--sage); font-weight: 600; }
-  @media (max-width: 640px) { .grid { grid-template-columns: 1fr; } }
-
-  /* use-case chips */
-  .cases { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 30px; }
-  .cases .chip {
-    background: var(--panel); border: 1px solid var(--border); border-radius: 999px;
-    padding: 10px 18px; font-size: 15px; color: var(--cream);
+  .chain li {
+    background: linear-gradient(160deg, var(--ink) 0%, var(--ink-deep) 100%);
+    color: var(--paper);
+    border-radius: 0.9rem;
+    padding: 1rem 0.9rem 1.05rem;
+    min-height: 7.2rem;
+    box-shadow: var(--shadow-card);
   }
-  .cases .chip span { color: var(--teal-bri); margin-right: 8px; }
+  .chain .n {
+    display: block;
+    font-size: 0.72rem;
+    font-weight: 800;
+    letter-spacing: 0.14em;
+    color: var(--coral-soft);
+    margin-bottom: 0.45rem;
+  }
+  .chain strong { display: block; font-family: var(--display); font-size: 1.2rem; font-weight: 560; line-height: 1.2; }
+  .stages { list-style: none; padding: 0; margin: 1.4rem 0 0; max-width: 46rem; }
+  .stages li {
+    padding: 0.95rem 0;
+    border-top: 1px solid var(--line);
+    color: var(--ink-soft);
+  }
+  .stages li:first-child { border-top: none; }
+  .stages b { color: var(--ink); }
+  .standards { color: var(--ink-soft); max-width: 42rem; }
 
-  /* origin */
-  .origin { display: grid; grid-template-columns: 1fr; gap: 4px; }
-  .origin p { font-size: 17px; max-width: 64ch; }
-  .origin .sig { color: var(--coral); font-weight: 700; margin-top: 8px; font-size: 17px; }
+  .uses { display: flex; flex-wrap: wrap; gap: 0.55rem; margin-top: 1.3rem; padding: 0; list-style: none; }
+  .uses li {
+    background: var(--paper-bright);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 0.55rem 0.9rem;
+    font-weight: 700;
+    font-size: 0.95rem;
+  }
 
-  /* pricing */
+  .feature-split {
+    display: grid;
+    grid-template-columns: 1.05fr 0.95fr;
+    gap: 1.4rem;
+    align-items: center;
+    margin-top: 1.6rem;
+  }
+  .feature-split.flip { grid-template-columns: 0.95fr 1.05fr; }
+  .feature-split.flip .copy { order: 2; }
+  .slot {
+    min-height: 16rem;
+    border-radius: 1rem;
+    border: 1.5px dashed rgba(1, 65, 76, 0.28);
+    background:
+      linear-gradient(180deg, rgba(255,255,255,0.55), rgba(236, 227, 210, 0.3));
+    display: grid;
+    place-items: center;
+    text-align: center;
+    padding: 1.5rem;
+    color: var(--ink-soft);
+  }
+  .slot b { display: block; color: var(--ink); font-family: var(--display); font-size: 1.35rem; font-weight: 560; }
+  .slot span { display: block; margin-top: 0.35rem; font-size: 0.88rem; }
+
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.9rem;
+    margin-top: 1rem;
+  }
+  .card {
+    background: var(--paper-bright);
+    border: 1px solid var(--line);
+    border-radius: 1rem;
+    padding: 1.25rem 1.2rem 1.15rem;
+    box-shadow: var(--shadow-card);
+  }
+  .card h3, .feature-split h3 {
+    margin: 0 0 0.4rem;
+    font-family: var(--display);
+    font-size: 1.45rem;
+    font-weight: 560;
+  }
+  .card p, .feature-split p { margin: 0; color: var(--ink-soft); }
+
+  .origin { max-width: 42rem; }
+  .origin p { color: var(--ink-soft); font-size: 1.08rem; }
+  .sig {
+    font-family: var(--display);
+    font-style: italic;
+    font-size: 1.5rem;
+    color: var(--coral-deep);
+    margin: 0.2rem 0 0;
+  }
+
+  .quote-card {
+    max-width: 46rem;
+    margin-top: 0.4rem;
+    background: var(--paper-bright);
+    border: 1px solid var(--line);
+    border-radius: 1.1rem;
+    padding: 1.8rem 1.7rem;
+    box-shadow: var(--shadow-card);
+  }
+  .quote-card blockquote {
+    margin: 0;
+    font-family: var(--display);
+    font-weight: 500;
+    font-size: clamp(1.45rem, 2.4vw, 1.9rem);
+    line-height: 1.25;
+    letter-spacing: -0.02em;
+  }
+  .who { margin: 1rem 0 0; color: var(--ink-soft); font-weight: 700; }
+  .who b { color: var(--ink); }
+
+  .price-wrap { display: grid; grid-template-columns: 1fr 22rem; gap: 2.5rem; align-items: start; }
   .price-card {
-    max-width: 460px; margin: 36px auto 0; background: var(--panel);
-    border: 1px solid var(--border); border-radius: 14px; padding: 36px 34px; text-align: center;
+    background: var(--paper-bright);
+    border: 1px solid var(--line);
+    border-radius: 1.15rem;
+    padding: 1.6rem 1.5rem 1.4rem;
+    box-shadow: var(--shadow-hover);
   }
-  .price-card .name { font-size: 18px; font-weight: 600; color: var(--cream); }
-  .price-card .price { font-size: 52px; font-weight: 500; letter-spacing: -0.02em; margin: 14px 0 4px; }
-  .price-card .price .unit { font-size: 16px; color: var(--dim); font-weight: 400; }
-  .price-card .note { color: var(--dim); font-size: 13.5px; margin: 0 0 24px; }
-  .price-card ul { list-style: none; padding: 0; margin: 0 0 28px; text-align: left; }
-  .price-card li { color: var(--mid); font-size: 15px; padding: 8px 0 8px 28px; position: relative; border-top: 1px solid var(--border); }
-  .price-card li:first-child { border-top: none; }
-  .price-card li::before { content: "›"; position: absolute; left: 6px; color: var(--sage); }
+  .price {
+    margin: 0.2rem 0 0.15rem;
+    font-family: var(--display);
+    font-size: 4rem;
+    font-weight: 560;
+    letter-spacing: -0.03em;
+    line-height: 1;
+  }
+  .price span { font-family: var(--body); font-size: 1rem; font-weight: 700; color: var(--ink-soft); letter-spacing: 0; }
+  .price-card .note { margin: 0 0 1rem; color: var(--ink-soft); font-size: 0.92rem; }
+  .price-card ul { list-style: none; padding: 0; margin: 0 0 1.2rem; }
+  .price-card li {
+    padding: 0.55rem 0 0.55rem 1.15rem;
+    border-top: 1px solid var(--line);
+    color: var(--ink-soft);
+    position: relative;
+  }
+  .price-card li::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 0.95rem;
+    width: 0.4rem;
+    height: 0.4rem;
+    border-radius: 99px;
+    background: var(--sage);
+  }
   .price-card .btn { width: 100%; }
 
-  /* final CTA */
-  section.final { text-align: center; border-bottom: none; }
-  section.final h2 { margin: 0 auto 16px; max-width: 18ch; }
-  section.final .sec-lede { margin: 0 auto 30px; }
+  .final {
+    background: linear-gradient(160deg, var(--ink) 0%, var(--ink-deep) 100%);
+    color: var(--paper);
+    text-align: left;
+  }
+  .final h2 { color: var(--paper); max-width: 16em; }
+  .final .sec-intro { color: rgba(236, 227, 210, 0.78); }
 
-  /* footer */
-  footer { background: var(--panel); border-top: 1px solid var(--border); padding: 56px 0 40px; }
-  .foot-grid { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap: 32px; }
-  footer .brand { font-weight: 600; color: var(--cream); margin: 0 0 8px; }
-  footer .brand .mkc { color: var(--coral); }
-  footer p.small { color: var(--dim); font-size: 14px; max-width: 36ch; }
-  footer h4 { font-size: 12px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--teal-bri); margin: 0 0 14px; font-weight: 700; }
-  footer ul { list-style: none; padding: 0; margin: 0; }
-  footer li { margin-bottom: 10px; }
-  footer li a { color: var(--mid); font-size: 14.5px; }
-  footer li a:hover { color: var(--cream); text-decoration: none; }
-  .foot-legal { margin-top: 44px; padding-top: 24px; border-top: 1px solid var(--border); color: var(--dim); font-size: 13px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
-  @media (max-width: 760px) { .foot-grid { grid-template-columns: 1fr 1fr; } }
+  footer {
+    background: var(--paper-muted);
+    border-top: 1px solid var(--line);
+    padding: 2.6rem 0 2rem;
+  }
+  .foot {
+    display: flex;
+    justify-content: space-between;
+    gap: 2rem;
+    flex-wrap: wrap;
+  }
+  .foot .brand span { color: var(--ink); }
+  footer p { margin: 0.7rem 0 0; max-width: 28rem; color: var(--ink-soft); font-size: 0.95rem; }
+  .foot-links { display: flex; gap: 2.2rem; }
+  .foot-links h4 {
+    margin: 0 0 0.55rem;
+    font-size: 0.72rem;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--coral-deep);
+  }
+  .foot-links ul { list-style: none; margin: 0; padding: 0; }
+  .foot-links li { margin: 0 0 0.4rem; }
+  .foot-links a { color: var(--ink-soft); text-decoration: none; font-weight: 600; font-size: 0.95rem; }
+  .foot-links a:hover { color: var(--ink); }
+  .legal {
+    margin-top: 1.8rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--line);
+    color: var(--ink-soft);
+    font-size: 0.85rem;
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    flex-wrap: wrap;
+  }
+
+  @media (max-width: 900px) {
+    .nav-links a:not(.btn) { display: none; }
+    .brand span { display: none; }
+    .swings, .chain, .grid, .feature-split, .feature-split.flip, .price-wrap { grid-template-columns: 1fr; }
+    .feature-split.flip .copy { order: 0; }
+    .chain li { min-height: 0; }
+    .hero { padding-top: 2.8rem; }
+  }
 </style>
 </head>
 <body>
 
-<nav class="top">
+<header class="site-nav">
   <div class="wrap">
-    <div class="brand">Livestream Leveler <span class="mkc">· mkc</span></div>
-    <a class="link" href="#how">How it works</a>
-    <a class="link" href="#features">Features</a>
-    <a class="link" href="#pricing">Pricing</a>
-    <a class="link" href="manual.html">Manual</a>
-    <a class="btn btn-primary btn-sm" href="#pricing">Get the demo</a>
-  </div>
-</nav>
-
-<!-- ============================ HERO ============================ -->
-<header class="hero">
-  <div class="wrap">
-    <p class="eyebrow">AU · VST3 · Standalone — macOS &amp; Windows</p>
-    <h1>The stream feed holds. <span class="accent">No matter what the room does.</span></h1>
-    <p class="lede">Consistent audio for your livestream listeners no matter what's happening in the room — <strong>without squashing the life out of your mix</strong>. Three knobs, one job. You mix FOH; the Leveler rides the stream feed.</p>
-    <div class="cta-row">
-      <a class="btn btn-primary" href="#pricing">Get the demo</a>
-      <a class="btn btn-ghost" href="manual.html">Read the manual</a>
-    </div>
-    <p class="microcopy"><span class="badge">FREE</span>14-day trial, starts when you say so. No key required. Run it on Sunday.</p>
-    <div class="hero-shot">
-      <img src="screenshots/main-ui.jpg" alt="Livestream Leveler plugin interface — meters panel on the left showing the split IN/OUT LUFS bar with draggable target line and AGC, VBIAS, LIM and PEAK columns; the Input Trim, Target LUFS and Voice Bias knobs with the Learn button; and the Gain Activity panel on the right.">
-    </div>
+    <a class="brand" href="#top">
+      <img src="brand/mkc-logo-primary.svg" alt="mkc">
+      <span>Livestream Leveler</span>
+    </a>
+    <nav class="nav-links" aria-label="Page">
+      <a href="#job">The job</a>
+      <a href="#chain">The chain</a>
+      <a href="#features">Features</a>
+      <a href="#pricing">Pricing</a>
+      <a href="manual.html">Manual</a>
+      <a class="btn btn-coral" href="#pricing">Start free trial</a>
+    </nav>
   </div>
 </header>
 
-<!-- ============================ VALUE PROP ============================ -->
-<section id="how">
-  <div class="wrap">
-    <p class="sec-num">— The job</p>
-    <h2>Set it before the show starts</h2>
-    <p class="sec-lede">Think bumper bowling. The Leveler keeps your feed off the edges — it's not a fix-everything, but it catches what you can't ride by hand. Learn on a medium chorus at show level, land that in the coral zone, and let a bigger bridge sit a couple dB over. <strong>That's the whole setup.</strong></p>
-    <p style="max-width:60ch;">Your listener at home isn't in the room — they don't get the low end you feel in your chest or the reverb tail that fills the space, so the feed has to carry on its own and keep carrying when the show lurches from one extreme to the next. No riding a fader on the stream bus. No watching it clip the second you look away. While you mix FOH, the Leveler wrangles:</p>
-    <ul class="swap">
-      <li><span>Get Turnt Church Music</span><span class="arrow">→</span><span>quiet pastoral prayer</span></li>
-      <li><span>Corporate keynote pin-drop</span><span class="arrow">→</span><span>Enter Sandman walk-on stinger</span></li>
-      <li><span>WAY TOO EXCITED ANNOUNCEMENT GIRL</span><span class="arrow">→</span><span>way too many charts guy</span></li>
-    </ul>
-  </div>
-</section>
-
-<!-- ============================ UNDER THE HOOD ============================ -->
-<section>
-  <div class="wrap">
-    <p class="sec-num">— No black box</p>
-    <h2>What's actually under the hood</h2>
-    <p class="sec-lede"><strong>Five stages, one signal chain.</strong> Not a magic button, not a model trained on a million imaginary mixes. Real DSP you can read left to right.</p>
-    <div class="flow">
-      <span class="stage">Input Trim</span><span class="arrow">→</span><span class="stage">AGC</span><span class="arrow">→</span><span class="stage">Vari Comp</span><span class="arrow">→</span><span class="stage">Vari Sat</span><span class="arrow">→</span><span class="stage">True Peak Limiter</span>
+<main id="top">
+  <section class="hero">
+    <div class="hero-wash" aria-hidden="true">
+      <svg viewBox="0 0 1000 520" preserveAspectRatio="xMaxYMin slice">
+        <circle cx="860" cy="40" r="280" fill="none" stroke="#01414c" stroke-width="1.4" opacity="0.08"/>
+        <circle cx="860" cy="40" r="200" fill="none" stroke="#01414c" stroke-width="1.2" opacity="0.07"/>
+        <circle cx="860" cy="40" r="120" fill="#83ada3" opacity="0.14"/>
+        <circle cx="900" cy="70" r="46" fill="#e55a53" opacity="0.16"/>
+      </svg>
     </div>
-    <ul class="chain">
-      <li><b>Input Trim</b> gets your levels in the ballpark and sets the plugin up to succeed.</li>
-      <li><b>The AGC</b> drives long-term loudness and absorbs erratic swings like a champ — and it tells a person out front from music, so they sit where listeners expect instead of punching over the bed (that's the Voice Bias knob).</li>
-      <li><b>Vari Comp</b> adapts on the fly to keep the punch while it smooths the mix, vari-mu style.</li>
-      <li><b>Vari Sat</b> blends in subtle tube saturation so the low end still pops on phones, laptops, and car dashboards.</li>
-      <li><b>The true-peak limiter</b> is the black knight at the end. Loud snare hits, presenters clapping into their lavs, dropped mics — no clip shall pass.</li>
-    </ul>
-    <p style="max-width:62ch;">Loudness measured to <em>ITU-R BS.1770-4</em>. True-peak caught with <em>Annex 2 inter-sample detection</em>. Real standards, not vibes.</p>
-  </div>
-</section>
-
-<!-- ============================ WHERE IT FITS ============================ -->
-<section>
-  <div class="wrap">
-    <p class="sec-num">— Where it fits</p>
-    <h2>One bus, every kind of show</h2>
-    <p class="sec-lede">Anywhere a single stream bus has to balance presenters, music, and unpredictable transitions for a listener who isn't in the room.</p>
-    <div class="cases">
-      <div class="chip"><span>◆</span>Church services</div>
-      <div class="chip"><span>◆</span>Corporate keynotes &amp; conferences</div>
-      <div class="chip"><span>◆</span>Sports broadcasts</div>
-      <div class="chip"><span>◆</span>Large-format productions</div>
-      <div class="chip"><span>◆</span>Festival &amp; concert streams</div>
-      <div class="chip"><span>◆</span>Podcast &amp; sermon dialog buses</div>
-    </div>
-  </div>
-</section>
-
-<!-- ============================ FEATURES [01] ============================ -->
-<section id="features">
-  <div class="wrap">
-    <p class="sec-num">[ 01 ] &nbsp; Features</p>
-    <h2>Built to disappear</h2>
-    <p class="sec-lede">Every control earns its place. Three knobs, a Learn button that sets the first one for you, and metering that tells you the truth.</p>
-    <div class="grid">
-      <div class="cell teal">
-        <h3>Three knobs &amp; Learn</h3>
-        <p>Input Trim, Target LUFS, Voice Bias — that's the whole panel. Click Learn on a medium chorus for ten seconds, and Input Trim sets itself. A bigger bridge should sit a little over target: short coral dips = the AGC catching it, brief sage lifts = it pulling up quiet ones.</p>
+    <div class="wrap" style="position:relative">
+      <p class="eyebrow">AU · VST3 · Standalone</p>
+      <h1>
+        The stream feed is a separate mix for a separate audience.
+        <span class="accent">Livestream Leveler holds its loudness while you hold the room.</span>
+      </h1>
+      <p class="lede">When you're mixing FOH, the listener at home doesn't hear what you hear. They can't feel the room, can't compensate for a dynamic moment, can't tell you when the feed swings 12 dB across a two-hour show. Livestream Leveler keeps the stream feed inside a workable loudness range so you can stay focused on the room. Think bumper bowling. It keeps the feed off the edges. It's not a fix-everything. It keeps a good gain structure intact from soundcheck to the last song.</p>
+      <div class="cta-row">
+        <a class="btn btn-coral" href="#pricing">Start free trial</a>
+        <a class="btn btn-ghost" href="manual.html">Read the manual</a>
       </div>
-      <div class="cell sage">
-        <h3>Voice Bias</h3>
-        <p>The detector hears a person out front — talking or singing solo — and lowers the effective target so they sit where listeners expect — usually ~5 LU under a full chorus or a big video roll — instead of perceptually shouting over the bed.</p>
-      </div>
-      <div class="cell coral">
-        <h3>Vari Vibe</h3>
-        <p>A coupled compressor and saturator that shift together between a music character and a dialog character based on what the leveler hears. Punch on the chorus, presence on the voice.</p>
-      </div>
-      <div class="cell coral">
-        <h3>True-peak safety</h3>
-        <p>A brickwall ceiling measured in true peak, not just sample peak. Whatever the chain doesn't catch, this does — your stream never clips.</p>
-      </div>
-      <div class="cell tan">
-        <h3>Metering that proves delivery</h3>
-        <p>A split IN/OUT LUFS bar with a draggable target line, and a BS.1770-4 gated INTEGRATED readout — the number streaming platforms actually normalize on. Click it at stream start; at the end of the night it's your proof of delivery.</p>
-      </div>
-      <div class="cell teal">
-        <h3>Show Mode</h3>
-        <p>One click freezes every control so a bumped knob can't take down a live feed. Leave Show Mode when the show's over. Bypass is bit-perfect dry, and an expired build always passes audio through — the stream never goes silent.</p>
-      </div>
-    </div>
-  </div>
-</section>
-
-<!-- ============================ ORIGIN [02] ============================ -->
-<section>
-  <div class="wrap">
-    <p class="sec-num">[ 02 ] &nbsp; Where it started</p>
-    <h2>Eight years on the desk, one recurring problem</h2>
-    <div class="origin">
-      <p>I'm a live audio engineer. I mix corporate shows, design systems for churches and theaters, and teach the craft on YouTube. And for years the same thing nagged me: the mix in the room sounded great, and the stream feed was an afterthought riding on hope.</p>
-      <p>The listener at home isn't in the room. They don't feel the sub or hear the space. Dialog gets lost under the music, the music clips when the band kicks in, and you can't ride the stream bus by hand because you're busy mixing the actual show. I wanted a tool that does what an experienced engineer would do to that feed — automatically, transparently, all night.</p>
-      <p>So I built one. Bumper-bowling for the feed: it keeps things off the edges without taking the life out of your mix. That's Livestream Leveler.</p>
-      <p class="sig">— mkc</p>
-    </div>
-  </div>
-</section>
-
-<!-- ============================ TESTIMONIALS [03] ============================ -->
-<section>
-  <div class="wrap">
-    <p class="sec-num">[ 03 ] &nbsp; What engineers are saying</p>
-    <h2>From the beta desk</h2>
-    <div class="grid" style="grid-template-columns: 1fr;">
-      <div class="cell">
-        <p class="q">"Your plugin is kind of brilliant and replaces my normal chain of 3 sometimes 4 plugins. Also it sounds good."</p>
-        <p class="who">— <b>Zach Anthony</b>, A1 Mixer</p>
-      </div>
-    </div>
-  </div>
-</section>
-
-<!-- ============================ PRICING [04] ============================ -->
-<section id="pricing">
-  <div class="wrap" style="text-align:center;">
-    <p class="sec-num">[ 04 ] &nbsp; Pricing</p>
-    <h2 style="margin-left:auto;margin-right:auto;">Try it free, license it once</h2>
-    <p class="sec-lede" style="margin-left:auto;margin-right:auto;">Open the plugin, click <strong>Start 14-day trial</strong>, and run the full chain for two weeks — no key, no card. Long enough for a Sunday service. License when you're ready; the key is yours to keep.</p>
-    <div class="price-card">
-      <div class="name">Livestream Leveler</div>
-      <div class="price">$147<span class="unit"> one-time</span></div>
-      <p class="note">Perpetual license · free updates · two machines</p>
-      <ul>
-        <li>AU, VST3 &amp; Standalone — macOS &amp; Windows</li>
-        <li>Two machine activations — brief internet for activation and deactivation</li>
-        <li>Learn auto-calibration &amp; Show Mode</li>
-        <li>Voice-aware leveling with Voice Bias</li>
-        <li>True-peak limiting to BS.1770-4</li>
-        <li>No subscription, no expiration</li>
+      <p class="micro">14 days of the full chain. The clock starts when you click Start 14-day trial in the plugin. No key. No card.</p>
+      <ul class="platforms">
+        <li>macOS</li>
+        <li>Windows</li>
+        <li>AU</li>
+        <li>VST3</li>
+        <li>Standalone</li>
       </ul>
-      <a class="btn btn-primary" href="mailto:michael@producedbymkc.com?subject=Livestream%20Leveler">Get Livestream Leveler</a>
-    </div>
-  </div>
-</section>
 
-<!-- ============================ FINAL CTA ============================ -->
-<section class="final">
-  <div class="wrap">
-    <h2>Put it on your stream bus</h2>
-    <p class="sec-lede">Run Learn, engage Show Mode, and go mix the show. The feed takes care of itself.</p>
-    <div class="cta-row" style="justify-content:center;">
-      <a class="btn btn-primary" href="#pricing">Get the demo</a>
-      <a class="btn btn-ghost" href="manual.html">Read the manual</a>
-    </div>
-  </div>
-</section>
+      <!-- Hero shot: swap docs/screenshots/main-ui.jpg when the final UI capture is ready. -->
+      <figure class="hero-frame">
+        <img src="screenshots/main-ui.jpg" alt="Livestream Leveler. Meters on the left with the split IN and OUT LUFS bar, the coral TRGT line, and the AGC, VOICE, LIM, and PEAK columns. Input Trim, Target LUFS, and Voice Offset with Learn. Gain Activity on the right.">
+      </figure>
 
-<!-- ============================ FOOTER ============================ -->
+      <div class="video-slot" role="img" aria-label="Demo video placeholder">
+        <div>
+          <div class="play" aria-hidden="true"><span></span></div>
+          <strong>Demo video</strong>
+          <p>A show walkthrough goes here.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="job">
+    <div class="wrap">
+      <p class="eyebrow">What it does</p>
+      <h2>The feed has to survive the whole show.</h2>
+      <p class="sec-intro">You know the swings. A medium chorus sits nothing like a quiet pastoral prayer. A walk-on stinger hits different than the silence before a keynote drops. The level discipline that gets you through the first set doesn't always survive the back half, and the viewer at home has no context for why the feed just jumped 10 dB. Livestream Leveler watches the feed continuously and makes small, transparent corrections so the listener stays in range. You stay on the room. The feed doesn't fend for itself.</p>
+      <div class="swings">
+        <article class="swing">
+          <p class="swap-from">Get Turnt Church Music</p>
+          <p class="swap-arrow">→</p>
+          <p class="swap-to">quiet pastoral prayer</p>
+        </article>
+        <article class="swing">
+          <p class="swap-from">Corporate keynote pin-drop</p>
+          <p class="swap-arrow">→</p>
+          <p class="swap-to">Enter Sandman walk-on stinger</p>
+        </article>
+        <article class="swing">
+          <p class="swap-from">WAY TOO EXCITED ANNOUNCEMENT GIRL</p>
+          <p class="swap-arrow">→</p>
+          <p class="swap-to">way too many charts guy</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section id="chain">
+    <div class="wrap">
+      <p class="eyebrow">Signal chain</p>
+      <h2>Five stages, in order, each doing one job.</h2>
+      <p class="sec-intro">Input Trim sets the level. The AGC drives toward target. The adaptive compressor shapes the character. Saturation keeps the low end readable. The limiter catches what gets through. That's the whole chain.</p>
+      <ol class="chain">
+        <li><span class="n">01</span><strong>Input Trim</strong></li>
+        <li><span class="n">02</span><strong>AGC</strong></li>
+        <li><span class="n">03</span><strong>Adaptive compressor</strong></li>
+        <li><span class="n">04</span><strong>Saturation</strong></li>
+        <li><span class="n">05</span><strong>True-peak limiter</strong></li>
+      </ol>
+      <ul class="stages">
+        <li><b>Input Trim.</b> Static gain at the front. Learn listens on a medium chorus at show level for about 10 seconds and sets it. Hands off the trim knob while it listens.</li>
+        <li><b>AGC.</b> Drives the feed toward your target. It tells a person out front from the music, and a harmonicity gate keeps a flute line or a sustained synth from being read as voice. It stops chasing in dead silence, so it does not pull the noise floor up to target.</li>
+        <li><b>Adaptive compressor.</b> Vari-mu. It shifts between a music character and a voice character. Punch on the chorus, presence on the voice.</li>
+        <li><b>Saturation.</b> Blends in subtle harmonics so the low end still reads on phones, laptops, and car dashboards.</li>
+        <li><b>True-peak limiter.</b> The brickwall. Loud snare hits, presenters clapping into their lavs, dropped mics. Nothing gets past it.</li>
+      </ul>
+      <p class="standards">Loudness to ITU-R BS.1770-4. True peak with Annex 2 inter-sample detection.</p>
+    </div>
+  </section>
+
+  <section id="fits">
+    <div class="wrap">
+      <p class="eyebrow">Where it fits</p>
+      <h2>The room is the priority. The stream is its own audience.</h2>
+      <ul class="uses">
+        <li>Church services</li>
+        <li>Corporate keynotes and conferences</li>
+        <li>Sports broadcasts</li>
+        <li>Large-format productions</li>
+        <li>Festival and concert streams</li>
+        <li>Podcast and sermon dialog buses</li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="features">
+    <div class="wrap">
+      <p class="eyebrow">Controls and meters</p>
+      <h2>Six things worth knowing before the show.</h2>
+
+      <div class="feature-split">
+        <div class="copy">
+          <h3>Three knobs and Learn</h3>
+          <p>Input Trim, Target LUFS, and Voice Offset. That's the panel. Learn listens on a medium chorus at show level for about 10 seconds and sets Input Trim. Land that chorus in the coral zone, and let a bigger bridge sit a couple dB over. Target LUFS is where the AGC drives. −14 is the default, and you can drag the coral TRGT line on the meter. Once trim is set, the rest of the chain handles the show.</p>
+        </div>
+        <div class="slot">
+          <div>
+            <b>Screenshot</b>
+            <span>The three knobs and Learn.</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="feature-split flip">
+        <div class="slot">
+          <div>
+            <b>Screenshot</b>
+            <span>The LUFS bar, TRGT, VOICE, and Floor.</span>
+          </div>
+        </div>
+        <div class="copy">
+          <h3>Metering</h3>
+          <p>Split IN/OUT short-term LUFS bar, draggable coral TRGT line, dashed sage VOICE line, and a Floor (default −40 LUFS). Drag Floor and the leveler stops chasing below it. SHORT TERM is the live 3-second read. INTEGRATED is gated BS.1770-4. Click INTEGRATED at stream start. At the end of the night it's your proof of delivery.</p>
+        </div>
+      </div>
+
+      <div class="grid">
+        <article class="card">
+          <h3>Voice Offset</h3>
+          <p>A voice at the same LUFS reads louder than the band. Voice Offset holds the voice reading a set number of LU under the target. Default is 7. Range is 0 to 10. The meter goes down on purpose.</p>
+        </article>
+        <article class="card">
+          <h3>Content mode</h3>
+          <p>Cycles Mixed, Voice, and Music. Mixed is voice plus music, and Voice Offset stays live. Voice moves a voice-only source to the loudness target. Music is music-only. Voice Offset is pinned off outside Mixed, because it doesn't apply.</p>
+        </article>
+        <article class="card">
+          <h3>True-peak safety</h3>
+          <p>The limiter catches what the rest of the chain misses. A snare that would clip the bus. A presenter whose lav just caught a full palm clap. A dropped mic. Annex 2 catches inter-sample peaks a sample-peak meter would pass.</p>
+        </article>
+        <article class="card">
+          <h3>Show Mode</h3>
+          <p>Freezes every control so a bumped knob can't take down a live feed. Bypass passes audio through untouched. If the trial hasn't started, or it's expired, audio still passes through unprocessed. The stream doesn't go silent.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section id="origin">
+    <div class="wrap origin">
+      <p class="eyebrow">Where this came from</p>
+      <h2>I mix the room. The feed was the afterthought.</h2>
+      <p>I mix corporate shows. I design systems for churches and theaters. I teach on YouTube.</p>
+      <p>The rooms can sound great. For a long time, the stream feed was the afterthought. The client was happy in the room, front of house was dialed, and somewhere backstage a volunteer was watching a feed that had swung 10 dB across the show. It wasn't broken. It was just last on the list.</p>
+      <p>Livestream Leveler started as the thing I wished I could put in a chain and stop thinking about. Not a replacement for a good mix. Just something to keep the stream in range while the mix stays the mix.</p>
+      <p class="sig">mkc</p>
+    </div>
+  </section>
+
+  <section id="voices">
+    <div class="wrap">
+      <p class="eyebrow">From the field</p>
+      <h2>What an A1 actually said.</h2>
+      <div class="quote-card">
+        <blockquote>"Your plugin is kind of brilliant and replaces my normal chain of 3 sometimes 4 plugins. Also it sounds good."</blockquote>
+        <p class="who"><b>Zach Anthony</b> · A1 Mixer</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="pricing">
+    <div class="wrap price-wrap">
+      <div>
+        <p class="eyebrow">Pricing</p>
+        <h2>One price. Done.</h2>
+        <p class="sec-intro">Open the plugin and click Start 14-day trial. The clock starts then. No key, no card. Long enough for a Sunday service. License it when you're ready. No subscription, no renewal reminder, no expiration date to track.</p>
+      </div>
+      <article class="price-card">
+        <div class="price">$147 <span>one-time</span></div>
+        <p class="note">Perpetual license. Free updates. Two machines.</p>
+        <ul>
+          <li>AU, VST3, and Standalone</li>
+          <li>macOS and Windows</li>
+          <li>Learn, Voice Offset, Content mode, and Show Mode</li>
+          <li>True-peak limiting to BS.1770-4</li>
+          <li>Two activations. Brief internet to activate or deactivate.</li>
+          <li>No subscription. No expiration.</li>
+        </ul>
+        <a class="btn btn-coral" href="https://www.producedbymkc.com/offers/cxf2H26n">Get Livestream Leveler</a>
+      </article>
+    </div>
+  </section>
+
+  <section class="final">
+    <div class="wrap">
+      <h2>The room's not going to mix itself. Neither is the feed.</h2>
+      <p class="sec-intro">Put Livestream Leveler in the chain, run Learn on a chorus, and get back to the room.</p>
+      <div class="cta-row">
+        <a class="btn btn-on-dark" href="#pricing">Start free trial</a>
+        <a class="btn btn-ghost-light" href="manual.html">Read the manual</a>
+      </div>
+    </div>
+  </section>
+</main>
+
 <footer>
   <div class="wrap">
-    <div class="foot-grid">
+    <div class="foot">
       <div>
-        <p class="brand">Livestream Leveler <span class="mkc">· mkc</span></p>
-        <p class="small">Bumper-bowling for stream feeds. Built by a working live audio engineer.</p>
+        <a class="brand" href="#top">
+          <img src="brand/mkc-logo-primary.svg" alt="">
+          <span>Livestream Leveler</span>
+        </a>
+        <p>Holds your stream feed's loudness while you mix the room.</p>
       </div>
-      <div>
-        <h4>Product</h4>
-        <ul>
-          <li><a href="#features">Features</a></li>
-          <li><a href="#how">How it works</a></li>
-          <li><a href="#pricing">Pricing</a></li>
-        </ul>
-      </div>
-      <div>
-        <h4>Docs</h4>
-        <ul>
-          <li><a href="manual.html">Manual</a></li>
-          <li><a href="manual.html#install">Install &amp; activate</a></li>
-          <li><a href="manual.html#specifications">Specifications</a></li>
-        </ul>
-      </div>
-      <div>
-        <h4>More</h4>
-        <ul>
-          <li><a href="https://producedbymkc.com">producedbymkc.com</a></li>
-          <li><a href="https://www.youtube.com/channel/UCrJ_l4YMvsCXGkAwhOjLZdQ">YouTube</a></li>
-          <li><a href="mailto:michael@producedbymkc.com">Support</a></li>
-        </ul>
+      <div class="foot-links">
+        <div>
+          <h4>Product</h4>
+          <ul>
+            <li><a href="#features">Features</a></li>
+            <li><a href="#chain">The chain</a></li>
+            <li><a href="#pricing">Pricing</a></li>
+          </ul>
+        </div>
+        <div>
+          <h4>Docs</h4>
+          <ul>
+            <li><a href="manual.html">Manual</a></li>
+            <li><a href="manual.html#install">Install and activate</a></li>
+            <li><a href="manual.html#specifications">Specifications</a></li>
+          </ul>
+        </div>
+        <div>
+          <h4>More</h4>
+          <ul>
+            <li><a href="https://www.producedbymkc.com">producedbymkc.com</a></li>
+            <li><a href="https://audiotoolkit.producedbymkc.com">Audio Toolkit</a></li>
+            <li><a href="https://www.youtube.com/@producedbymkc">YouTube</a></li>
+            <li><a href="mailto:michael@producedbymkc.com">Support</a></li>
+          </ul>
+        </div>
       </div>
     </div>
-    <div class="foot-legal">
+    <div class="legal">
       <span>© 2026 Michael Curtis. All rights reserved.</span>
       <span>Made for engineers who'd rather mix the room.</span>
     </div>

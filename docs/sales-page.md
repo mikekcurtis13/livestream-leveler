@@ -1,54 +1,41 @@
 ---
 title: Livestream Leveler — Sales page copy
-description: Editable copy mirror of docs/index.html. Edit prose here; hand it back and I'll re-sync the HTML.
+description: Copy on docs/index.html. Written with Spiral (session 86af5b55-abbe-4a87-94e8-f1dd03081c8b) and checked against the v1.0 manual. Edit here, then re-sync the HTML.
 ---
-
-<!--
-  This is the editable copy for the sales page (docs/index.html).
-  - Edit the prose freely. Each "## §" heading maps to one section of the HTML.
-  - Lines in [brackets] are structural notes / element labels, not body copy.
-  - When you're happy, hand this back and I'll push the changes into index.html.
--->
 
 # Livestream Leveler — sales page
 
----
+Layout follows the mkc Audio Toolkit (paper, Fraunces, Mulish, teal, coral) with a product frame, numbered chain, and a single price card. Screenshot and demo slots are empty on purpose until final assets land.
 
-## § Top nav
+Hero image today: `docs/screenshots/main-ui.jpg`. Swap that file when the final UI shot is ready. The demo block under it is an empty slot. Two dashed frames in Features are the same kind of slot.
 
-[brand] Livestream Leveler · mkc
-[links] How it works · Features · Pricing · Manual
-[button] Get the demo
+Spiral draft: https://app.writewithspiral.com/chat/86af5b55-abbe-4a87-94e8-f1dd03081c8b?draft=e729b2ec-8e79-9640-9b04-f90198611946
 
 ---
 
-## § Hero
+## Hero
 
-[eyebrow] AU · VST3 · Standalone — macOS & Windows
+Eyebrow: AU · VST3 · Standalone
 
-# The stream feed holds. No matter what the room does.
+# The stream feed is a separate mix for a separate audience.
 
-*[the second sentence is set in coral]*
+*Livestream Leveler holds its loudness while you hold the room.*
 
-Consistent audio for your livestream listeners no matter what's happening in the room — **without squashing the life out of your mix**. Three knobs, one job. You mix FOH; the Leveler rides the stream feed.
+When you're mixing FOH, the listener at home doesn't hear what you hear. They can't feel the room, can't compensate for a dynamic moment, can't tell you when the feed swings 12 dB across a two-hour show. Livestream Leveler keeps the stream feed inside a workable loudness range so you can stay focused on the room. Think bumper bowling. It keeps the feed off the edges. It's not a fix-everything. It keeps a good gain structure intact from soundcheck to the last song.
 
-[primary button] Get the demo
-[secondary button] Read the manual
-[microcopy] FREE — 14-day trial, starts when you say so. No key required. Run it on Sunday.
+[Start free trial] [Read the manual]
 
-[hero image] screenshots/main-ui.jpg
+14 days of the full chain. The clock starts when you click Start 14-day trial in the plugin. No key. No card.
 
 ---
 
-## § Set it before the show starts
+## The job
 
-[section label] — The job
+What it does
 
-### Set it before the show starts
+### The feed has to survive the whole show.
 
-Think bumper bowling. The Leveler keeps your feed off the edges — it's not a fix-everything, but it catches what you can't ride by hand. Learn on a medium chorus at show level, land that in the coral zone, and let a bigger bridge sit a couple dB over. **That's the whole setup.**
-
-Your listener at home isn't in the room — they don't get the low end you feel in your chest or the reverb tail that fills the space, so the feed has to carry on its own and keep carrying when the show lurches from one extreme to the next. No riding a fader on the stream bus. No watching it clip the second you look away. While you mix FOH, the Leveler wrangles:
+You know the swings. A medium chorus sits nothing like a quiet pastoral prayer. A walk-on stinger hits different than the silence before a keynote drops. The level discipline that gets you through the first set doesn't always survive the back half, and the viewer at home has no context for why the feed just jumped 10 dB. Livestream Leveler watches the feed continuously and makes small, transparent corrections so the listener stays in range. You stay on the room. The feed doesn't fend for itself.
 
 - Get Turnt Church Music → quiet pastoral prayer
 - Corporate keynote pin-drop → Enter Sandman walk-on stinger
@@ -56,140 +43,107 @@ Your listener at home isn't in the room — they don't get the low end you feel 
 
 ---
 
-## § What's actually under the hood
+## Under the hood
 
-[section label] — No black box
+Signal chain
 
-### What's actually under the hood
+### Five stages, in order, each doing one job.
 
-**Five stages, one signal chain.** Not a magic button, not a model trained on a million imaginary mixes. Real DSP you can read left to right.
+Input Trim sets the level. The AGC drives toward target. The adaptive compressor shapes the character. Saturation keeps the low end readable. The limiter catches what gets through. That's the whole chain.
 
-[signal flow] Input Trim → AGC → Vari Comp → Vari Sat → True Peak Limiter
+- **Input Trim.** Static gain at the front. Learn listens on a medium chorus at show level for about 10 seconds and sets it. Hands off the trim knob while it listens.
+- **AGC.** Drives the feed toward your target. It tells a person out front from the music, and a harmonicity gate keeps a flute line or a sustained synth from being read as voice. It stops chasing in dead silence, so it does not pull the noise floor up to target.
+- **Adaptive compressor.** Vari-mu. It shifts between a music character and a voice character. Punch on the chorus, presence on the voice.
+- **Saturation.** Blends in subtle harmonics so the low end still reads on phones, laptops, and car dashboards.
+- **True-peak limiter.** The brickwall. Loud snare hits, presenters clapping into their lavs, dropped mics. Nothing gets past it.
 
-- **Input Trim** gets your levels in the ballpark and sets the plugin up to succeed.
-- **The AGC** drives long-term loudness and absorbs erratic swings like a champ — and it tells a person out front from music, so they sit where listeners expect instead of punching over the bed (that's the Voice Bias knob).
-- **Vari Comp** adapts on the fly to keep the punch while it smooths the mix, vari-mu style.
-- **Vari Sat** blends in subtle tube saturation so the low end still pops on phones, laptops, and car dashboards.
-- **The true-peak limiter** is the black knight at the end. Loud snare hits, presenters clapping into their lavs, dropped mics — no clip shall pass.
-
-Loudness measured to *ITU-R BS.1770-4*. True-peak caught with *Annex 2 inter-sample detection*. Real standards, not vibes.
+Loudness to ITU-R BS.1770-4. True peak with Annex 2 inter-sample detection.
 
 ---
 
-## § One bus, every kind of show
+## Where it fits
 
-[section label] — Where it fits
+The room is the priority. The stream is its own audience.
 
-### One bus, every kind of show
-
-Anywhere a single stream bus has to balance presenters, music, and unpredictable transitions for a listener who isn't in the room.
-
-[chips]
 - Church services
-- Corporate keynotes & conferences
+- Corporate keynotes and conferences
 - Sports broadcasts
 - Large-format productions
-- Festival & concert streams
-- Podcast & sermon dialog buses
+- Festival and concert streams
+- Podcast and sermon dialog buses
 
 ---
 
-## § [01] Features
+## Features
 
-[section label] [ 01 ]  Features
+### Three knobs and Learn
 
-### Built to disappear
+Input Trim, Target LUFS, and Voice Offset. That's the panel. Learn listens on a medium chorus at show level for about 10 seconds and sets Input Trim. Land that chorus in the coral zone, and let a bigger bridge sit a couple dB over. Target LUFS is where the AGC drives. −14 is the default, and you can drag the coral TRGT line on the meter. Once trim is set, the rest of the chain handles the show.
 
-Every control earns its place. Three knobs, a Learn button that sets the first one for you, and metering that tells you the truth.
+### Voice Offset
 
-**Three knobs & Learn**
-Input Trim, Target LUFS, Voice Bias — that's the whole panel. Click Learn on a medium chorus for ten seconds, and Input Trim sets itself. A bigger bridge should sit a little over target: short coral dips = the AGC catching it, brief sage lifts = it pulling up quiet ones.
+A voice at the same LUFS reads louder than the band. Voice Offset holds the voice reading a set number of LU under the target. Default is 7. Range is 0 to 10. The meter goes down on purpose.
 
-**Voice Bias**
-The detector hears a person out front — talking or singing solo — and lowers the effective target so they sit where listeners expect — usually ~5 LU under a full chorus or a big video roll — instead of perceptually shouting over the bed.
+### Content mode
 
-**Vari Vibe**
-A coupled compressor and saturator that shift together between a music character and a dialog character based on what the leveler hears. Punch on the chorus, presence on the voice.
+Cycles Mixed, Voice, and Music. Mixed is voice plus music, and Voice Offset stays live. Voice moves a voice-only source to the loudness target. Music is music-only. Voice Offset is pinned off outside Mixed, because it doesn't apply.
 
-**True-peak safety**
-A brickwall ceiling measured in true peak, not just sample peak. Whatever the chain doesn't catch, this does — your stream never clips.
+### True-peak safety
 
-**Metering that proves delivery**
-A split IN/OUT LUFS bar with a draggable target line, and a BS.1770-4 gated INTEGRATED readout — the number streaming platforms actually normalize on. Click it at stream start; at the end of the night it's your proof of delivery.
+The limiter catches what the rest of the chain misses. A snare that would clip the bus. A presenter whose lav just caught a full palm clap. A dropped mic. Annex 2 catches inter-sample peaks a sample-peak meter would pass.
 
-**Show Mode**
-One click freezes every control so a bumped knob can't take down a live feed. Leave Show Mode when the show's over. Bypass is bit-perfect dry, and an expired build always passes audio through — the stream never goes silent.
+### Metering
 
----
+Split IN/OUT short-term LUFS bar, draggable coral TRGT line, dashed sage VOICE line, and a Floor (default −40 LUFS). Drag Floor and the leveler stops chasing below it. SHORT TERM is the live 3-second read. INTEGRATED is gated BS.1770-4. Click INTEGRATED at stream start. At the end of the night it's your proof of delivery.
 
-## § [02] Where it started
+### Show Mode
 
-[section label] [ 02 ]  Where it started
-
-### Eight years on the desk, one recurring problem
-
-I'm a live audio engineer. I mix corporate shows, design systems for churches and theaters, and teach the craft on YouTube. And for years the same thing nagged me: the mix in the room sounded great, and the stream feed was an afterthought riding on hope.
-
-The listener at home isn't in the room. They don't feel the sub or hear the space. Dialog gets lost under the music, the music clips when the band kicks in, and you can't ride the stream bus by hand because you're busy mixing the actual show. I wanted a tool that does what an experienced engineer would do to that feed — automatically, transparently, all night.
-
-So I built one. Bumper-bowling for the feed: it keeps things off the edges without taking the life out of your mix. That's Livestream Leveler.
-
-— mkc
+Freezes every control so a bumped knob can't take down a live feed. Bypass passes audio through untouched. If the trial hasn't started, or it's expired, audio still passes through unprocessed. The stream doesn't go silent.
 
 ---
 
-## § [03] Testimonials
+## Origin
 
-[section label] [ 03 ]  What engineers are saying
+### I mix the room. The feed was the afterthought.
 
-### From the beta desk
+I mix corporate shows. I design systems for churches and theaters. I teach on YouTube.
 
-- "Your plugin is kind of brilliant and replaces my normal chain of 3 sometimes 4 plugins. Also it sounds good." — **Zach Anthony**, A1 Mixer
+The rooms can sound great. For a long time, the stream feed was the afterthought. The client was happy in the room, front of house was dialed, and somewhere backstage a volunteer was watching a feed that had swung 10 dB across the show. It wasn't broken. It was just last on the list.
 
----
+Livestream Leveler started as the thing I wished I could put in a chain and stop thinking about. Not a replacement for a good mix. Just something to keep the stream in range while the mix stays the mix.
 
-## § [04] Pricing
-
-[section label] [ 04 ]  Pricing
-
-### Try it free, license it once
-
-Open the plugin, click **Start 14-day trial**, and run the full chain for two weeks — no key, no card. Long enough for a Sunday service. License when you're ready; the key is yours to keep.
-
-[price card]
-- Livestream Leveler
-- **$147** one-time
-- Perpetual license · free updates · two machines
-- AU, VST3 & Standalone — macOS & Windows
-- Two machine activations — brief internet for activation and deactivation
-- Learn auto-calibration & Show Mode
-- Voice-aware leveling with Voice Bias
-- True-peak limiting to BS.1770-4
-- No subscription, no expiration
-
-[button] Get Livestream Leveler
+mkc
 
 ---
 
-## § Final CTA
+## Testimonial
 
-### Put it on your stream bus
+"Your plugin is kind of brilliant and replaces my normal chain of 3 sometimes 4 plugins. Also it sounds good."
 
-Run Learn, engage Show Mode, and go mix the show. The feed takes care of itself.
-
-[primary button] Get the demo
-[secondary button] Read the manual
+Zach Anthony, A1 Mixer
 
 ---
 
-## § Footer
+## Pricing
 
-[brand] Livestream Leveler · mkc
-Bumper-bowling for stream feeds. Built by a working live audio engineer.
+### One price. Done.
 
-[Product] Features · How it works · Pricing
-[Docs] Manual · Install & activate · Specifications
-[More] producedbymkc.com · YouTube · Support
+Open the plugin and click Start 14-day trial. The clock starts then. No key, no card. Long enough for a Sunday service. License it when you're ready. No subscription, no renewal reminder, no expiration date to track.
 
-© 2026 Michael Curtis. All rights reserved.
-Made for engineers who'd rather mix the room.
+**$147** one-time. Perpetual license. Free updates. Two machines.
+
+Buy link: https://www.producedbymkc.com/offers/cxf2H26n
+
+---
+
+## Final
+
+### The room's not going to mix itself. Neither is the feed.
+
+Put Livestream Leveler in the chain, run Learn on a chorus, and get back to the room.
+
+---
+
+## Footer
+
+Holds your stream feed's loudness while you mix the room.
