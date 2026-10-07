@@ -196,6 +196,10 @@ private:
             if (row * 2 + 1 < n)
                 bits.setBit (row * 2 + 1);
         }
+        // JUCE sends no change message when the setup is unchanged, so a
+        // raise here would stay set and the next OS fallback would be adopted.
+        if (setup != deviceManager.getAudioDeviceSetup())
+            mkc::OperatorDeviceIntent::raise();
         deviceManager.setAudioDeviceSetup (setup, true);
     }
 
@@ -345,6 +349,10 @@ private:
             setup.outputChannels = pairFromFirstBit (setup.outputChannels,
                                                      numDeviceChannels (device, false));
         }
+        // Same guard as flipRow: an unchanged setup does not notify, and a
+        // leftover intent flag would adopt the next involuntary device change.
+        if (setup != deviceManager.getAudioDeviceSetup())
+            mkc::OperatorDeviceIntent::raise();
         deviceManager.setAudioDeviceSetup (setup, true);
         applying = false;
         refreshFromDevice();

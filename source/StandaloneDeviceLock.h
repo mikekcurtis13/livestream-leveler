@@ -1,7 +1,9 @@
 #pragma once
 
 #include <juce_audio_devices/juce_audio_devices.h>
-#include <juce_audio_utils/juce_audio_utils.h>   // AudioDeviceSelectorComponent — deliberate-change detection
+#include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
+
+#include "StandaloneAudioSettings.h"
 
 #include <atomic>
 #include <memory>
@@ -31,11 +33,13 @@
 //                                            removed" (the editor paints red);
 //                                            never follow the fallback.
 //   • Pinned device returns               → re-acquire it and resume.
-//   • Operator changes the device in the
-//     JUCE Audio Settings dialog          → that selection becomes the new pin.
-//                                            This is the only manual way to
-//                                            switch, so a change made while the
-//                                            dialog is open is treated as intent.
+//   • Operator changes device, channels,
+//     rate, or buffer in Audio Settings   → that selection becomes the new pin.
+//                                            The settings panel raises
+//                                            OperatorDeviceIntent immediately
+//                                            before the change. An OS fallback
+//                                            while the dialog happens to be
+//                                            open does not.
 //   • Pin side is "System Default" (empty
 //     name)                               → follow OS default changes, never
 //                                            fight them (wildcard match below).
@@ -43,23 +47,31 @@
 // Every action is written to ~/Library/Logs/Livestream Leveler/io-lock.log so a
 // field incident is captured for root-cause without a local repro.
 //
-// Attach to the StandalonePluginHolder's AudioDeviceManager. Plugin builds never
-// construct this — there is no holder when hosted.
+// Construct from the StandalonePluginHolder. Plugin builds never construct
+// this — there is no holder when hosted.
 // ─────────────────────────────────────────────────────────────────────────────
 class StandaloneDeviceLock final : private juce::ChangeListener
 {
 public:
-    explicit StandaloneDeviceLock (juce::AudioDeviceManager& dm)
-        : deviceManager (dm)
+    explicit StandaloneDeviceLock (juce::StandalonePluginHolder& holder)
+        : deviceManager (holder.deviceManager)
     {
         logger.reset (juce::FileLogger::createDefaultAppLogger (
             "Livestream Leveler", "io-lock.log",
             "Livestream Leveler standalone I/O lock"));
 
-        // Capture the freshly-opened selection as the pin before we start
-        // listening, so a first drift can't be mistaken for intent.
-        if (! mkc::loadSavedStandaloneSetup (deviceManager, pinned))
-            pinned = deviceManager.getAudioDeviceSetup();
+        // Pin the saved device, not whatever JUCE opened when that device was
+        // missing. When the saved names match the device already open, keep
+        // the live masks: reconcileStandaloneChannelMode has already corrected
+        // them, and the properties XML is only rewritten on shutdown.
+        const auto live = deviceManager.getAudioDeviceSetup();
+        if (! mkc::loadSavedStandaloneSetup (holder, pinned))
+            pinned = live;
+        else if (sameDevice (live))
+            pinned = live;
+        else
+            restoreOrRemove (live);
+
         lastList = snapshotDeviceList();
         log ("PIN", pinned);
         deviceManager.addChangeListener (this);
@@ -104,9 +116,9 @@ private:
         const auto setup   = deviceManager.getAudioDeviceSetup();
         const bool haveDev = deviceManager.getCurrentAudioDevice() != nullptr;
 
-        // Deliberate change: the operator has the Audio Settings dialog open, so
-        // whatever they selected (a specific device, or System Default) becomes
-        // the new pin. This is the only manual way to switch devices.
+        // Deliberate change: the settings panel raised OperatorDeviceIntent
+        // immediately before this device, channel, rate, or buffer change.
+        // Whatever the operator selected becomes the new pin.
         if (mkc::OperatorDeviceIntent::consume())
         {
             adoptPin (setup);
@@ -149,33 +161,25 @@ private:
         }
     }
 
-    //==============================================================================
-    // Is the operator actively editing audio settings? The stock standalone
-    // shows a non-modal DialogWindow containing an AudioDeviceSelectorComponent,
-    // so a change made while one is on screen is operator intent, not drift.
-    static bool componentContainsAudioSelector (juce::Component* c)
+    // Saved device is not the one currently open. Re-acquire it when it is
+    // still in the device list; otherwise hold silent. Same decision the
+    // change callback uses once we are listening.
+    void restoreOrRemove (const Setup& live)
     {
-        if (dynamic_cast<juce::AudioDeviceSelectorComponent*> (c) != nullptr)
-            return true;
+        auto* type = deviceManager.getCurrentDeviceTypeObject();
+        const auto ins  = type != nullptr ? type->getDeviceNames (true)  : juce::StringArray();
+        const auto outs = type != nullptr ? type->getDeviceNames (false) : juce::StringArray();
 
-        if (c->getComponentID() == "livestream-leveler-audio-settings")
-            return true;
-
-        for (auto* child : c->getChildren())
-            if (componentContainsAudioSelector (child))
-                return true;
-
-        return false;
-    }
-
-    static bool audioSettingsDialogIsOpen()
-    {
-        for (int i = juce::TopLevelWindow::getNumTopLevelWindows(); --i >= 0;)
-            if (auto* w = juce::TopLevelWindow::getTopLevelWindow (i))
-                if (w->isVisible() && componentContainsAudioSelector (w))
-                    return true;
-
-        return false;
+        if (isPinDeviceAvailable (ins, outs))
+        {
+            log ("RESTORE", live);
+            restorePin (live);
+        }
+        else
+        {
+            log ("REMOVED", live);
+            goRemoved();
+        }
     }
 
     juce::String snapshotDeviceList()
