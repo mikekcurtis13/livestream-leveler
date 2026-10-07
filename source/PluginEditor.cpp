@@ -1125,7 +1125,7 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
         if (auto* holder = juce::StandalonePluginHolder::getInstance())
         {
             mkc::reconcileStandaloneChannelMode (*holder);
-            deviceLock = std::make_unique<StandaloneDeviceLock> (holder->deviceManager);
+            deviceLock = std::make_unique<StandaloneDeviceLock> (*holder);
         }
 }
 
