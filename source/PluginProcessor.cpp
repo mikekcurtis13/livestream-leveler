@@ -60,28 +60,20 @@ namespace
         return fallback;
     }
 
-    float readParamValue (LivestreamLevelerProcessor& proc,
-                          const char* id,
-                          float fallback,
-                          float minValue,
-                          float maxValue) noexcept
-    {
-        return readParamValue (proc.findParameter (id), fallback, minValue, maxValue);
-    }
-
-    bool readBoolParam (LivestreamLevelerProcessor& proc,
-                        const char* id,
+    // Pointer-taking overloads for the audio path. The processor caches the
+    // parameter pointers once (see cacheAudioParamPointers) so reading a
+    // value mid-block never constructs a juce::String or hits the APVTS map.
+    bool readBoolParam (const juce::RangedAudioParameter* param,
                         bool fallback) noexcept
     {
-        return readParamValue (proc, id, fallback ? 1.0f : 0.0f, 0.0f, 1.0f) > 0.5f;
+        return readParamValue (param, fallback ? 1.0f : 0.0f, 0.0f, 1.0f) > 0.5f;
     }
 
-    int readChoiceParam (LivestreamLevelerProcessor& proc,
-                         const char* id,
+    int readChoiceParam (const juce::RangedAudioParameter* param,
                          int fallback,
                          int maxChoice) noexcept
     {
-        const float value = readParamValue (proc, id, (float) fallback, 0.0f, (float) maxChoice);
+        const float value = readParamValue (param, (float) fallback, 0.0f, (float) maxChoice);
         return juce::jlimit (0, maxChoice, (int) std::lround (value));
     }
 
@@ -174,9 +166,11 @@ public:
 
     ~ActivationWorker() override { cancelAndJoin (-1); }
 
-    // Abort any in-flight request and join the thread. Idempotent.
-    // Returns true if the thread is gone (safe to destroy). False means
-    // stopThread timed out — do not delete this object.
+    // Abort any in-flight request and wait for the thread. Idempotent.
+    // Returns true if the thread is gone (safe to destroy). False means the
+    // wait timed out — do not delete this object. Uses waitForThreadToExit
+    // (non-killing): stopThread would killThread() on timeout, which can
+    // destroy a worker mid-request instead of leaving it joinable.
     bool cancelAndJoin (int timeoutMs = 3000)
     {
         signalThreadShouldExit();
@@ -185,7 +179,7 @@ public:
             if (activeStream != nullptr)
                 activeStream->cancel();
         }
-        return stopThread (timeoutMs);
+        return waitForThreadToExit (timeoutMs);
     }
 
     // performNetworkActivation publishes the stream it is about to block on so
@@ -196,6 +190,19 @@ public:
     {
         const juce::ScopedLock sl (streamLock);
         activeStream = s;
+    }
+
+    // Publish-or-abort under the stream lock. cancelAndJoin() signals exit
+    // before it takes this same lock, so a worker cancelled between creation
+    // and here is guaranteed to observe threadShouldExit() and skip the
+    // blocking connect entirely — it can never start a request after cancel.
+    bool publishActiveStream (juce::WebInputStream* s)
+    {
+        const juce::ScopedLock sl (streamLock);
+        if (threadShouldExit())
+            return false;
+        activeStream = s;
+        return true;
     }
 
     void run() override
@@ -266,13 +273,23 @@ public:
             if (activeStream != nullptr)
                 activeStream->cancel();
         }
-        return stopThread (timeoutMs);
+        return waitForThreadToExit (timeoutMs);
     }
 
     void setActiveStream (juce::WebInputStream* s)
     {
         const juce::ScopedLock sl (streamLock);
         activeStream = s;
+    }
+
+    // See ActivationWorker::publishActiveStream — same publish-or-abort guard.
+    bool publishActiveStream (juce::WebInputStream* s)
+    {
+        const juce::ScopedLock sl (streamLock);
+        if (threadShouldExit())
+            return false;
+        activeStream = s;
+        return true;
     }
 
     void run() override
@@ -320,6 +337,7 @@ LivestreamLevelerProcessor::LivestreamLevelerProcessor()
       apvts (*this, nullptr, "params", createLayout())
 {
     createInternalParams();
+    cacheAudioParamPointers();
     refreshBetaExpiration();
     loadTrialState();
 
@@ -931,7 +949,8 @@ LivestreamLevelerProcessor::performNetworkDeactivation (juce::String trimmedKey,
     stream.withExtraHeaders ("Content-Type: application/json")
           .withConnectionTimeout (mkc::activation::kActivationTimeoutMs);
 
-    worker.setActiveStream (&stream);
+    if (! worker.publishActiveStream (&stream))
+        return result;
     const bool connected = stream.connect (nullptr);
 
     if (worker.threadShouldExit())
@@ -1034,7 +1053,8 @@ LivestreamLevelerProcessor::performNetworkActivation (juce::String trimmedKey,
     stream.withExtraHeaders ("Content-Type: application/json")
           .withConnectionTimeout (mkc::activation::kActivationTimeoutMs);
 
-    worker.setActiveStream (&stream);
+    if (! worker.publishActiveStream (&stream))
+        return result;   // cancelled before connect — run() drops the result
     const bool connected = stream.connect (nullptr);
 
     if (worker.threadShouldExit())
@@ -1294,6 +1314,25 @@ juce::RangedAudioParameter* LivestreamLevelerProcessor::findParameter (const juc
         static_cast<const LivestreamLevelerProcessor*> (this)->findParameter (id));
 }
 
+void LivestreamLevelerProcessor::cacheAudioParamPointers() noexcept
+{
+    // Called once from the constructor, after both the hosted (apvts) and
+    // internal parameter sets exist. All ids here are guaranteed present;
+    // a miss leaves nullptr and the read helpers fall back safely.
+    audioParams.inTrim    = findParameter (pInTrim);
+    audioParams.outTrim   = findParameter (pOutTrim);
+    audioParams.target    = findParameter (pTarget);
+    audioParams.speed     = findParameter (pSpeed);
+    audioParams.floor     = findParameter (pFloor);
+    audioParams.agcRange  = findParameter (pAgcRange);
+    audioParams.pull      = findParameter (pPull);
+    audioParams.voiceBias = findParameter (pVoiceBias);
+    audioParams.truePeak  = findParameter (pTruePeak);
+    audioParams.variComp  = findParameter (pVariComp);
+    audioParams.variSat   = findParameter (pVariSat);
+    audioParams.bypass    = findParameter (pBypass);
+}
+
 void LivestreamLevelerProcessor::appendInternalParamsToState (juce::ValueTree& state) const
 {
     for (auto* p : internalParams)
@@ -1369,6 +1408,7 @@ void LivestreamLevelerProcessor::prepareToPlay (double sampleRate, int blockSize
     dryScratch.setSize (nch, safeBlockSize);
     dryScratch.clear();
     bypassRamp = 0.0f;   // start in dry/passthrough until the chain settles
+    freshStartPending = true;
 
     wetChainStale         = false;
     wetPrerollSamplesLeft = 0;
@@ -1376,8 +1416,8 @@ void LivestreamLevelerProcessor::prepareToPlay (double sampleRate, int blockSize
     // Seed the trim ramps from the current parameter values so the first
     // block doesn't fade in from unity.
     constexpr float ln10over20 = 0.11512925465f;
-    lastInTrimGain  = std::exp (ln10over20 * readParamValue (*this, pInTrim,  0.0f, -24.0f, 24.0f));
-    lastOutTrimGain = std::exp (ln10over20 * readParamValue (*this, pOutTrim, 0.0f, -12.0f, 12.0f));
+    lastInTrimGain  = std::exp (ln10over20 * readParamValue (audioParams.inTrim,  0.0f, -24.0f, 24.0f));
+    lastOutTrimGain = std::exp (ln10over20 * readParamValue (audioParams.outTrim, 0.0f, -12.0f, 12.0f));
 
     setLatencySamples (limiter.getLatencySamples());
 
@@ -1421,7 +1461,7 @@ void LivestreamLevelerProcessor::processBlockBypassed (juce::AudioBuffer<float>&
 
 void LivestreamLevelerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
-    const bool isBypassed = readBoolParam (*this, pBypass, false);
+    const bool isBypassed = readBoolParam (audioParams.bypass, false);
     processInternal (buffer, isBypassed);
 }
 
@@ -1585,20 +1625,20 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     // 0 and forces the loop to re-attack from unity over hundreds of ms,
     // which is audible as the level falling a beat after the click.
 
-    const float inTrim      = readParamValue (*this, pInTrim,      0.0f, -24.0f,  24.0f);
-    const float target      = readParamValue (*this, pTarget,    -14.0f, -32.0f,  -8.0f);
-    const float speed       = readParamValue (*this, pSpeed,       5.0f,   0.0f,  10.0f);
-    const float floorLufs   = readParamValue (*this, pFloor,     -40.0f, -60.0f, -20.0f);
-    const float agcRange    = readParamValue (*this, pAgcRange,   10.0f,   0.0f,  10.0f);
-    const float pull        = readParamValue (*this, pPull,        8.0f,   0.0f,  10.0f);
-    const float dialogBiasParam = readParamValue (*this, pVoiceBias,  7.0f,   0.0f,  10.0f);
-    const int   truePeakIdx = readChoiceParam (*this, pTruePeak,
+    const float inTrim      = readParamValue (audioParams.inTrim,      0.0f, -24.0f,  24.0f);
+    const float target      = readParamValue (audioParams.target,    -14.0f, -32.0f,  -8.0f);
+    const float speed       = readParamValue (audioParams.speed,       5.0f,   0.0f,  10.0f);
+    const float floorLufs   = readParamValue (audioParams.floor,     -40.0f, -60.0f, -20.0f);
+    const float agcRange    = readParamValue (audioParams.agcRange,   10.0f,   0.0f,  10.0f);
+    const float pull        = readParamValue (audioParams.pull,        8.0f,   0.0f,  10.0f);
+    const float dialogBiasParam = readParamValue (audioParams.voiceBias,  7.0f,   0.0f,  10.0f);
+    const int   truePeakIdx = readChoiceParam (audioParams.truePeak,
                                                mkc::TruePeakCeilings::defaultIndex,
                                                mkc::TruePeakCeilings::count - 1);
     const float truePeak    = mkc::TruePeakCeilings::dbFromIndex (truePeakIdx);
-    const float outTrim     = readParamValue (*this, pOutTrim,     0.0f, -12.0f,  12.0f);
-    const float variCompAmt = readParamValue (*this, pVariComp,    5.0f,   0.0f,  10.0f);
-    const float variSatAmt  = readParamValue (*this, pVariSat,     3.0f,   0.0f,  10.0f);
+    const float outTrim     = readParamValue (audioParams.outTrim,     0.0f, -12.0f,  12.0f);
+    const float variCompAmt = readParamValue (audioParams.variComp,    5.0f,   0.0f,  10.0f);
+    const float variSatAmt  = readParamValue (audioParams.variSat,     3.0f,   0.0f,  10.0f);
     // 0 = Mixed, kept so older sessions still load. The editor no longer
     // exposes it. Processing always auto-detects: Voice Offset is the
     // only operator control, and 0 means "leave the voice on target."
@@ -1865,6 +1905,19 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
             ? (float) (1.0 / (srNow * 0.050))
             : 0.001f;
         const float wetTarget = isBypassed ? 0.0f : 1.0f;
+
+        if (freshStartPending)
+        {
+            // Fresh insert / re-prepare: there is no prior output to click
+            // against, so do not fade in from the raw (unlimited) dry copy.
+            // Snap straight to the target — active output then passes through
+            // the true-peak limiter from the very first sample, while genuine
+            // bypass/passthrough still resolve to the bit-perfect dry copy.
+            // The AGC gets a short settling window from a cold start; the
+            // user's ceiling does not.
+            bypassRamp = wetTarget;
+            freshStartPending = false;
+        }
 
         if (juce::exactlyEqual (bypassRamp, wetTarget))
         {

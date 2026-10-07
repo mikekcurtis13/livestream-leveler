@@ -378,9 +378,9 @@ private:
     // Owns the in-flight license network workers (at most one of each).
     // Cancelled + joined before a replacement and in the destructor so a
     // worker can never outlive this processor or the plugin module.
-    // If stopThread times out, the unique_ptr is parked here and joined
-    // with an unbounded wait in the destructor — deleting a live Thread
-    // is a host crash, leaking it across unload is a use-after-free.
+    // If the non-killing wait times out, the unique_ptr is parked here and
+    // joined with an unbounded wait in the destructor — deleting a live
+    // Thread is a host crash, leaking it across unload is a use-after-free.
     void stopActivationWorker (int timeoutMs);
     void stopDeactivationWorker (int timeoutMs);
     std::unique_ptr<ActivationWorker>   activationWorker;
@@ -428,6 +428,13 @@ private:
     juce::AudioBuffer<float> dryScratch;
     float bypassRamp {0.0f};
 
+    // Set on prepareToPlay. A fresh insert/re-prepare has no prior output to
+    // click against, so the first block must not fade in from the raw
+    // (unlimited) dry copy — active output snaps straight to wet so the
+    // true-peak ceiling applies from the first emitted sample. Genuine
+    // bypass/passthrough still land on the bit-perfect dry copy.
+    bool freshStartPending { false };
+
     // Expired-passthrough bookkeeping (audio thread only). While the demo/
     // beta expiry memcpy branch is active the wet chain is skipped entirely,
     // so its AGC/detector state stays frozen at whatever was playing when
@@ -450,6 +457,30 @@ private:
     float cachedSpeedNorm { -1.0f };
     float cachedAttMs     { 0.0f };
     float cachedRelMs     { 0.0f };
+
+    // Parameters read on the audio thread. Resolving them by id each block
+    // builds a juce::String and does a hash lookup inside the audio callback;
+    // resolve the pointers once in the constructor instead. Parameters are
+    // created before playback starts and never replaced, so the pointers stay
+    // valid for the processor's lifetime (nullptr only if a lookup ever
+    // misses, which the read helpers treat as "use fallback").
+    struct AudioParamCache
+    {
+        juce::RangedAudioParameter* inTrim    { nullptr };
+        juce::RangedAudioParameter* outTrim   { nullptr };
+        juce::RangedAudioParameter* target    { nullptr };
+        juce::RangedAudioParameter* speed     { nullptr };
+        juce::RangedAudioParameter* floor     { nullptr };
+        juce::RangedAudioParameter* agcRange  { nullptr };
+        juce::RangedAudioParameter* pull      { nullptr };
+        juce::RangedAudioParameter* voiceBias { nullptr };
+        juce::RangedAudioParameter* truePeak  { nullptr };
+        juce::RangedAudioParameter* variComp  { nullptr };
+        juce::RangedAudioParameter* variSat   { nullptr };
+        juce::RangedAudioParameter* bypass    { nullptr };
+    };
+    AudioParamCache audioParams;
+    void cacheAudioParamPointers() noexcept;
 
     // The activation worker's message-thread completion holds a WeakReference to
     // commit the license only while this processor is still alive.

@@ -665,6 +665,62 @@ namespace
         CHECK (processor.shouldPassthrough());
     }
 
+    void testProcessorActiveStartupRespectsTruePeakCeiling()
+    {
+        // A fresh insert (or a re-prepare) of an active plugin on a hot input
+        // must sit behind the true-peak limiter from the first emitted audio.
+        // The old startup blended the raw, unlimited dry copy for ~50 ms, so a
+        // hot signal sailed through over the selected ceiling.
+        constexpr double sr = kSampleRate;
+        constexpr float hotAmplitude = 2.0f;   // +6 dBFS, far over any ceiling
+        constexpr float ceilingDb = -3.0f;
+        const float ceilingLin = dbToGain (ceilingDb);
+
+        auto maxPeakAfterHotStartup = [&] (bool rePrepareMidStream)
+        {
+            LivestreamLevelerProcessor processor;
+            processor.setLicensedForTest (true);
+            setTruePeakDb (processor, ceilingDb);
+            processor.prepareToPlay (sr, kBlockSize);
+
+            juce::AudioBuffer<float> buffer (2, kBlockSize);
+            juce::MidiBuffer midi;
+            float maxPeak = 0.0f;
+
+            // ~70 ms of hot input, comfortably longer than the 50 ms crossfade.
+            const int blocks = (int) std::ceil (sr * 0.070 / kBlockSize);
+            for (int b = 0; b < blocks; ++b)
+            {
+                if (rePrepareMidStream && b == 2)
+                    processor.prepareToPlay (sr, kBlockSize);
+
+                for (int n = 0; n < kBlockSize; ++n)
+                {
+                    buffer.setSample (0, n, hotAmplitude);
+                    buffer.setSample (1, n, hotAmplitude);
+                }
+
+                processor.processBlock (buffer, midi);
+                maxPeak = std::max (maxPeak, maxAbsSample (buffer));
+            }
+
+            return maxPeak;
+        };
+
+        const float freshPeak = maxPeakAfterHotStartup (false);
+        const float rePrepPeak = maxPeakAfterHotStartup (true);
+
+        if (std::getenv ("STREAM_LEVELER_PRINT_AUDIO_METRICS") != nullptr)
+            std::cout << "Startup ceiling freshPeak=" << freshPeak
+                      << " rePrepPeak=" << rePrepPeak
+                      << " ceilingLin=" << ceilingLin << '\n';
+
+        // A short settling window is allowed (limiter lookahead fills), but the
+        // 50 ms dry leak would leave ~hotAmplitude here and blow past this.
+        CHECK_LE (freshPeak, ceilingLin * 1.10f);
+        CHECK_LE (rePrepPeak, ceilingLin * 1.10f);
+    }
+
     void testLegacyLicenseRoundTrip()
     {
         const auto key = mkc::license::makeKey ("Michael Curtis");
@@ -5884,12 +5940,91 @@ namespace
         checkOptionalCorporateReference ("STREAM_LEVELER_CORPORATE_NAT_MICS_WAV", "Corporate raw with nats");
         checkOptionalCorporateReference ("STREAM_LEVELER_VOLVO_RAW_WAV", "Volvo corporate raw");
     }
+
+    void testAgcSlowLufsAccumulatorsHoldDoublePrecision()
+    {
+        // The 45 s baseline EMA and the 90 s music-anchor release EMA sit near
+        // -23 LUFS and step by ~1e-7 per sample. In float that is ~1-2 ULP, so
+        // the accumulator stalls short of the target over a long session; in
+        // double it converges. These run the production step helpers with the
+        // coefficients set by prepare() — no copied formula.
+        mkc::dsp::AgcLoop agc;
+        agc.prepare (kSampleRate, 2);
+
+        // Baseline: reset() starts at -23, drive toward -30 for 4 time
+        // constants. Analytic endpoint: -30 + 7*exp(-4) = -29.872. A float
+        // accumulator is reported to stall near -27.9, so the < -29.5 bound
+        // fails on regression.
+        const int baselineSteps = (int) (kSampleRate * 180.0);
+        for (int i = 0; i < baselineSteps; ++i)
+            agc.advanceBaselineLufsForTest (-30.0f);
+
+        const double baseline = agc.getBaselineLufsPreciseForTest();
+        CHECK_GT (baseline, -30.0);
+        CHECK_LT (baseline, -29.5);
+
+        // Music anchor release: reset() starts at -120, drive toward -30 for
+        // 8 time constants. Endpoint: -30 - 90*exp(-8) = -30.030. Float stalls
+        // (increment < half an ULP) far earlier, near -38.
+        const int anchorSteps = (int) (kSampleRate * 720.0);
+        for (int i = 0; i < anchorSteps; ++i)
+            agc.advanceMusicAnchorRelLufsForTest (-30.0f);
+
+        const double anchor = agc.getMusicAnchorLufsForTest();
+        CHECK_GT (anchor, -30.5);
+        CHECK_LT (anchor, -30.0);
+    }
+
+    void testSpectralFlatnessAntiPhaseStillSeesTone()
+    {
+        // A mono-sum detector cancels anti-phase content (L = -R) and hands the
+        // FFT silence; the silence hold then leaves flatness at its initial
+        // 1.0, which reads as broadband and lets the harmonicity gate treat a
+        // cancelled tone as dialog. Both in-phase and opposite-polarity tones
+        // must measure low (tonal) flatness through the real FFT path.
+        const double freq = 1000.0;
+        auto measureFlatness = [freq] (float polarity)
+        {
+            mkc::dsp::SpectralFlatness flat;
+            flat.prepare (kSampleRate);
+
+            juce::AudioBuffer<float> buffer (2, kBlockSize);
+            double phase = 0.0;
+            const double inc = 2.0 * kPi * freq / kSampleRate;
+            const int blocks = (int) (kSampleRate * 2.0 / kBlockSize);
+
+            for (int b = 0; b < blocks; ++b)
+            {
+                for (int n = 0; n < kBlockSize; ++n)
+                {
+                    const float x = 0.5f * (float) std::sin (phase);
+                    phase += inc;
+                    buffer.setSample (0, n, x);
+                    buffer.setSample (1, n, polarity * x);
+                }
+
+                const float* io[2] = { buffer.getReadPointer (0),
+                                       buffer.getReadPointer (1) };
+                flat.process (io, kBlockSize);
+            }
+
+            return flat.getFlatness();
+        };
+
+        const float inPhase  = measureFlatness (1.0f);
+        const float antiPhase = measureFlatness (-1.0f);
+
+        // Both must read tonal. Pre-fix, anti-phase holds at 1.0 and fails.
+        CHECK_LT (inPhase, 0.10f);
+        CHECK_LT (antiPhase, 0.10f);
+    }
 }
 
 int main()
 {
     testTrialStateHelpers();
     testProcessorTrialStartsFreshAndForceExpiryWorks();
+    testProcessorActiveStartupRespectsTruePeakCeiling();
     testLegacyLicenseRoundTrip();
     testMachineIdHelpers();
     testDeactivationMachineIdResolveFailsClosed();
@@ -5919,6 +6054,8 @@ int main()
     testAgcWalkOnToBoardDialogWithNatsEngagesSection();
     testAgcPresenterVideoRollPresenterRoundTrip();
     testAgcNoiseFloorDoesNotCrawlUp();
+    testAgcSlowLufsAccumulatorsHoldDoublePrecision();
+    testSpectralFlatnessAntiPhaseStillSeesTone();
     testAgcSectionGapFreezesGainRide();
     testAgcSectionGapFreezeStillAllowsCuts();
     testAgcMixedModeLeftoverBoostComesDownAfterClaps();

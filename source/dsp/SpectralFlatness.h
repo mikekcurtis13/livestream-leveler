@@ -15,6 +15,15 @@ namespace mkc::dsp
 // input via a Hann-windowed FFT at 50% overlap, then EMA-smoothed (~1.5 s).
 // Flatness is scale-invariant, so input trim ahead of it doesn't matter.
 //
+// Stereo phase safety: a mono sum cancels near-anti-phase content (L ≈ −R),
+// which presents the FFT with silence — the frame is held and flatness stays
+// at its initial 1.0 ("broadband", gate open), so anti-phase dialog would ride
+// the gate as if it were noise. The detector keeps both channels' history and
+// transforms the mono sum only while it carries real power; if the sum has
+// collapsed against the channels, the louder channel is transformed instead.
+// One FFT per hop either way, and in-phase/mono content takes the exact same
+// path as before (L == R ⇒ sum == L).
+//
 // The FFT size is rate-adaptive (2048-pt at 44.1/48 kHz, scaled up at higher
 // rates) so the analysis bin width stays ~23 Hz regardless of sample rate —
 // see prepare(). The tonal-vs-broadband separation that the harmonicity gate
@@ -82,7 +91,8 @@ public:
         fft = juce::dsp::FFT (fftOrder);
         window.fillWindowingTables ((size_t) fftSize,
                                     juce::dsp::WindowingFunction<float>::hann);
-        fifo.assign    ((size_t) fftSize,     0.0f);
+        fifoL.assign   ((size_t) fftSize,     0.0f);
+        fifoR.assign   ((size_t) fftSize,     0.0f);
         scratch.assign ((size_t) fftSize * 2, 0.0f);
 
         // Bin range covering 500–4000 Hz at this FFT size. Bin 0 (DC) is
@@ -105,7 +115,8 @@ public:
 
     void reset()
     {
-        std::fill (fifo.begin(), fifo.end(), 0.0f);
+        std::fill (fifoL.begin(), fifoL.end(), 0.0f);
+        std::fill (fifoR.begin(), fifoR.end(), 0.0f);
         fifoPos  = 0;
         hopCount = 0;
         flatness = 1.0f;    // broadband (gate fully open) until the first frame
@@ -132,7 +143,8 @@ public:
         {
             const float l = sanitizeDetectorSample (io[0][n]);
             const float r = (nch > 1) ? sanitizeDetectorSample (io[1][n]) : l;
-            fifo[(size_t) fifoPos] = 0.5f * (l + r);
+            fifoL[(size_t) fifoPos] = l;
+            fifoR[(size_t) fifoPos] = r;
             fifoPos = (fifoPos + 1) % fftSize;
             if (++hopCount >= fftSize / 2)
             {
@@ -149,10 +161,35 @@ public:
 private:
     void computeFrame() noexcept
     {
+        // Pick the analysis source for this frame. Normally the mono sum; if
+        // it has collapsed against the channel powers (near-anti-phase
+        // content the sum cancels), transform the louder channel so the FFT
+        // still sees real spectral content. Threshold is on frame energy:
+        // in-phase/mono gives sum power == channel power (ratio 1); only
+        // pathological cancellation drops below 5%.
+        double sumMid2 = 0.0, sumL2 = 0.0, sumR2 = 0.0;
+        for (int i = 0; i < fftSize; ++i)
+        {
+            const size_t idx = (size_t) ((fifoPos + i) % fftSize);
+            const double l = (double) fifoL[idx];
+            const double r = (double) fifoR[idx];
+            const double m = 0.5 * (l + r);
+            sumL2 += l * l;
+            sumR2 += r * r;
+            sumMid2 += m * m;
+        }
+        const bool midCollapsed = sumMid2 < 0.05 * std::max (sumL2, sumR2);
+        const bool useL = sumL2 >= sumR2;
+
         // Linearise the ring oldest→newest (fifoPos points at the oldest
         // sample) into the FFT scratch, then window and zero the imag half.
         for (int i = 0; i < fftSize; ++i)
-            scratch[(size_t) i] = fifo[(size_t) ((fifoPos + i) % fftSize)];
+        {
+            const size_t idx = (size_t) ((fifoPos + i) % fftSize);
+            scratch[(size_t) i] = midCollapsed
+                ? (useL ? fifoL[idx] : fifoR[idx])
+                : 0.5f * (fifoL[idx] + fifoR[idx]);
+        }
         window.multiplyWithWindowingTable (scratch.data(), (size_t) fftSize);
         std::fill (scratch.begin() + fftSize, scratch.end(), 0.0f);
         fft.performRealOnlyForwardTransform (scratch.data());
@@ -250,7 +287,8 @@ private:
     juce::dsp::WindowingFunction<float> window
         { (size_t) 2048, juce::dsp::WindowingFunction<float>::hann };
 
-    std::vector<float> fifo    = std::vector<float> (2048,     0.0f);
+    std::vector<float> fifoL   = std::vector<float> (2048,     0.0f);
+    std::vector<float> fifoR   = std::vector<float> (2048,     0.0f);
     std::vector<float> scratch = std::vector<float> (2048 * 2, 0.0f);
     int   fifoPos  {0};
     int   hopCount {0};

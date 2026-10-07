@@ -58,7 +58,8 @@ public:
 
         // Capture the freshly-opened selection as the pin before we start
         // listening, so a first drift can't be mistaken for intent.
-        pinned   = deviceManager.getAudioDeviceSetup();
+        if (! mkc::loadSavedStandaloneSetup (deviceManager, pinned))
+            pinned = deviceManager.getAudioDeviceSetup();
         lastList = snapshotDeviceList();
         log ("PIN", pinned);
         deviceManager.addChangeListener (this);
@@ -106,7 +107,7 @@ private:
         // Deliberate change: the operator has the Audio Settings dialog open, so
         // whatever they selected (a specific device, or System Default) becomes
         // the new pin. This is the only manual way to switch devices.
-        if (audioSettingsDialogIsOpen())
+        if (mkc::OperatorDeviceIntent::consume())
         {
             adoptPin (setup);
             clearRemoved();

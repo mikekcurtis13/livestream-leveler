@@ -117,6 +117,16 @@ class AgcLoop
         return coef * current + (1.0f - coef) * target;
     }
 
+    // Double-precision twin used by the multi-second LUFS accumulators below.
+    // Their step is ~1e-7 of a value near −23; in float that is only ~1–2 ULP,
+    // so the EMA stalls short of the target and long sessions drift. double
+    // gives the accumulation the headroom it needs without touching the audio
+    // path (which stays float).
+    static double smoothToward (double current, double coef, double target) noexcept
+    {
+        return coef * current + (1.0 - coef) * target;
+    }
+
     // EMA step parameterized by (1−coef) instead of coef. For multi-second time
     // constants at high sample rates, coef sits so close to 1.0 that float can't
     // resolve it — at 384 kHz timeCoef(·,30) and timeCoef(·,45) round to the
@@ -127,9 +137,17 @@ class AgcLoop
         return current + oneMinusCoef * (target - current);
     }
 
-    static float oneMinusTimeCoef (double sampleRate, double seconds) noexcept
+    static double smoothTowardOM (double current, double oneMinusCoef, double target) noexcept
     {
-        return (float) (1.0 - std::exp (-1.0 / (sampleRate * seconds)));
+        return current + oneMinusCoef * (target - current);
+    }
+
+    // Returned in double so the (1−coef) delivered to the double-precision
+    // accumulators keeps its resolution. Callers that store into a float state
+    // convert implicitly.
+    static double oneMinusTimeCoef (double sampleRate, double seconds) noexcept
+    {
+        return 1.0 - std::exp (-1.0 / (sampleRate * seconds));
     }
 
     static float lufsFromMeanSquare (float meanSquare) noexcept
@@ -363,7 +381,7 @@ public:
         // frozen while the gate is active, so a quiet gap holds the last
         // music-context value rather than relaxing it. Used to scale the
         // engage-hold dwell so song drops don't trip DBIAS.
-        musicCtxOneMinusCoef = oneMinusTimeCoef (sampleRate, 30.0);
+        musicCtxOneMinusCoef = (float) oneMinusTimeCoef (sampleRate, 30.0);
         // Duck-peak release ~4 s: a chorus plants the peak instantly, a
         // ducked bed falls off before the next phrase re-arms the long hold.
         duckPeakRelCoef = timeCoef (sampleRate, 4.0);
@@ -556,6 +574,14 @@ public:
     {
         testSungVoiceWeight = std::clamp (finiteOr (weight, 0.0f), 0.0f, 1.0f);
     }
+
+    // Drive the slow LUFS EMA steps directly, for the double-precision
+    // convergence regression. Uses the production step helpers and the
+    // coefficients set by prepare().
+    void advanceBaselineLufsForTest (float lufs) noexcept { stepBaselineLufs (lufs); }
+    void advanceMusicAnchorRelLufsForTest (float lufs) noexcept { stepMusicAnchorRelLufs (lufs); }
+    double getBaselineLufsPreciseForTest() const noexcept { return baselineLufs; }
+    double getMusicAnchorLufsForTest() const noexcept { return musicAnchorLufs; }
    #endif
 
     // Magnitude of the active Dialog Bias target offset, in dB (positive).
@@ -599,7 +625,7 @@ public:
     // below the recent program baseline AND voice content is present."
     // Drives DBIAS modulation internally. Exposed for diagnostics/UI.
     float getSparseness() const noexcept { return lastSparseness; }
-    float getBaselineLufs() const noexcept { return baselineLufs; }
+    float getBaselineLufs() const noexcept { return (float) baselineLufs; }
     Diagnostics getDiagnostics() const noexcept { return diagnostics; }
 
     // Returns most recent gain reduction in dB (positive = attenuating).
@@ -781,6 +807,19 @@ private:
         return -gainDb;
     }
 
+    // Slow LUFS EMA steps, factored so the precision regression test drives
+    // the exact production expression instead of a copy. Both hold a value
+    // near −23 LUFS with a step of ~1e-7, which float cannot accumulate.
+    void stepBaselineLufs (float lufs) noexcept
+    {
+        baselineLufs = smoothTowardOM (baselineLufs, baselineLufsOneMinusCoef, (double) lufs);
+    }
+
+    void stepMusicAnchorRelLufs (float lufs) noexcept
+    {
+        musicAnchorLufs = smoothTowardOM (musicAnchorLufs, musicAnchorRelOneMinusCoef, (double) lufs);
+    }
+
     float updateEffectiveTarget (float lufs, bool inSectionGap) noexcept
     {
         // HF-presence index update. Hold through section gaps so
@@ -805,7 +844,7 @@ private:
         // sparse" forever — that's intentional. Sparseness reflects
         // *recent* contrast, not absolute level.
         if (! inSectionGap && ! applauseCandidateActive && lufs > -50.0f)
-            baselineLufs = smoothTowardOM (baselineLufs, baselineLufsOneMinusCoef, lufs);
+            stepBaselineLufs (lufs);
 
         // Chorus-level music memory. Peak-hold detector LUFS while the
         // program is the band (no spoken section, score low, within 6 LU
@@ -819,11 +858,11 @@ private:
             if (musicAnchorLufs < -80.0f)
                 musicAnchorLufs = lufs;
             else if (lufs > musicAnchorLufs)
-                musicAnchorLufs = smoothToward (musicAnchorLufs, musicAnchorAttCoef, lufs);
+                musicAnchorLufs = smoothToward (musicAnchorLufs,
+                                                (double) musicAnchorAttCoef,
+                                                (double) lufs);
             else
-                musicAnchorLufs = smoothTowardOM (musicAnchorLufs,
-                                                  musicAnchorRelOneMinusCoef,
-                                                  lufs);
+                stepMusicAnchorRelLufs (lufs);
         }
 
         // Sparseness signal: how far below recent baseline the
@@ -838,7 +877,7 @@ private:
         // dialog (Window B Δ=2.4 in measurement) and saturates at
         // 8 LU for deep intimate moments. HF gate threshold 0.005
         // matches the existing dialog-floor music-suppression guard.
-        const float deltaLufs   = baselineLufs - lufs;
+        const float deltaLufs   = (float) (baselineLufs - lufs);
         const float deltaSpars  = normalise01 (deltaLufs, 3.0f, 8.0f);
         const float hfGate      = normalise01 (presenceEma, 0.005f, 0.020f);
         const float sparseness  = deltaSpars * hfGate;
@@ -860,7 +899,7 @@ private:
         // Mosaic sandbag stays off.
         if (params.dialogBias > 0.0f && musicAnchorLufs > -80.0f)
         {
-            const float overTarget = musicAnchorLufs - params.targetLufs;
+            const float overTarget = (float) (musicAnchorLufs - params.targetLufs);
             const float hotT = smoothstep01 (overTarget, 0.8f, 3.5f);
             const float atTargetT = 1.0f - smoothstep01 (overTarget, 0.0f, 2.0f);
             const float speechMod = normalise01 (modAvg, 0.38f, 0.44f);
@@ -1997,7 +2036,7 @@ private:
         diagnostics.presence            = presenceEma;
         diagnostics.applauseEvidence    = applauseEvidence;
         diagnostics.sparseness          = lastSparseness;
-        diagnostics.baselineLufs        = baselineLufs;
+        diagnostics.baselineLufs        = (float) baselineLufs;
         diagnostics.levelerGrDb         = levelerGrDb;
         diagnostics.gateActive          = gated;
         diagnostics.applauseHoldActive  = applauseHoldActive;
@@ -2162,13 +2201,13 @@ private:
     // a 5–10 s pad-only pause inside a prayer doesn't drag baseline down.
     // Initialised to a reasonable program loudness in reset() to avoid a
     // sparseness-spike on first load.
-    float baselineLufsOneMinusCoef {0};   // stores (1−coef); see smoothTowardOM
-    float baselineLufs     {-23.0f};
+    double baselineLufsOneMinusCoef {0};   // stores (1−coef); see smoothTowardOM
+    double baselineLufs     {-23.0f};
     float lastSparseness   {0.0f};
     // Last chorus-level input LUFS. See updateEffectiveTarget.
     float musicAnchorAttCoef {0};
-    float musicAnchorRelOneMinusCoef {0};
-    float musicAnchorLufs {-120.0f};
+    double musicAnchorRelOneMinusCoef {0};
+    double musicAnchorLufs {-120.0f};
     float spokenRideEnv {0.0f};
     int   spokenRideSamps {0};
     int   spokenRideHoldSamps {0};

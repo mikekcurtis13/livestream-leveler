@@ -385,6 +385,7 @@ private:
             setup.useDefaultInputChannels = true;
         }
 
+        mkc::OperatorDeviceIntent::raise();
         const auto error = deviceManager.setAudioDeviceSetup (setup, true);
         applying = false;
         if (error.isNotEmpty())
@@ -412,6 +413,7 @@ private:
             setup.outputChannels = pairFromFirstBit (setup.outputChannels,
                                                      numDeviceChannels (device, false));
         }
+        mkc::OperatorDeviceIntent::raise();
         deviceManager.setAudioDeviceSetup (setup, true);
         applying = false;
         refreshFromDevice();
@@ -441,6 +443,7 @@ private:
             setup.outputChannels = one;
             setup.useDefaultOutputChannels = false;
         }
+        mkc::OperatorDeviceIntent::raise();
         deviceManager.setAudioDeviceSetup (setup, true);
         applying = false;
     }
@@ -461,6 +464,7 @@ private:
         {
             setup.bufferSize = bufferBox.getSelectedId();
         }
+        mkc::OperatorDeviceIntent::raise();
         deviceManager.setAudioDeviceSetup (setup, true);
         applying = false;
     }
@@ -660,6 +664,40 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (StandaloneAudioSettingsPanel)
 };
 } // namespace
+
+std::atomic<bool> mkc::OperatorDeviceIntent::flag { false };
+
+bool loadSavedStandaloneSetup (juce::StandalonePluginHolder& holder,
+                               juce::AudioDeviceManager::AudioDeviceSetup& out)
+{
+    auto* props = holder.settings.get();
+    if (props == nullptr)
+        return false;
+
+    auto xml = props->getXmlValue ("audioSetup");
+    if (xml == nullptr || ! xml->hasTagName ("DEVICESETUP"))
+        return false;
+
+    // Mirror JUCE's AudioDeviceManager::initialiseFromXML attribute names so
+    // the pin matches exactly what the operator last saved.
+    out = {};
+    out.inputDeviceName  = xml->getStringAttribute ("audioInputDeviceName");
+    out.outputDeviceName = xml->getStringAttribute ("audioOutputDeviceName");
+
+    if (const auto shared = xml->getStringAttribute ("audioDeviceName"); shared.isNotEmpty())
+    {
+        out.inputDeviceName  = shared;
+        out.outputDeviceName = shared;
+    }
+
+    out.bufferSize = xml->getIntAttribute ("audioDeviceBufferSize", out.bufferSize);
+    out.sampleRate = xml->getDoubleAttribute ("audioDeviceRate", out.sampleRate);
+    out.inputChannels .parseString (xml->getStringAttribute ("audioDeviceInChans",  "11"), 2);
+    out.outputChannels.parseString (xml->getStringAttribute ("audioDeviceOutChans", "11"), 2);
+    out.useDefaultInputChannels  = ! xml->hasAttribute ("audioDeviceInChans");
+    out.useDefaultOutputChannels = ! xml->hasAttribute ("audioDeviceOutChans");
+    return true;
+}
 
 void launchStandaloneAudioSettings (juce::StandalonePluginHolder& holder)
 {
