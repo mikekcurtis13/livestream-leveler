@@ -3082,6 +3082,150 @@ namespace
         CHECK_LT (afterTone, 0.25f);
     }
 
+    void testAgcGainTrajectoryIsSampleRateInvariant()
+    {
+        // Every detector band filter is an exp(-2*pi*f/sr) one-pole, and
+        // the voice-score thresholds were calibrated by ear at 48 kHz. The
+        // filters' top-octave response moves with the host rate, so nothing
+        // structural guarantees a 96 or 192 kHz session rides the same way.
+        // This pins that it does, on a signal that is an exact function of
+        // time (no per-sample noise hash, which would itself be rate-bound).
+        //
+        // The program is speech-like (syllabic envelope, harmonic vowel, a
+        // dense sine cluster standing in for the consonant burst), then a
+        // dense multi-sine "music" bed, then louder speech — enough to walk
+        // through section entry, Voice Bias, a cut, and a re-engage.
+        struct Tone { double freq; double phase; float amp; };
+        std::vector<Tone> cluster;
+        {
+            std::uint32_t seed = 0x9e3779b9u;
+            auto next = [&]
+            {
+                seed = seed * 1664525u + 1013904223u;
+                return (double) (seed >> 8) / 16777216.0;
+            };
+            for (int i = 0; i < 48; ++i)
+            {
+                const double f = 150.0 * std::pow (16000.0 / 150.0, (i + 0.5) / 48.0);
+                cluster.push_back ({ f, 2.0 * kPi * next(),
+                                     0.35f / std::sqrt ((float) (f / 150.0)) });
+            }
+        }
+
+        auto clusterSample = [&] (double t, double fMin, double fMax)
+        {
+            double acc = 0.0;
+            for (const auto& tone : cluster)
+                if (tone.freq >= fMin && tone.freq <= fMax)
+                    acc += tone.amp * std::sin (2.0 * kPi * tone.freq * t + tone.phase);
+            return (float) acc;
+        };
+
+        auto speechSample = [&] (double t)
+        {
+            const double sylPhase = std::fmod (4.2 * t, 1.0);
+            if (sylPhase < 0.22)
+            {
+                const float env = std::exp ((float) (-sylPhase / 0.10));
+                return 0.55f * env * clusterSample (t, 1500.0, 16000.0);
+            }
+            const float vowelPos = (float) ((sylPhase - 0.22) / 0.78);
+            const float syllable = 0.15f + 0.85f * (float) std::sin (kPi * (double) vowelPos);
+            const float carrier = (float) (
+                0.45 * std::sin (2.0 * kPi *  700.0 * t)
+              + 0.30 * std::sin (2.0 * kPi * 1350.0 * t)
+              + 0.18 * std::sin (2.0 * kPi * 2700.0 * t)
+              + 0.07 * std::sin (2.0 * kPi * 5200.0 * t));
+            return syllable * (carrier + 0.06f * clusterSample (t, 150.0, 16000.0));
+        };
+
+        auto programSample = [&] (double t, float& flatness)
+        {
+            if (t < 6.0)       { flatness = 0.15f; return dbToGain (-26.0f) * speechSample (t); }
+            if (t < 12.0)      { flatness = 0.35f; return dbToGain (-14.0f) * 0.5f * clusterSample (t, 150.0, 16000.0); }
+            flatness = 0.15f;  return dbToGain (-20.0f) * speechSample (t);
+        };
+
+        constexpr double kProgramSeconds = 18.0;
+        constexpr double kTickSeconds = 0.1;
+
+        auto runAt = [&] (double sampleRate)
+        {
+            mkc::dsp::AgcLoop agc;
+            agc.prepare (sampleRate, 2);
+            auto params = defaultAgcParams();
+            params.targetLufs = -14.0f;
+            params.depth = 0.8f;
+            params.dialogBias = 5.0f;
+            params.gateLufs = -80.0f;
+            agc.setParams (params);
+
+            juce::AudioBuffer<float> buffer (2, kBlockSize);
+            std::vector<float> ticks;
+            std::int64_t sampleIndex = 0;
+            int nextTick = 1;
+            const auto totalSamples = (std::int64_t) (sampleRate * kProgramSeconds);
+            while (sampleIndex < totalSamples)
+            {
+                float flatness = 0.15f;
+                for (int n = 0; n < kBlockSize; ++n)
+                {
+                    const double t = (double) (sampleIndex + n) / sampleRate;
+                    const float x = programSample (t, flatness);
+                    buffer.setSample (0, n, x);
+                    buffer.setSample (1, n, x);
+                }
+                agc.setSpectralFlatness (flatness);
+                const float grDb = processAgcBlock (agc, buffer);
+                sampleIndex += kBlockSize;
+
+                const double tEnd = (double) sampleIndex / sampleRate;
+                while (tEnd >= nextTick * kTickSeconds)
+                {
+                    ticks.push_back (grDb);
+                    ++nextTick;
+                }
+            }
+            return ticks;
+        };
+
+        const auto reference = runAt (kSampleRate);
+        CHECK_GT ((int) reference.size(), 100);
+
+        // The program must actually exercise the ride at the reference
+        // rate, or a flat trajectory would pass vacuously.
+        float refMin = reference.front(), refMax = reference.front();
+        for (const float g : reference) { refMin = std::min (refMin, g); refMax = std::max (refMax, g); }
+        CHECK_GT (refMax - refMin, 6.0f);
+
+        for (const double sampleRate : { 44100.0, 96000.0, 192000.0 })
+        {
+            const auto trajectory = runAt (sampleRate);
+            const auto count = std::min (reference.size(), trajectory.size());
+            CHECK_GT ((int) count, 100);
+
+            float maxDiff = 0.0f;
+            double meanDiff = 0.0;
+            for (std::size_t i = 0; i < count; ++i)
+            {
+                const float d = std::abs (trajectory[i] - reference[i]);
+                maxDiff = std::max (maxDiff, d);
+                meanDiff += d;
+            }
+            meanDiff /= (double) count;
+
+            std::cout << "gain trajectory at " << sampleRate << " vs 48k: max "
+                      << maxDiff << " dB, mean " << meanDiff << " dB (ride span "
+                      << (refMax - refMin) << " dB)" << std::endl;
+
+            // Before the band bank was decimated to its 48 kHz design
+            // rate this read 0.49 / 0.67 dB max at 96k / 192k; with it,
+            // under 0.1 dB at every rate.
+            CHECK_LT (maxDiff, 0.25f);
+            CHECK_LT ((float) meanDiff, 0.08f);
+        }
+    }
+
     void testAgcSpokenRideEasesOffRatherThanStepping()
     {
         // Leaving the fast ballistics is a ramp, not a latch flip. Gain stays
@@ -6065,6 +6209,7 @@ int main()
     testAgcSpokenRideNeverSlowerThanOperatorSpeed();
     testAgcSpokenRideSurvivesSilentPause();
     testAgcModulationIndexSurvivesSilentPause();
+    testAgcGainTrajectoryIsSampleRateInvariant();
     testAgcSpokenRideEasesOffRatherThanStepping();
     testAgcPartialSungWeightSnapsOffSpokenRide();
     testAgcSpokenWordHolesDoNotGate();
