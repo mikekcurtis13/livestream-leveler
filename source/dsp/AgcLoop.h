@@ -314,6 +314,7 @@ public:
         // nothing changes.
         bandDecim = std::max (1, (int) std::lround (sampleRate / 48000.0));
         const double bandRate = sampleRate / (double) bandDecim;
+        configureBandAntiAlias (bandRate);
         hpCoef    = freqCoef (bandRate, fcHp);
         lpCoef    = freqCoef (bandRate, fcLp);
         hpDetCoef = freqCoef (bandRate, fcHpDet);
@@ -466,6 +467,10 @@ public:
         detPeakLin   = 1.0e-6f;
         bandPhase    = 0;
         bandHeld     = BandFrame {};
+        for (auto& sig : bandAaState)
+            for (auto& sec : sig)
+                for (auto& st : sec)
+                    st = BiquadState {};
         envFast      = 0.0f;
         modSlowEnv   = 0.0f;
         modVarAvg    = 0.0f;
@@ -1842,13 +1847,23 @@ private:
             const float xRaw = sanitizeDetectorSample (io[ch][sampleIndex]);
             const float k = kw.processSample (ch, xRaw);
             msInst += k * k;
+            // Band bank runs at ~48 kHz (see prepare). On high-rate hosts,
+            // band-limit before the decimated filters so ultrasonic content
+            // can't fold into the HF/presence bands.
+            float kBand = k;
+            float xBand = xRaw;
+            if (bandDecim > 1)
+            {
+                kBand = processBandAntiAlias (0, ch, k);
+                xBand = processBandAntiAlias (1, ch, xRaw);
+            }
             if (! runBands) continue;
 
             // bp band (200-4000 Hz) for broadband classification:
             // speechFrac, M/S center-dominance.
-            const float hp = hpCoef * (hpY[ch] + k - hpX[ch]);
+            const float hp = hpCoef * (hpY[ch] + kBand - hpX[ch]);
             hpY[ch] = hp;
-            hpX[ch] = k;
+            hpX[ch] = kBand;
             lpY[ch] = (1.0f - lpCoef) * hp + lpCoef * lpY[ch];
             const float bp = lpY[ch];
 
@@ -1857,9 +1872,9 @@ private:
             // det band (500-4000 Hz) for mod and crest. Tighter HP excludes
             // pad warmth and male vocal fundamentals so the detector tracks
             // articulation, not body.
-            const float hpDet = hpDetCoef * (hpDetY[ch] + k - hpDetX[ch]);
+            const float hpDet = hpDetCoef * (hpDetY[ch] + kBand - hpDetX[ch]);
             hpDetY[ch] = hpDet;
-            hpDetX[ch] = k;
+            hpDetX[ch] = kBand;
             lpDetY[ch] = (1.0f - lpCoef) * hpDet + lpCoef * lpDetY[ch];
             const float det = lpDetY[ch];
 
@@ -1873,26 +1888,26 @@ private:
             // K-weight curve. LP at 80 Hz and HP at 5 kHz, summed across
             // channels; their ms-smoothed sum is compared to bpMs to form
             // the music gate.
-            subY[ch] = (1.0f - subLpCoef) * xRaw + subLpCoef * subY[ch];
+            subY[ch] = (1.0f - subLpCoef) * xBand + subLpCoef * subY[ch];
             subMsInst += subY[ch] * subY[ch];
-            const float hi = hiHpCoef * (hiY[ch] + xRaw - hiX[ch]);
+            const float hi = hiHpCoef * (hiY[ch] + xBand - hiX[ch]);
             hiY[ch] = hi;
-            hiX[ch] = xRaw;
+            hiX[ch] = xBand;
             hiMsInst += hi * hi;
 
             // HF-presence numerator (>4 kHz). Parallel to hi-band but
             // with a lower corner so consonant articulation around
             // 4–6 kHz contributes — that's the band that separates
             // intimate from projected dialog in the offline analysis.
-            const float hf = hfHpCoef * (hfHpY[ch] + xRaw - hfHpX[ch]);
+            const float hf = hfHpCoef * (hfHpY[ch] + xBand - hfHpX[ch]);
             hfHpY[ch] = hf;
-            hfHpX[ch] = xRaw;
+            hfHpX[ch] = xBand;
             hfMsInst += hf * hf;
             hfMonoAbs += std::abs (hf);   // for the consonant-burst crest
             // Raw broadband ms — total-power denominator for the
             // HF/total ratio. Not K-weighted; matches the offline
             // measurement that characterised the threshold values.
-            rawMsInst += xRaw * xRaw;
+            rawMsInst += xBand * xBand;
         }
         const float instDen = std::max (bpMsInst + subMsInst + hiMsInst, 1.0e-12f);
         const float instSpeechFrac = bpMsInst / instDen;
@@ -2151,6 +2166,47 @@ private:
     int       bandDecim {1};
     int       bandPhase {0};
     BandFrame bandHeld  {};
+    // 4th-order Butterworth low-pass (two biquads) ahead of band-bank
+    // decimation, for the K-weighted [0] and raw [1] detector inputs.
+    // Only runs when bandDecim > 1.
+    struct BiquadCoefs { float b0 {1}, b1 {0}, b2 {0}, a1 {0}, a2 {0}; };
+    struct BiquadState { float z1 {0}, z2 {0}; };
+    BiquadCoefs bandAaCoefs[2] {};
+    BiquadState bandAaState[2][2][kMaxChannels] {};
+
+    void configureBandAntiAlias (double bandRate) noexcept
+    {
+        // Corner at 0.45 × the decimated rate: flat through the 16 kHz the
+        // HF/presence bands were calibrated on, at least 29 dB down at what folds
+        // onto 4–5 kHz.
+        constexpr double kQ[2] { 0.54119610014619698, 1.3065629648763766 };
+        const double fc = 0.45 * bandRate;
+        const double kT = std::tan (juce::MathConstants<double>::pi * fc / sr);
+        for (int s = 0; s < 2; ++s)
+        {
+            const double norm = 1.0 / (1.0 + kT / kQ[s] + kT * kT);
+            const double b0 = kT * kT * norm;
+            bandAaCoefs[s].b0 = (float) b0;
+            bandAaCoefs[s].b1 = (float) (2.0 * b0);
+            bandAaCoefs[s].b2 = (float) b0;
+            bandAaCoefs[s].a1 = (float) (2.0 * (kT * kT - 1.0) * norm);
+            bandAaCoefs[s].a2 = (float) ((1.0 - kT / kQ[s] + kT * kT) * norm);
+        }
+    }
+
+    float processBandAntiAlias (int signal, int ch, float x) noexcept
+    {
+        for (int s = 0; s < 2; ++s)
+        {
+            const auto& c = bandAaCoefs[s];
+            auto& st = bandAaState[signal][s][ch];
+            const float y = c.b0 * x + st.z1;
+            st.z1 = c.b1 * x - c.a1 * y + st.z2;
+            st.z2 = c.b2 * x - c.a2 * y;
+            x = y;
+        }
+        return x;
+    }
     float hpY[2]       {0, 0};
     float hpX[2]       {0, 0};
     float lpY[2]       {0, 0};

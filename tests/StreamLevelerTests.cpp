@@ -1377,6 +1377,107 @@ namespace
         CHECK (allSamplesFinite (buffer));
     }
 
+    // Inter-sample peaks: the other limiter tests assert sample peak only,
+    // which under-reads true peak by up to ~3 dB on fs/4-ish content. Meter
+    // the output through an independent 8x linear-phase FIR oversampler (the
+    // BS.1770 true-peak method; min-phase IIR meters ring and report false
+    // overs) and hold the ceiling at live buffer sizes.
+    void testTruePeakLimiterHoldsTruePeakCeiling()
+    {
+        constexpr float kCeilingDb = -1.0f;
+        constexpr float kMeterToleranceDb = 0.05f;
+        float worstDbtp = -120.0f;
+
+        for (const int blockSize : { 32, 64, 128, 512 })
+            for (const int nch : { 1, 2 })
+            {
+                mkc::dsp::TruePeakLimiter limiter;
+                limiter.prepare (kSampleRate, nch, blockSize);
+                mkc::dsp::TruePeakLimiter::Params params;
+                params.ceilingDb = kCeilingDb;
+                limiter.setParams (params);
+
+                juce::dsp::Oversampling<float> meter (
+                    (size_t) nch, 3,
+                    juce::dsp::Oversampling<float>::filterHalfBandFIREquiripple,
+                    true, false);
+                meter.initProcessing ((size_t) blockSize);
+
+                juce::AudioBuffer<float> buffer (nch, blockSize);
+                std::uint32_t noise = 0x7e57da7au;
+                const int blocksPerSecond = (int) (kSampleRate / blockSize);
+                float maxTruePeak = 0.0f;
+
+                for (int block = 0; block < 4 * blocksPerSecond; ++block)
+                {
+                    for (int n = 0; n < blockSize; ++n)
+                    {
+                        const auto i = (std::int64_t) block * blockSize + n;
+                        for (int ch = 0; ch < nch; ++ch)
+                        {
+                            float x = 0.0f;
+                            if (block < blocksPerSecond)
+                                x = 0.0f;
+                            else if (block < 2 * blocksPerSecond)
+                                x = 4.0f * nextNoiseSample (noise);
+                            else if (block < 3 * blocksPerSecond)
+                                // fs/4 at 45 degrees: every sample lands at
+                                // 0.707 of the waveform peak.
+                                x = 2.0f * (float) std::sin (0.5 * kPi * (double) i + 0.25 * kPi);
+                            else
+                                // Square at the ceiling: max Gibbs overshoot.
+                                x = ((i / 37) & 1) ? 1.0f : -1.0f;
+                            buffer.setSample (ch, n, x);
+                        }
+                    }
+
+                    limiter.process (buffer);
+                    CHECK (allSamplesFinite (buffer));
+
+                    juce::dsp::AudioBlock<float> block2 (buffer);
+                    const auto up = meter.processSamplesUp (block2);
+                    for (size_t ch = 0; ch < up.getNumChannels(); ++ch)
+                        for (size_t n = 0; n < up.getNumSamples(); ++n)
+                            maxTruePeak = std::max (maxTruePeak, std::abs (up.getSample ((int) ch, (int) n)));
+                }
+
+                const float dbtp = 20.0f * std::log10 (std::max (maxTruePeak, 1.0e-9f));
+                worstDbtp = std::max (worstDbtp, dbtp);
+                CHECK_LE (dbtp, kCeilingDb + kMeterToleranceDb);
+            }
+
+        std::cout << "limiter worst true peak: " << worstDbtp << " dBTP (ceiling "
+                  << kCeilingDb << ")" << std::endl;
+    }
+
+    void testTruePeakLimiterLookaheadChangeDoesNotReallocate()
+    {
+        // setParams runs on the audio thread. Lookahead storage is sized for
+        // the maximum in prepare(), so any lookahead change must reuse it.
+        mkc::dsp::TruePeakLimiter limiter;
+        limiter.prepare (kSampleRate, 2, kBlockSize);
+        const float* gainStorage  = limiter.getLookaheadStorageForTest();
+        const float* delayStorage = limiter.getLookaheadDelayStorageForTest();
+
+        mkc::dsp::TruePeakLimiter::Params params;
+        for (const float ms : { mkc::dsp::TruePeakLimiter::kMaxLookaheadMs,
+                                mkc::dsp::TruePeakLimiter::kMinLookaheadMs,
+                                5.0f, 1.0f })
+        {
+            params.lookaheadMs = ms;
+            limiter.setParams (params);
+            CHECK (limiter.getLookaheadStorageForTest() == gainStorage);
+            CHECK (limiter.getLookaheadDelayStorageForTest() == delayStorage);
+
+            juce::AudioBuffer<float> buffer (2, kBlockSize);
+            double phase = 0.0;
+            fillSine (buffer, phase, 997.0, 1.5f);
+            CHECK (std::isfinite (limiter.process (buffer)));
+            CHECK (allSamplesFinite (buffer));
+            CHECK_LE (maxAbsSample (buffer), dbToGain (params.ceilingDb) * 1.001f);
+        }
+    }
+
     void testAgcGeneratedGainDirection()
     {
         struct AgcGeneratedResult
@@ -3223,6 +3324,64 @@ namespace
             // under 0.1 dB at every rate.
             CHECK_LT (maxDiff, 0.25f);
             CHECK_LT ((float) meanDiff, 0.08f);
+        }
+    }
+
+    void testAgcBandBankRejectsUltrasonicAliases()
+    {
+        // On high-rate hosts the band bank is decimated to ~48 kHz. Without
+        // band-limiting first, a 43 kHz component (wireless-mic pilot,
+        // converter noise shaping) folds onto ~5 kHz and reads as HF
+        // presence. The same speech with and without the ultrasonic tone
+        // must classify the same.
+        for (const double sampleRate : { 96000.0, 192000.0 })
+        {
+            auto runWith = [&] (float ultrasonicAmp)
+            {
+                mkc::dsp::AgcLoop agc;
+                agc.prepare (sampleRate, 2);
+                auto params = defaultAgcParams();
+                params.gateLufs = -80.0f;
+                agc.setParams (params);
+                agc.setSpectralFlatness (0.15f);
+
+                juce::AudioBuffer<float> buffer (2, kBlockSize);
+                std::int64_t sampleIndex = 0;
+                const auto total = (std::int64_t) (sampleRate * 8.0);
+                double hfSum = 0.0;
+                int hfCount = 0;
+                while (sampleIndex < total)
+                {
+                    for (int n = 0; n < kBlockSize; ++n)
+                    {
+                        const double t = (double) (sampleIndex + n) / sampleRate;
+                        const float syl = 0.15f + 0.85f * (float) std::abs (std::sin (kPi * 4.0 * t));
+                        const float voice = syl * (float) (
+                            0.45 * std::sin (2.0 * kPi *  700.0 * t)
+                          + 0.30 * std::sin (2.0 * kPi * 1350.0 * t)
+                          + 0.18 * std::sin (2.0 * kPi * 2700.0 * t)
+                          + 0.04 * std::sin (2.0 * kPi * 5200.0 * t));
+                        const float x = dbToGain (-20.0f) * voice
+                                      + ultrasonicAmp * (float) std::sin (2.0 * kPi * 43000.0 * t);
+                        buffer.setSample (0, n, x);
+                        buffer.setSample (1, n, x);
+                    }
+                    processAgcBlock (agc, buffer);
+                    sampleIndex += kBlockSize;
+                    if ((double) sampleIndex / sampleRate > 4.0)
+                    {
+                        hfSum += agc.getDiagnostics().hfFraction;
+                        ++hfCount;
+                    }
+                }
+                return (float) (hfSum / std::max (hfCount, 1));
+            };
+
+            const float clean = runWith (0.0f);
+            const float withPilot = runWith (dbToGain (-30.0f));
+            std::cout << "hfFraction at " << sampleRate << ": clean " << clean
+                      << ", with 43 kHz tone " << withPilot << std::endl;
+            CHECK_LT (std::abs (withPilot - clean), 0.01f);
         }
     }
 
@@ -6182,6 +6341,8 @@ int main()
     testTruePeakLimiterCeilingHoldsAtSmallBlocks();
     testTruePeakLimiterSlicesOversizeBlocks();
     testTruePeakLimiterReconfiguresLookahead();
+    testTruePeakLimiterHoldsTruePeakCeiling();
+    testTruePeakLimiterLookaheadChangeDoesNotReallocate();
     testAgcGeneratedGainDirection();
     testAgcApplauseHoldsDialogScore();
     testAgcLavClapTrainDoesNotDragGainRide();
@@ -6210,6 +6371,7 @@ int main()
     testAgcSpokenRideSurvivesSilentPause();
     testAgcModulationIndexSurvivesSilentPause();
     testAgcGainTrajectoryIsSampleRateInvariant();
+    testAgcBandBankRejectsUltrasonicAliases();
     testAgcSpokenRideEasesOffRatherThanStepping();
     testAgcPartialSungWeightSnapsOffSpokenRide();
     testAgcSpokenWordHolesDoNotGate();

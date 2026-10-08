@@ -27,6 +27,9 @@ public:
         float lookaheadMs = 1.0f;
     };
 
+    static constexpr float kMinLookaheadMs = 0.1f;
+    static constexpr float kMaxLookaheadMs = 10.0f;
+
     void prepare (double sampleRate, int numChannels, int maxBlockSize)
     {
         sr  = sanitizeSampleRate (sampleRate);
@@ -60,6 +63,7 @@ public:
 
         osFactor = 4;
         configurePostStage();
+        reserveLookaheadCapacity();
         configureLookaheadState();
         resetStartupSafety();
         updateReleaseCoef();
@@ -89,8 +93,11 @@ public:
     {
         params.ceilingDb   = std::clamp (finiteOr (p.ceilingDb,   -1.0f), -60.0f, 0.0f);
         params.releaseMs   = std::clamp (finiteOr (p.releaseMs,   60.0f),   1.0f, 10000.0f);
-        params.lookaheadMs = std::clamp (finiteOr (p.lookaheadMs,  1.0f),   0.1f, 10.0f);
+        params.lookaheadMs = std::clamp (finiteOr (p.lookaheadMs,  1.0f),
+                                         kMinLookaheadMs, kMaxLookaheadMs);
 
+        // Storage is sized for kMaxLookaheadMs in prepare(), so this resize
+        // never allocates and is safe from the audio thread.
         if (os != nullptr && computeLookaheadOsSamples() != lookaheadOsSamples)
             configureLookaheadState();
 
@@ -98,6 +105,11 @@ public:
     }
 
     int getLatencySamples() const noexcept { return baseLatency; }
+
+   #if STREAM_LEVELER_PROCESSOR_TEST
+    const float* getLookaheadStorageForTest() const noexcept { return reqGainBuffer.data(); }
+    const float* getLookaheadDelayStorageForTest() const noexcept { return osDelay.getReadPointer (0); }
+   #endif
 
     // Returns peak gain reduction in dB across the block (positive = cut).
     float process (juce::AudioBuffer<float>& buffer) noexcept
@@ -530,7 +542,12 @@ private:
 
     int computeLookaheadOsSamples() const noexcept
     {
-        const int raw = std::max (1, (int) std::ceil (getOversampledRate() * params.lookaheadMs * 1.0e-3));
+        return lookaheadOsSamplesFor (params.lookaheadMs);
+    }
+
+    int lookaheadOsSamplesFor (float lookaheadMs) const noexcept
+    {
+        const int raw = std::max (1, (int) std::ceil (getOversampledRate() * lookaheadMs * 1.0e-3));
         // Round up to a whole number of base-rate samples so the actual wet
         // delay (osLookahead os-samples), the dry-delay line, and the reported
         // latency (baseLatency = osLookahead / osFactor) are all exactly equal.
@@ -563,12 +580,23 @@ private:
         postRelCoef = (float) std::exp (-1.0 / (sr     * params.releaseMs * 1.0e-3));
     }
 
+    // Allocates every lookahead-sized buffer at its kMaxLookaheadMs size.
+    // configureLookaheadState() then only shrinks/grows within capacity.
+    void reserveLookaheadCapacity()
+    {
+        const int maxOsLookahead = lookaheadOsSamplesFor (kMaxLookaheadMs);
+        osDelay.setSize (nch, maxOsLookahead + 1);
+        reqGainBuffer.reserve ((size_t) (maxOsLookahead + 1));
+        smoothBuf1.reserve ((size_t) std::max (1, maxOsLookahead / 2));
+        smoothBuf2.reserve ((size_t) std::max (1, maxOsLookahead / 2));
+    }
+
     void configureLookaheadState()
     {
         const int osLookahead = computeLookaheadOsSamples();
         lookaheadOsSamples = osLookahead;
 
-        osDelay.setSize (nch, osLookahead + 1);
+        osDelay.setSize (nch, osLookahead + 1, false, false, true);
         osDelay.clear();
         delayWritePos = 0;
 
