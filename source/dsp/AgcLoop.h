@@ -301,9 +301,22 @@ public:
         constexpr float fcHp    = 200.0f;
         constexpr float fcLp    = 4000.0f;
         constexpr float fcHpDet = 500.0f;
-        hpCoef    = freqCoef (sampleRate, fcHp);
-        lpCoef    = freqCoef (sampleRate, fcLp);
-        hpDetCoef = freqCoef (sampleRate, fcHpDet);
+        // The band bank runs at ~48 kHz regardless of host rate. These are
+        // exp(-2*pi*f/sr) one-poles, and their top-octave response — the
+        // 4 kHz LP shoulder, the 5 kHz HP leak the presence thresholds
+        // were calibrated against — moves with the rate. At 96/192 kHz
+        // that shifted speechFrac/hfFraction enough to move the gain ride
+        // ~0.5–0.7 dB off the 48 kHz trajectory; decimating the bank to
+        // the design rate brings it back under 0.1 dB. The band filters
+        // see every bandDecim-th sample; the ms smoothers below keep
+        // running every sample on the held frame, so their time
+        // constants stay in seconds. At 44.1/48 kHz bandDecim is 1 and
+        // nothing changes.
+        bandDecim = std::max (1, (int) std::lround (sampleRate / 48000.0));
+        const double bandRate = sampleRate / (double) bandDecim;
+        hpCoef    = freqCoef (bandRate, fcHp);
+        lpCoef    = freqCoef (bandRate, fcLp);
+        hpDetCoef = freqCoef (bandRate, fcHpDet);
         // Modulation-depth detector for the speech band. Voice has strong
         // 2–8 Hz syllabic modulation; sustained music has very little.
         // envFast (~20 ms) tracks the syllabic envelope. modSlow (~250 ms)
@@ -342,9 +355,9 @@ public:
         // leak included; replacing this with a steeper filter would shift
         // all of them.
         constexpr float fcHf  = 4000.0f;
-        subLpCoef  = freqCoef (sampleRate, fcSub);
-        hiHpCoef   = freqCoef (sampleRate, fcHi);
-        hfHpCoef   = freqCoef (sampleRate, fcHf);
+        subLpCoef  = freqCoef (bandRate, fcSub);
+        hiHpCoef   = freqCoef (bandRate, fcHi);
+        hfHpCoef   = freqCoef (bandRate, fcHf);
         bandMsCoef = timeCoef (sampleRate, 0.250);
         // HF-presence smoother — asymmetric. Fast attack tracks a rising
         // delivery character (projected outburst lifts presence within the
@@ -451,6 +464,8 @@ public:
         bpMs         = 1.0e-12f;
         detMs        = 1.0e-12f;
         detPeakLin   = 1.0e-6f;
+        bandPhase    = 0;
+        bandHeld     = BandFrame {};
         envFast      = 0.0f;
         modSlowEnv   = 0.0f;
         modVarAvg    = 0.0f;
@@ -1810,20 +1825,24 @@ private:
     DetectorFrame updateDetectorFrame (float* const* io, int sampleIndex) noexcept
     {
         float msInst    = 0.0f;
-        float bpMsInst  = 0.0f;
-        float detMsInst = 0.0f;
-        float detPeakInst = 0.0f;
-        float detMonoAbs = 0.0f;
-        float subMsInst = 0.0f;
-        float hiMsInst  = 0.0f;
-        float hfMsInst  = 0.0f;
-        float hfMonoAbs = 0.0f;
-        float rawMsInst = 0.0f;
+        const bool runBands = (++bandPhase >= bandDecim);
+        if (runBands) { bandPhase = 0; bandHeld = BandFrame {}; }
+        BandFrame& b = bandHeld;
+        float& bpMsInst  = b.bpMsInst;
+        float& detMsInst = b.detMsInst;
+        float& detPeakInst = b.detPeakInst;
+        float& detMonoAbs = b.detMonoAbs;
+        float& subMsInst = b.subMsInst;
+        float& hiMsInst  = b.hiMsInst;
+        float& hfMsInst  = b.hfMsInst;
+        float& hfMonoAbs = b.hfMonoAbs;
+        float& rawMsInst = b.rawMsInst;
         for (int ch = 0; ch < nch; ++ch)
         {
             const float xRaw = sanitizeDetectorSample (io[ch][sampleIndex]);
             const float k = kw.processSample (ch, xRaw);
             msInst += k * k;
+            if (! runBands) continue;
 
             // bp band (200-4000 Hz) for broadband classification:
             // speechFrac, M/S center-dominance.
@@ -2115,6 +2134,23 @@ private:
     float hpCoef       {0};
     float lpCoef       {0};
     float hpDetCoef    {0};
+    // Band-bank decimation (see prepare). bandHeld carries the last
+    // computed instantaneous band frame across the skipped samples.
+    struct BandFrame
+    {
+        float bpMsInst    = 0.0f;
+        float detMsInst   = 0.0f;
+        float detPeakInst = 0.0f;
+        float detMonoAbs  = 0.0f;
+        float subMsInst   = 0.0f;
+        float hiMsInst    = 0.0f;
+        float hfMsInst    = 0.0f;
+        float hfMonoAbs   = 0.0f;
+        float rawMsInst   = 0.0f;
+    };
+    int       bandDecim {1};
+    int       bandPhase {0};
+    BandFrame bandHeld  {};
     float hpY[2]       {0, 0};
     float hpX[2]       {0, 0};
     float lpY[2]       {0, 0};
