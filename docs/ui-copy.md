@@ -76,16 +76,6 @@ Current:
 
 
 
-### Content mode
-
-`contentModeButton`
-
-Current:
-
-> Content mode — click to cycle Mixed / Voice / Music. Mixed: voice + music (Voice Offset live). Voice: voice-only, moves voice to loudness target. Music: music-only. Voice Offset is pinned off outside Mixed.
-
-
-
 ### Activate
 
 `activatePillBtn` (trial only)
@@ -192,7 +182,6 @@ Current: *(none)*
 | Learn listening | Learn 10s / Learn {n}s                |
 | Learn result    | Set +{n} / Set {n}                    |
 | Learn abort     | No Signal                             |
-| Content pill    | Mixed / Voice / Music                 |
 | Trim off-scale  | LOW / HOT                             |
 | Trial pill      | ACTIVATE                              |
 

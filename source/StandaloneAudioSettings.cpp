@@ -52,9 +52,8 @@ int countValidBits (juce::BigInteger bits, int numDeviceChans)
 
 int firstValidBit (juce::BigInteger bits, int numDeviceChans)
 {
-    for (int i = bits.findNextSetBit (0); i >= 0 && i < numDeviceChans; i = bits.findNextSetBit (i + 1))
-        return i;
-    return 0;
+    const int i = bits.findNextSetBit (0);
+    return (i >= 0 && i < numDeviceChans) ? i : 0;
 }
 
 // True when `bits` was rewritten to agree with `mono`. Only bits the device
