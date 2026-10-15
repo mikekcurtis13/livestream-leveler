@@ -69,10 +69,10 @@ namespace
     constexpr int kHeaderBarH   = 28;
 
     // v1.0 right side: three-knob panel (Input Trim · Target LUFS ·
-    // Dialog Bias) over one Gain Activity panel that decomposes the
+    // Voice Offset) over one Gain Activity panel that decomposes the
     // chain's gain over time — leveling-unit lane on top, limiter lane
     // below. Knob block = 132 px slider + 4 gap + 22 label = 158, plus
-    // a 22 px pill row: LEARN under Trim, content-mode cycle under Bias.
+    // a 22 px pill row for LEARN under Input Trim.
     constexpr int kKnobPanelBodyH  = 196;
     constexpr int kPanelGap        = 12;
     constexpr int kActivityBannerY = kKnobAreaY + kHeaderBarH + kKnobPanelBodyH + kPanelGap;   // 310
@@ -618,14 +618,9 @@ namespace
                                                                    juce::PathStrokeType::rounded));
                 }
 
-                // TRGT wash — ±1.5 LU around noon. Coral in Mixed/Music
-                // (music landing spot); sage in Dialog mode so the
-                // talk-only target stays in the dialog colour language
-                // even though DBIAS is pinned to 0 and its own zone is
-                // hidden. Always on top of the DBIAS wash.
-                const bool trgtSage = props.contains ("trimTrgtSage")
-                    && (bool) props["trimTrgtSage"];
-                const auto trgtCol = trgtSage ? kCol_brandSage : kCol_brandCoral;
+                // TRGT wash — ±1.5 LU around noon. Coral (music landing spot).
+                // Always on top of the DBIAS wash.
+                const auto trgtCol = kCol_brandCoral;
                 {
                     juce::Path trgtZone;
                     trgtZone.addCentredArc (cx, cy, ringR, ringR, 0.0f,
@@ -791,11 +786,6 @@ namespace
         // Bypass pill uniquely swaps "BYPASS" → "BYPASSED" when active to
         // signal that audio is *currently* bypassed; other pills just show
         // their button text uppercased.
-        //
-        // Content-mode pill is special-cased via the "contentModePill"
-        // property (0 Mixed / 1 Voice / 2 Music): Mixed = coral text on
-        // sage fill, Voice = sage fill + cream text, Music = coral
-        // fill + cream text.
         void drawToggleButton (juce::Graphics& g, juce::ToggleButton& b,
                                bool shouldDrawButtonAsHighlighted,
                                bool shouldDrawButtonAsDown) override
@@ -804,43 +794,16 @@ namespace
             const float radius = bounds.getHeight() * 0.5f;
             const bool  on     = b.getToggleState();
 
-            juce::Colour stroke, fill, text;
-
-            if (b.getProperties().contains ("contentModePill"))
-            {
-                const int mode = (int) b.getProperties()["contentModePill"];
-                if (mode == 0)          // Mixed — coral letters on sage pill
-                {
-                    stroke = kCol_brandSage;
-                    fill   = kCol_brandSage;
-                    text   = kCol_brandCoral;
-                }
-                else if (mode == 1)     // Voice — filled sage, cream text
-                {
-                    stroke = kCol_brandSage;
-                    fill   = kCol_brandSage;
-                    text   = kCol_brandCream;
-                }
-                else                    // Music — filled coral, cream text
-                {
-                    stroke = kCol_brandCoral;
-                    fill   = kCol_brandCoral;
-                    text   = kCol_brandCream;
-                }
-            }
-            else
-            {
-                // buttonOnColourId is the per-button brand-colour override. If the
-                // caller didn't specify it, fall back to coral (the original
-                // Bypass-pill colour). Stroke is always opaque so the outline
-                // reads cleanly even when the fill alpha is low (off state).
-                const bool hasCustom = b.isColourSpecified (juce::TextButton::buttonOnColourId);
-                stroke = hasCustom
-                    ? b.findColour (juce::TextButton::buttonOnColourId).withAlpha (1.0f)
-                    : kCol_brandCoral;
-                fill = on ? stroke : stroke.withAlpha (0.08f);
-                text = on ? kCol_brandCream : stroke;
-            }
+            // buttonOnColourId is the per-button brand-colour override. If the
+            // caller didn't specify it, fall back to coral (the original
+            // Bypass-pill colour). Stroke is always opaque so the outline
+            // reads cleanly even when the fill alpha is low (off state).
+            const bool hasCustom = b.isColourSpecified (juce::TextButton::buttonOnColourId);
+            const juce::Colour stroke = hasCustom
+                ? b.findColour (juce::TextButton::buttonOnColourId).withAlpha (1.0f)
+                : kCol_brandCoral;
+            const juce::Colour fill = on ? stroke : stroke.withAlpha (0.08f);
+            const juce::Colour text = on ? kCol_brandCream : stroke;
 
             auto fillCol = fill;
             if      (shouldDrawButtonAsDown)        fillCol = fill.darker (0.15f);
@@ -2393,9 +2356,6 @@ void LivestreamLevelerEditor::resized()
 void LivestreamLevelerEditor::applyShowModeLock()
 {
     const bool locked = showModeLocked;
-    // Voice Bias is only interactive in Mixed mode — Content Mode
-    // pins it off for Voice Only / Music Only even when unlocked.
-    const bool biasLive = true;
 
     auto guard = [locked] (juce::Component& c, bool enabled)
     {
@@ -2406,8 +2366,8 @@ void LivestreamLevelerEditor::applyShowModeLock()
 
     guard (inTrimKnob,     true);
     guard (targetKnob,     true);
-    guard (dialogBiasKnob, biasLive);
-    guard (dialogBiasLbl,  biasLive);
+    guard (dialogBiasKnob, true);
+    guard (dialogBiasLbl,  true);
 
     guard (bypassButton,      true);
     guard (learnButton,       true);   // a learn already running keeps ticking; lock only blocks start/cancel
@@ -3079,11 +3039,8 @@ void LivestreamLevelerEditor::timerCallback()
     const float ar  = readUiParamValue (proc, "agcRange", 10.0f, 0.0f, 10.0f);
     const float mb  =  ar * 2.0f;
     const float mc  = -ar * 2.4f;
-    // Effective Dialog Bias matches processBlock: live in Mixed, pinned
-    // to 0 in Dialog Only / Music Only so meter ticks and knob rings
-    // don't advertise a bias the DSP isn't applying.
-    const float dbkStored = readUiParamValue (proc, "voiceBias", 7.0f, 0.0f, 10.0f);
-    const float dbk = dbkStored;
+    // Voice Offset matches processBlock.
+    const float dbk = readUiParamValue (proc, "voiceBias", 7.0f, 0.0f, 10.0f);
     float tp = mkc::TruePeakCeilings::dbFromIndex (mkc::TruePeakCeilings::defaultIndex);
     if (auto* peakChoice = dynamic_cast<juce::AudioParameterChoice*> (
             proc.apvts.getParameter ("truePeak")))
@@ -3268,14 +3225,12 @@ void LivestreamLevelerEditor::timerCallback()
             inTrimKnob.repaint();
         }
 
-        // DBIAS is knob state, not audio — push whenever the effective
-        // bias moves so the sage zone tracks even during silence. That
-        // includes a content-mode change, which pins the effective bias
-        // to 0 outside Mixed and so takes the sage zone off the ring.
+        // DBIAS is knob state, not audio — push whenever the knob
+        // moves so the sage zone tracks even during silence.
         // The cache is updated here rather than with the other polled
         // values at the end of the tick: those run at 60 Hz while this
         // write is gated to the 30 Hz data tick, so caching there let a
-        // mode change landing on a non-data tick be swallowed before
+        // change landing on a non-data tick be swallowed before
         // the ring ever saw it.
         if (std::abs (dbk - currentDialogBiasLu) > 0.01f)
         {

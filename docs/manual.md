@@ -23,7 +23,6 @@ While you mix FOH, Livestream Leveler helps you wrangle:
   - [Input Trim](#input-trim)
   - [Target LUFS](#target-lufs)
   - [Voice Offset](#voice-offset)
-- [Content mode](#content-mode)
 - [Under the hood](#under-the-hood)
 - [Reading the meters](#reading-the-meters)
 - [Learn](#learn)
@@ -57,12 +56,12 @@ The defaults are tuned to sound great on most live program. Setup is three moves
 2. **Click Learn and play a medium chorus** — typical full-band energy, not a sparse verse and not the peak bridge. Learn listens for about 10 seconds and sets Input Trim so that chorus lands on target. Keep your hands off the trim knob while it listens. A bigger bridge can sit a couple of dB over −14; the AGC contains it and lifts what needs it.
 3. **Set Target LUFS** for your destination — `−14 LUFS` is a common streaming target, and it's the default. Drag the coral **TRGT** line on the meter or turn the knob.
 
-That's the whole setup. Leave **Content mode** on **Mixed** for a feed that has both voice and music. For a voice-only stream pick **Voice**; for music-only pick **Music** — Voice Offset is pinned off in those modes so you don't have to think about it.
+That's the whole setup. Leave **Voice Offset** at the default 7 for a feed that has both voice and music; set it to 0 for a voice-only stream so voice lands directly on Target.
 
 Before the show goes live:
 
 - Watch the **Gain Activity** panel while a bigger chorus or bridge plays. Short coral dips = the AGC catching the loud bits, brief sage lifts = it pulling up quiet ones. Coral working there is the trim doing its job.
-- Turn on **LOCK** once the show is set. It keeps casual clicks from moving controls mid-stream while leaving the audio path running.
+- Turn on **SHOW MODE** once the show is set. It keeps casual clicks from moving controls mid-stream while leaving the audio path running.
 
 Livestream Leveler is bumper bowling — it keeps the feed off the edges, but it's not a fix-everything. The engineer's job is to deliver a stream-ready feed; the plugin's job is to catch the edges.
 
@@ -90,27 +89,13 @@ The knob's inner ring maps the LUFS scale around the dial: a coral tick marks yo
 
 ### Voice Offset
 
-*Range: 0 to 10 LU · default 7 · active in Mixed mode only*
+*Range: 0 to 10 LU · default 7*
 
 A voice at the same LUFS sounds louder than the band. This is how many LU the voice reading sits under the target. The meter goes down on purpose — that lower number is what keeps the voice with the music instead of on top of it. At the default 7, the VOICE line sits about 7 LU under the target. Set it to 0 to put the voice number on the target.
 
-In **Voice** or **Music** content mode the knob is greyed out and pinned to 0 — switch back to **Mixed** to adjust it (your Mixed setting is remembered).
+**Set it to 0 for voice-only streams** — podcasts, sermons on a voice-only bus, conference feeds with no music. With nothing to contrast against, there's nothing to bias.
 
 The dashed sage **VOICE** line on the LUFS meter is where that person is landing right now. The **VOICE** column shows how much of the knob is actually in play (0 on music, rising into voice). The knob's inner disc fills as it engages — full means the whole knob value is in play.
-
----
-
-## Content mode
-
-A single pill under the Voice Offset knob — click to cycle Mixed → Voice → Music:
-
-| Mode | Use when | Voice Offset | Pill look |
-|------|----------|-------------|-----------|
-| **Mixed** | Voice and music on the same feed (default) | Live — default 7 | Coral text on sage |
-| **Voice** | Voice-only streams — podcasts, sermons, conference feeds | Pinned off | Sage fill |
-| **Music** | Music or bed with no solo voice | Pinned off | Coral fill |
-
-Default boot is **Mixed** with the usual knob defaults. The choice is saved with the session, so a voice-only stream reopens voice-only. Mixed also lets the adaptive compressor follow the detector; Voice / Music force the matching compressor character.
 
 ---
 

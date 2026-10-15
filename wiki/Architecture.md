@@ -76,7 +76,7 @@ Reported latency equals the true-peak limiter (`4×` oversampling plus 1 ms look
 
 ## Editor
 
-`PluginEditor.cpp` is the meters, the three knobs, Learn, LOCK, the trial/activate overlay, and standalone input mute. Unit tests compile the processor with `STREAM_LEVELER_PROCESSOR_TEST`, and `createEditor()` returns null in that build. The test binary also forces `licensed = true` after load so DSP tests are not stuck in passthrough.
+`PluginEditor.cpp` is the meters, the three knobs, Learn, Show Mode, the trial/activate overlay, and standalone input mute. Unit tests compile the processor with `STREAM_LEVELER_PROCESSOR_TEST`, and `createEditor()` returns null in that build. The test binary also forces `licensed = true` after load so DSP tests are not stuck in passthrough.
 
 ## Standalone
 

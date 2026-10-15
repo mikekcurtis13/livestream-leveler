@@ -87,7 +87,7 @@ namespace
                   << " [--target -14] [--in-trim 0] [--range 10] [--pull 8]"
                   << " [--speed 5] [--voice-bias 5] [--true-peak -1]"
                   << " [--vari-comp 5] [--vari-sat 3]"
-                  << " [--floor -50] [--max-boost 20]\n";
+                  << " [--floor -40] [--max-boost 20]\n";
     }
 }
 

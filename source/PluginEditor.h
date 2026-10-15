@@ -137,9 +137,9 @@ private:
     int   currentIntegratedSecs {-1};        // elapsed since reset; -1 sentinel forces first paint
     float currentAgcBoostLimitDb {12.0f};
     float currentAgcCutLimitDb   {-24.0f};
-    // Last effective DBIAS pushed to the Input Trim ring (0 outside
-    // Mixed, where the DSP pins the bias). Written only alongside the
-    // property write, so it stays a record of what the ring last saw.
+    // Last Voice Offset pushed to the Input Trim ring. Written only
+    // alongside the property write, so it stays a record of what the
+    // ring last saw.
     float currentDialogBiasLu{7.0f};
     float currentTruePeakDb  {-1.0f};  // limiter ceiling; click CEILING for the menu
     juce::Rectangle<int> ceilingHitBounds;

@@ -213,7 +213,7 @@ public:
         float releaseMs  = 3000.0f;
         float maxBoostDb = 12.0f;
         float maxCutDb   = 24.0f;
-        float gateLufs   = -50.0f;   // freeze below this loudness
+        float gateLufs   = -40.0f;   // freeze below this loudness
         float gateHoldMs = 250.0f;   // once gated, stay gated at least this long
         float depth      = 1.0f;     // 0..1: how much of the loudness error to correct
         float dialogBias = 7.0f;     // 0..10 LU: max offset applied to AGC target on detected voice
@@ -559,7 +559,7 @@ public:
         params.releaseMs  = std::clamp (finiteOr (p.releaseMs, 3000.0f), 1.0f, 30000.0f);
         params.maxBoostDb = std::clamp (finiteOr (p.maxBoostDb, 12.0f),  0.0f, 36.0f);
         params.maxCutDb   = std::clamp (finiteOr (p.maxCutDb,   24.0f),  0.0f, 60.0f);
-        params.gateLufs   = std::clamp (finiteOr (p.gateLufs,  -50.0f), -120.0f, 0.0f);
+        params.gateLufs   = std::clamp (finiteOr (p.gateLufs,  -40.0f), -120.0f, 0.0f);
         params.gateHoldMs = std::clamp (finiteOr (p.gateHoldMs, 250.0f), 0.0f, 5000.0f);
         params.depth      = std::clamp (finiteOr (p.depth,        1.0f), 0.0f, 1.0f);
         params.dialogBias = std::clamp (finiteOr (p.dialogBias,   7.0f), 0.0f, 10.0f);
