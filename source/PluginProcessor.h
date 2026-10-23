@@ -388,6 +388,11 @@ private:
     std::vector<std::unique_ptr<ActivationWorker>>   abandonedActivationWorkers;
     std::vector<std::unique_ptr<DeactivationWorker>> abandonedDeactivationWorkers;
     std::atomic<bool>     deactivationBusy  { false };
+    // Bumped when an activate is cancelled/replaced (or a deactivate
+    // supersedes it) so a late worker cannot write license files or
+    // commit in-memory state for a newer request. Activation workers
+    // re-check this immediately before every file write.
+    std::atomic<uint32_t> activationEpoch { 0 };
     // Bumped when a deactivate is cancelled/replaced so a late callAsync
     // from the old worker cannot clear busy or wipe in-memory state for
     // a newer request.

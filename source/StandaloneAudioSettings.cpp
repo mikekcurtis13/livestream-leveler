@@ -388,8 +388,14 @@ private:
 
         if (type != nullptr && ! type->hasSeparateInputsAndOutputs())
         {
-            setup.inputDeviceName = setup.outputDeviceName;
+            // Shared input/output device type (e.g. ASIO): there is only
+            // one physical device, so whichever dropdown the operator
+            // changed must drive BOTH names. Copying output -> input
+            // unconditionally made the Input dropdown a no-op.
+            setup.inputDeviceName = name;
+            setup.outputDeviceName = name;
             setup.useDefaultInputChannels = true;
+            setup.useDefaultOutputChannels = true;
         }
 
         mkc::OperatorDeviceIntent::raise();
