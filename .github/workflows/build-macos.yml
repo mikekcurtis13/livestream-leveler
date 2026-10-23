@@ -212,13 +212,16 @@ jobs:
             echo "::error::auval reported failures on packaged AU"; exit 1
           fi
           # Bounded standalone launch via LaunchServices (open, not the
-          # raw binary): must still be alive after 8 s.
+          # raw binary): must still be alive after 8 s. The [L] keeps
+          # pgrep/pkill from matching their own argv — a plain -f
+          # pattern is a substring of this step, so the check passed
+          # even when the app had already quit.
           open "/Applications/Livestream Leveler.app"
           sleep 8
-          if ! pgrep -f "Livestream Leveler.app/Contents/MacOS/Livestream Leveler" > /dev/null; then
+          if ! pgrep -f "[L]ivestream Leveler.app/Contents/MacOS/Livestream Leveler" > /dev/null; then
             echo "::error::packaged standalone exited within 8 s of launch"; exit 1
           fi
-          pkill -f "Livestream Leveler.app/Contents/MacOS/Livestream Leveler" || true
+          pkill -f "[L]ivestream Leveler.app/Contents/MacOS/Livestream Leveler" || true
 
       - name: Publish to public download repo
         if: startsWith(github.ref, 'refs/tags/v')
