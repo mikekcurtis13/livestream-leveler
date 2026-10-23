@@ -93,8 +93,18 @@ jobs:
           mkdir -p "$HOME/Library/Audio/Plug-Ins/Components"
           cp -R "build/StreamLeveler_artefacts/Release/AU/Livestream Leveler.component" \
                 "$HOME/Library/Audio/Plug-Ins/Components/"
-          killall AudioComponentRegistrar 2>/dev/null || true
-          auval -v aufx Slvl MiCu 2>&1 | tee auval.log
+          # The registrar rescans asynchronously after a copy; on a
+          # fresh runner the first lookup races it ("didn't find the
+          # component"). Reset it and retry for up to ~30 s.
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            killall AudioComponentRegistrar 2>/dev/null || true
+            if auval -v aufx Slvl MiCu > auval.log 2>&1 \
+               && grep -q "AU VALIDATION SUCCEEDED" auval.log; then
+              break
+            fi
+            sleep 3
+          done
+          cat auval.log
           if ! grep -q "AU VALIDATION SUCCEEDED" auval.log; then
             echo "::error::auval reported failures"; exit 1
           fi
@@ -189,8 +199,15 @@ jobs:
           if ! grep -q "SUCCESS" pluginval-final.log || grep -q "FAILED" pluginval-final.log; then
             echo "::error::pluginval reported failures on packaged VST3"; exit 1
           fi
-          killall AudioComponentRegistrar 2>/dev/null || true
-          auval -v aufx Slvl MiCu 2>&1 | tee auval-final.log
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            killall AudioComponentRegistrar 2>/dev/null || true
+            if auval -v aufx Slvl MiCu > auval-final.log 2>&1 \
+               && grep -q "AU VALIDATION SUCCEEDED" auval-final.log; then
+              break
+            fi
+            sleep 3
+          done
+          cat auval-final.log
           if ! grep -q "AU VALIDATION SUCCEEDED" auval-final.log; then
             echo "::error::auval reported failures on packaged AU"; exit 1
           fi
