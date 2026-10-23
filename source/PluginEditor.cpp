@@ -1890,19 +1890,53 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
         drawBanner (juce::Rectangle<float> (left, (float) kActivityBannerY, w, (float) kHeaderBarH),
                     "Gain Activity", kCol_brandSage);
 
-        // Limiter ceiling — click for the −1…−6 dBTP menu. Lives on
-        // the banner so it stays off the three-knob row.
+        // Limiter ceiling — click for the −1…−6 dBTP menu. A boxed
+        // readout with a down arrow so the banner value reads as a
+        // control. Lives on the banner, off the three-knob row.
         {
             auto f = sansFont (11.5f, true);
             f.setExtraKerningFactor (0.14f);
             g.setFont (f);
-            g.setColour (kCol_brandCream.withAlpha (0.70f));
-            ceilingHitBounds = juce::Rectangle<int> ((int) left + knobAreaW - 154,
-                                                     kActivityBannerY,
-                                                     140, kHeaderBarH);
-            g.drawText ("CEILING " + juce::String (currentTruePeakDb, 1) + " dBTP",
-                        ceilingHitBounds,
-                        juce::Justification::centredRight);
+
+            const auto label = "CEILING " + juce::String (currentTruePeakDb, 1) + " dBTP";
+            const float textW = juce::GlyphArrangement::getStringWidth (f, label);
+            constexpr float kPadL     = 8.0f;
+            constexpr float kArrowGap = 6.0f;
+            constexpr float kArrowW   = 7.0f;
+            constexpr float kPadR     = 7.0f;
+            constexpr float kBoxH     = 18.0f;
+
+            const float boxW = textW + kPadL + kArrowGap + kArrowW + kPadR;
+            const float boxX = left + w - 10.0f - boxW;
+            const float boxY = (float) kActivityBannerY + ((float) kHeaderBarH - kBoxH) * 0.5f;
+            const auto box   = juce::Rectangle<float> (boxX, boxY, boxW, kBoxH);
+
+            // Full banner height so the click target isn't only the
+            // 18 px outline. The menu still anchors under the banner.
+            ceilingHitBounds = box.toNearestInt()
+                                   .withY (kActivityBannerY)
+                                   .withHeight (kHeaderBarH);
+
+            g.setColour (kCol_brandCream.withAlpha (0.10f));
+            g.fillRoundedRectangle (box, 3.0f);
+            g.setColour (kCol_brandCream.withAlpha (0.55f));
+            g.drawRoundedRectangle (box.reduced (0.5f), 3.0f, 1.0f);
+
+            g.setColour (kCol_brandCream.withAlpha (0.92f));
+            g.drawText (label,
+                        juce::Rectangle<int> ((int) std::round (boxX + kPadL),
+                                              (int) std::round (boxY),
+                                              (int) std::ceil (textW) + 2,
+                                              (int) kBoxH),
+                        juce::Justification::centredLeft, false);
+
+            const float ax = box.getRight() - kPadR - kArrowW * 0.5f;
+            const float ay = box.getCentreY() + 0.5f;
+            juce::Path arrow;
+            arrow.addTriangle (ax - 3.5f, ay - 2.0f,
+                               ax + 3.5f, ay - 2.0f,
+                               ax,        ay + 2.5f);
+            g.fillPath (arrow);
         }
 
         constexpr float kSparkInsetX = 24.0f;
