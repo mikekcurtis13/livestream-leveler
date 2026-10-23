@@ -155,13 +155,27 @@ public:
     ActivationWorker (LivestreamLevelerProcessor& ownerIn,
                       juce::String keyIn, juce::String machineIdIn,
                       juce::String slugIn, juce::String nonceIn,
+                      uint32_t epochIn,
                       std::function<void (const ActivationResult&)> uiCompletionIn)
         : juce::Thread ("LL Activation"),
           owner (ownerIn),
           key (std::move (keyIn)), machineId (std::move (machineIdIn)),
           slug (std::move (slugIn)), nonce (std::move (nonceIn)),
+          epoch (epochIn),
           uiCompletion (std::move (uiCompletionIn))
     {
+    }
+
+    // True only while this worker is the current activation generation
+    // and has not been cancelled. performNetworkActivation checks this
+    // immediately before writing license files, and run() checks it
+    // before committing, so a worker parked after a timed-out cancel
+    // (see abandonedActivationWorkers) can never overwrite the license
+    // state of the activation/deactivation that replaced it.
+    bool isCurrent()
+    {
+        return ! threadShouldExit()
+            && owner.activationEpoch.load (std::memory_order_relaxed) == epoch;
     }
 
     ~ActivationWorker() override { cancelAndJoin (-1); }
@@ -216,16 +230,25 @@ public:
         // its own SafePointer guard for the editor.
         //
         // Cancel can land after performNetworkActivation already wrote
-        // license.key + activation.token (e.g. a second Activate click, or
-        // teardown). Still commit in-memory license when result.ok so this
-        // session matches disk; drop the UI completion — the canceller owns
-        // the next UI state. WeakReference no-ops if the processor is gone.
+        // license.key + activation.token (teardown only — a superseding
+        // activate/deactivate bumps activationEpoch and the write-side
+        // isCurrent() check in performNetworkActivation stops a stale
+        // worker before it touches disk). Still commit in-memory license
+        // when result.ok so this session matches disk; drop the UI
+        // completion — the canceller owns the next UI state.
+        // WeakReference no-ops if the processor is gone.
         juce::WeakReference<LivestreamLevelerProcessor> ownerRef (&owner);
         const bool cancelled = threadShouldExit();
         auto ui = cancelled ? nullptr : uiCompletion;
         if (cancelled && ! result.ok)
             return;
 
+        // No epoch check on this commit: the write-side fences already
+        // stop a superseded worker from touching disk, so an ok result
+        // here means THIS generation persisted the license. Committing
+        // it keeps the session matching disk even if a newer attempt
+        // then fails; the newer operation's own commit lands after
+        // this one (message-queue order) and has the final say.
         juce::MessageManager::callAsync ([ownerRef, ui, result]
         {
             if (auto* p = ownerRef.get())
@@ -238,6 +261,7 @@ public:
 private:
     LivestreamLevelerProcessor& owner;
     juce::String key, machineId, slug, nonce;
+    uint32_t epoch;
     std::function<void (const ActivationResult&)> uiCompletion;
 
     juce::CriticalSection streamLock;
@@ -290,6 +314,17 @@ public:
             return false;
         activeStream = s;
         return true;
+    }
+
+    // True only while this worker is the current deactivation
+    // generation and has not been cancelled. performNetworkDeactivation
+    // checks this immediately before deleting license files, so a
+    // worker parked after a timed-out cancel can never wipe the files
+    // of a newer activation that replaced it.
+    bool isCurrent()
+    {
+        return ! threadShouldExit()
+            && owner.deactivationEpoch.load (std::memory_order_relaxed) == epoch;
     }
 
     void run() override
@@ -805,6 +840,24 @@ void LivestreamLevelerProcessor::startActivation (
         const juce::String& enteredKey,
         std::function<void (const ActivationResult&)> completion)
 {
+    // This call supersedes any in-flight license operation: bump both
+    // epochs first so a parked worker from a timed-out cancel fails its
+    // isCurrent() check before writing/deleting files or committing.
+    const auto epoch = activationEpoch.fetch_add (1, std::memory_order_relaxed) + 1;
+    deactivationEpoch.fetch_add (1, std::memory_order_relaxed);
+
+    // Cancel + join any in-flight license worker BEFORE this attempt
+    // writes anything (the local path below writes license files
+    // synchronously). A joined worker can no longer interleave its
+    // fence-passed writes/deletes with ours; one that times out is
+    // parked and now fails isCurrent() before touching disk.
+    stopActivationWorker (3000);
+    stopDeactivationWorker (3000);
+    // The stops above orphan any in-flight deactivation: its
+    // message-thread commit will no-op, so clear its busy flag here
+    // or it would stick on.
+    deactivationBusy.store (false, std::memory_order_relaxed);
+
     ActivationResult result;
     juce::String slug, nonce;
     if (activateLocally (enteredKey, result, slug, nonce))
@@ -820,15 +873,13 @@ void LivestreamLevelerProcessor::startActivation (
     }
 
     // Network stage on an OWNED worker (see ActivationWorker) so it can't
-    // outlive this processor / the plugin module. Cancel any in-flight
-    // activate/deactivate first so at most one license network op runs.
-    stopActivationWorker (3000);
-    stopDeactivationWorker (3000);
+    // outlive this processor / the plugin module. In-flight workers were
+    // already cancelled + joined at the top of this function, so at most
+    // one license network op runs.
     deactivationEpoch.fetch_add (1, std::memory_order_relaxed);
-    deactivationBusy.store (false, std::memory_order_relaxed);
 
     activationWorker = std::make_unique<ActivationWorker> (
-        *this, enteredKey.trim(), cachedMachineId, slug, nonce, std::move (completion));
+        *this, enteredKey.trim(), cachedMachineId, slug, nonce, epoch, std::move (completion));
     activationWorker->startThread();
 }
 
@@ -917,6 +968,9 @@ void LivestreamLevelerProcessor::startDeactivation (
         return;
     }
 
+    // Supersede any in-flight activation too: its worker must fail
+    // isCurrent() before writing files, and its queued commit no-ops.
+    activationEpoch.fetch_add (1, std::memory_order_relaxed);
     stopActivationWorker (3000);
     stopDeactivationWorker (3000);
 
@@ -1010,6 +1064,12 @@ LivestreamLevelerProcessor::performNetworkDeactivation (juce::String trimmedKey,
         return result;
     }
 
+    // Generation fence: a worker superseded after its response arrived
+    // (timed-out cancel, newer activate/deactivate started) must not
+    // delete files that may now belong to the newer operation.
+    if (! worker.isCurrent())
+        return result;
+
     // Server accepted (including idempotent already-gone). Wipe local
     // license files now, before the message-thread commit. Leave trial.state.
     // Order: key last so a crash mid-wipe can't leave a key without a
@@ -1097,6 +1157,13 @@ LivestreamLevelerProcessor::performNetworkActivation (juce::String trimmedKey,
     if (! result.ok)
         return result;
 
+    // Generation fence: a worker superseded while its response was in
+    // flight (timed-out cancel, newer activate/deactivate started) must
+    // not write license files over the newer operation's state.
+    // Re-checked immediately before the committing key write below.
+    if (! worker.isCurrent())
+        return ActivationResult {};
+
     // Persist everything we need to skip the network call next launch.
     // File writes are fine off the message thread — the paths are static
     // and nothing else writes them. Order matters: the startup path
@@ -1114,6 +1181,9 @@ LivestreamLevelerProcessor::performNetworkActivation (juce::String trimmedKey,
         result.errorMessage = "Couldn't write the activation file. Check disk space and permissions.";
         return result;
     }
+    if (! worker.isCurrent())
+        return ActivationResult {};   // superseded mid-write: token alone is inert
+
     if (! keyFile.replaceWithText (trimmedKey))
     {
         tokenFile.deleteFile();   // don't leave a token from a failed commit
@@ -1123,9 +1193,11 @@ LivestreamLevelerProcessor::performNetworkActivation (juce::String trimmedKey,
     }
     // Best-effort seat snapshot — failure to write is non-fatal (the
     // plugin still runs licensed; the header just won't show seat info
-    // on next launch). Format: "cnt|lim".
-    (void) getActivationSeatsFile().replaceWithText (
-        juce::String (result.seatCount) + "|" + juce::String (result.seatLimit));
+    // on next launch). Format: "cnt|lim". Fenced like the other writes
+    // so a superseded worker can't overwrite a newer snapshot.
+    if (worker.isCurrent())
+        (void) getActivationSeatsFile().replaceWithText (
+            juce::String (result.seatCount) + "|" + juce::String (result.seatLimit));
 
     return result;
 }

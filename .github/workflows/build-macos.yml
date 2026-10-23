@@ -84,6 +84,21 @@ jobs:
             echo "::error::pluginval reported failures"; exit 1
           fi
 
+      # The AU is a shipped format but pluginval only exercises the VST3,
+      # so validate the AU explicitly: install the just-built component
+      # for this user and run Apple's auval against its registered
+      # type/subtype/manufacturer (aufx / Slvl / MiCu from CMakeLists).
+      - name: Validate AU (auval)
+        run: |
+          mkdir -p "$HOME/Library/Audio/Plug-Ins/Components"
+          cp -R "build/StreamLeveler_artefacts/Release/AU/Livestream Leveler.component" \
+                "$HOME/Library/Audio/Plug-Ins/Components/"
+          killall AudioComponentRegistrar 2>/dev/null || true
+          auval -v aufx Slvl MiCu 2>&1 | tee auval.log
+          if ! grep -q "AU VALIDATION SUCCEEDED" auval.log; then
+            echo "::error::auval reported failures"; exit 1
+          fi
+
       # ── Release flow (tag pushes only): sign, notarize, publish ──────
       # Everything below is gated on a v* tag. workflow_dispatch stops at
       # the build+test steps above (no signing secrets required).
@@ -151,6 +166,42 @@ jobs:
           # Stable-named copy so the license page can link a fixed
           # /releases/latest/download/ URL that never needs updating per release.
           cp "$pkg" "dist/LivestreamLeveler-macOS.pkg"
+
+      # The packaging script re-signs the bundles after the pre-signing
+      # pluginval/auval steps above, so the exact artefacts a customer
+      # installs have never been host-tested until here. Install the
+      # final .pkg and re-validate what actually landed on disk.
+      - name: Install packaged artefacts and revalidate
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          pkg="dist/LivestreamLeveler-${{ steps.version.outputs.version }}.pkg"
+          # Drop the pre-signing user-level AU from the auval step above:
+          # with two components sharing aufx/Slvl/MiCu, auval could pick
+          # that copy instead of the packaged one installed next.
+          rm -rf "$HOME/Library/Audio/Plug-Ins/Components/Livestream Leveler.component"
+          sudo installer -pkg "$pkg" -target /
+          test -d "/Library/Audio/Plug-Ins/Components/Livestream Leveler.component"
+          test -d "/Library/Audio/Plug-Ins/VST3/Livestream Leveler.vst3"
+          test -d "/Applications/Livestream Leveler.app"
+          pluginval.app/Contents/MacOS/pluginval \
+            --strictness-level 5 --timeout-ms 120000 \
+            --validate "/Library/Audio/Plug-Ins/VST3/Livestream Leveler.vst3" 2>&1 | tee pluginval-final.log
+          if ! grep -q "SUCCESS" pluginval-final.log || grep -q "FAILED" pluginval-final.log; then
+            echo "::error::pluginval reported failures on packaged VST3"; exit 1
+          fi
+          killall AudioComponentRegistrar 2>/dev/null || true
+          auval -v aufx Slvl MiCu 2>&1 | tee auval-final.log
+          if ! grep -q "AU VALIDATION SUCCEEDED" auval-final.log; then
+            echo "::error::auval reported failures on packaged AU"; exit 1
+          fi
+          # Bounded standalone launch via LaunchServices (open, not the
+          # raw binary): must still be alive after 8 s.
+          open "/Applications/Livestream Leveler.app"
+          sleep 8
+          if ! pgrep -f "Livestream Leveler.app/Contents/MacOS/Livestream Leveler" > /dev/null; then
+            echo "::error::packaged standalone exited within 8 s of launch"; exit 1
+          fi
+          pkill -f "Livestream Leveler.app/Contents/MacOS/Livestream Leveler" || true
 
       - name: Publish to public download repo
         if: startsWith(github.ref, 'refs/tags/v')
