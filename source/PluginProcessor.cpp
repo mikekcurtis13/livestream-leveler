@@ -159,6 +159,7 @@ public:
                       std::function<void (const ActivationResult&)> uiCompletionIn)
         : juce::Thread ("LL Activation"),
           owner (ownerIn),
+          ownerRef (&ownerIn),
           key (std::move (keyIn)), machineId (std::move (machineIdIn)),
           slug (std::move (slugIn)), nonce (std::move (nonceIn)),
           epoch (epochIn),
@@ -236,8 +237,7 @@ public:
         // worker before it touches disk). Still commit in-memory license
         // when result.ok so this session matches disk; drop the UI
         // completion — the canceller owns the next UI state.
-        // WeakReference no-ops if the processor is gone.
-        juce::WeakReference<LivestreamLevelerProcessor> ownerRef (&owner);
+        // ownerRef (built in the constructor) no-ops if the processor is gone.
         const bool cancelled = threadShouldExit();
         auto ui = cancelled ? nullptr : uiCompletion;
         if (cancelled && ! result.ok)
@@ -249,7 +249,7 @@ public:
         // it keeps the session matching disk even if a newer attempt
         // then fails; the newer operation's own commit lands after
         // this one (message-queue order) and has the final say.
-        juce::MessageManager::callAsync ([ownerRef, ui, result]
+        juce::MessageManager::callAsync ([ownerRef = ownerRef, ui, result]
         {
             if (auto* p = ownerRef.get())
                 p->applyActivationResult (result);
@@ -260,6 +260,10 @@ public:
 
 private:
     LivestreamLevelerProcessor& owner;
+    // Built in the constructor, on the message thread: WeakReference's
+    // master lazily allocates its shared pointer without a lock, so the
+    // first one must not be created on this worker thread.
+    juce::WeakReference<LivestreamLevelerProcessor> ownerRef;
     juce::String key, machineId, slug, nonce;
     uint32_t epoch;
     std::function<void (const ActivationResult&)> uiCompletion;
@@ -281,6 +285,7 @@ public:
                         std::function<void (const DeactivationResult&)> uiCompletionIn)
         : juce::Thread ("LL Deactivation"),
           owner (ownerIn),
+          ownerRef (&ownerIn),
           key (std::move (keyIn)), machineId (std::move (machineIdIn)),
           epoch (epochIn),
           uiCompletion (std::move (uiCompletionIn))
@@ -331,14 +336,13 @@ public:
     {
         const auto result = performNetworkDeactivation (key, machineId, *this);
 
-        juce::WeakReference<LivestreamLevelerProcessor> ownerRef (&owner);
         const bool cancelled = threadShouldExit();
         auto ui = cancelled ? nullptr : uiCompletion;
         const auto epochCapture = epoch;
         // Hop to the message thread to clear busy / commit. Stale workers
         // (cancelled or replaced — epoch bumped) no-op so they can't
         // clobber a newer deactivate or an activate that followed.
-        juce::MessageManager::callAsync ([ownerRef, ui, result, cancelled, epochCapture]
+        juce::MessageManager::callAsync ([ownerRef = ownerRef, ui, result, cancelled, epochCapture]
         {
             if (auto* p = ownerRef.get())
             {
@@ -355,6 +359,7 @@ public:
 
 private:
     LivestreamLevelerProcessor& owner;
+    juce::WeakReference<LivestreamLevelerProcessor> ownerRef;   // see ActivationWorker
     juce::String key, machineId;
     uint32_t epoch;
     std::function<void (const DeactivationResult&)> uiCompletion;
@@ -1045,8 +1050,10 @@ LivestreamLevelerProcessor::performNetworkDeactivation (juce::String trimmedKey,
         const bool okFlag = (bool) obj->getProperty ("ok");
         if (! okFlag || statusCode < 200 || statusCode >= 300)
         {
+            // Same cap as parseActivationResponse: something other than our
+            // keyserver could answer on that URL.
             const auto err = obj->getProperty ("error").toString();
-            result.errorMessage = err.isNotEmpty()
+            result.errorMessage = (err.isNotEmpty() && err.length() <= 200)
                 ? err
                 : "Couldn't deactivate this machine. Try again or email support.";
             return result;
@@ -2107,6 +2114,50 @@ void LivestreamLevelerProcessor::setStateInformation (const void* data, int size
     tryApplyState (data, sizeInBytes);
 }
 
+bool LivestreamLevelerProcessor::stateNestingTooDeep (const void* data, int sizeInBytes)
+{
+    const auto* bytes = static_cast<const unsigned char*> (data);
+    int depth = 0;
+    for (int i = 0; i < sizeInBytes; ++i)
+    {
+        if (bytes[i] != (unsigned char) '<')
+            continue;
+        const unsigned char next = (i + 1 < sizeInBytes) ? bytes[i + 1] : 0;
+        if (next == (unsigned char) '/')
+        {
+            if (depth > 0) --depth;
+            continue;
+        }
+        if (next == (unsigned char) '!' || next == (unsigned char) '?')
+            continue;
+        // Find the tag end, skipping quoted attribute values: a "/>" or ">"
+        // inside quotes is not the end of the tag, and treating it as one
+        // would let <a x="/>"> pass as self-closing while the parser nests.
+        int j = i + 1;
+        unsigned char quote = 0;
+        while (j < sizeInBytes)
+        {
+            const unsigned char c = bytes[j];
+            if (quote != 0)
+            {
+                if (c == quote)
+                    quote = 0;
+            }
+            else if (c == (unsigned char) '"' || c == (unsigned char) '\'')
+                quote = c;
+            else if (c == (unsigned char) '>')
+                break;
+            ++j;
+        }
+        // self-closing ("/>") doesn't nest
+        const bool selfClosing = j < sizeInBytes && bytes[j - 1] == (unsigned char) '/';
+        if (! selfClosing && ++depth > 512)
+            return true;
+        i = j;
+    }
+    return false;
+}
+
 bool LivestreamLevelerProcessor::tryApplyState (const void* data, int sizeInBytes)
 {
     if (data == nullptr || sizeInBytes <= 0)
@@ -2125,32 +2176,8 @@ bool LivestreamLevelerProcessor::tryApplyState (const void* data, int sizeInByte
     //     Count opening tags, skipping closers, comments/declarations,
     //     and self-closing tags. 512 is far beyond any legitimate state
     //     document and far below any stack limit.
-    {
-        const auto* bytes = static_cast<const unsigned char*> (data);
-        int depth = 0;
-        for (int i = 0; i < sizeInBytes; ++i)
-        {
-            if (bytes[i] != (unsigned char) '<')
-                continue;
-            const unsigned char next = (i + 1 < sizeInBytes) ? bytes[i + 1] : 0;
-            if (next == (unsigned char) '/')
-            {
-                if (depth > 0) --depth;
-                continue;
-            }
-            if (next == (unsigned char) '!' || next == (unsigned char) '?')
-                continue;
-            // find the tag end; self-closing ("/>") doesn't nest
-            int j = i + 1;
-            while (j < sizeInBytes && bytes[j] != (unsigned char) '>')
-                ++j;
-            const bool selfClosing = j < sizeInBytes && j > 0
-                                  && bytes[j - 1] == (unsigned char) '/';
-            if (! selfClosing && ++depth > 512)
-                return false;
-            i = j;
-        }
-    }
+    if (stateNestingTooDeep (data, sizeInBytes))
+        return false;
 
     auto xml = std::unique_ptr<juce::XmlElement> (getXmlFromBinary (data, sizeInBytes));
     if (xml == nullptr)

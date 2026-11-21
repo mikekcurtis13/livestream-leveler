@@ -14,6 +14,22 @@ constexpr int kGap = 6;
 constexpr int kPairListMaxH = 100;
 constexpr const char* kMonoIOKey = "monoIO";
 
+// Apply an operator-initiated setup change. JUCE sends no change message for
+// an unchanged setup or a failed open, so raising OperatorDeviceIntent in
+// either case would leave it set and the lock would adopt the next automatic
+// OS fallback as if the operator had chosen it. Raise only for a real change;
+// drop the flag again if the change failed.
+juce::String applyOperatorSetup (juce::AudioDeviceManager& deviceManager,
+                                 const juce::AudioDeviceManager::AudioDeviceSetup& setup)
+{
+    if (setup != deviceManager.getAudioDeviceSetup())
+        OperatorDeviceIntent::raise();
+    const auto error = deviceManager.setAudioDeviceSetup (setup, true);
+    if (error.isNotEmpty())
+        OperatorDeviceIntent::clear();
+    return error;
+}
+
 juce::BigInteger firstBitOnly (juce::BigInteger bits)
 {
     const int first = bits.findNextSetBit (0);
@@ -195,11 +211,7 @@ private:
             if (row * 2 + 1 < n)
                 bits.setBit (row * 2 + 1);
         }
-        // JUCE sends no change message when the setup is unchanged, so a
-        // raise here would stay set and the next OS fallback would be adopted.
-        if (setup != deviceManager.getAudioDeviceSetup())
-            mkc::OperatorDeviceIntent::raise();
-        deviceManager.setAudioDeviceSetup (setup, true);
+        applyOperatorSetup (deviceManager, setup);
     }
 
     juce::AudioDeviceManager& deviceManager;
@@ -348,11 +360,7 @@ private:
             setup.outputChannels = pairFromFirstBit (setup.outputChannels,
                                                      numDeviceChannels (device, false));
         }
-        // Same guard as flipRow: an unchanged setup does not notify, and a
-        // leftover intent flag would adopt the next involuntary device change.
-        if (setup != deviceManager.getAudioDeviceSetup())
-            mkc::OperatorDeviceIntent::raise();
-        deviceManager.setAudioDeviceSetup (setup, true);
+        applyOperatorSetup (deviceManager, setup);
         applying = false;
         refreshFromDevice();
         setSize (520, contentHeight());
@@ -398,8 +406,7 @@ private:
             setup.useDefaultOutputChannels = true;
         }
 
-        mkc::OperatorDeviceIntent::raise();
-        const auto error = deviceManager.setAudioDeviceSetup (setup, true);
+        const auto error = applyOperatorSetup (deviceManager, setup);
         applying = false;
         if (error.isNotEmpty())
             juce::AlertWindow::showMessageBoxAsync (juce::AlertWindow::WarningIcon,
@@ -426,8 +433,7 @@ private:
             setup.outputChannels = pairFromFirstBit (setup.outputChannels,
                                                      numDeviceChannels (device, false));
         }
-        mkc::OperatorDeviceIntent::raise();
-        deviceManager.setAudioDeviceSetup (setup, true);
+        applyOperatorSetup (deviceManager, setup);
         applying = false;
         refreshFromDevice();
     }
@@ -456,8 +462,7 @@ private:
             setup.outputChannels = one;
             setup.useDefaultOutputChannels = false;
         }
-        mkc::OperatorDeviceIntent::raise();
-        deviceManager.setAudioDeviceSetup (setup, true);
+        applyOperatorSetup (deviceManager, setup);
         applying = false;
     }
 
@@ -477,8 +482,7 @@ private:
         {
             setup.bufferSize = bufferBox.getSelectedId();
         }
-        mkc::OperatorDeviceIntent::raise();
-        deviceManager.setAudioDeviceSetup (setup, true);
+        applyOperatorSetup (deviceManager, setup);
         applying = false;
     }
 
