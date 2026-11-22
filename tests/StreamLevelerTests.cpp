@@ -616,10 +616,25 @@ namespace
         CHECK (rolled.lastSeenMs == prior.lastSeenMs);   // watermark not laundered
         CHECK (mkc::trial::isExpired (rolled, now));
 
-        // Small rollback within tolerance advances lastSeen normally.
-        const auto mild = mkc::trial::touch (prior, prior.lastSeenMs - 30LL * 60 * 1000);
+        // Small rollback within tolerance is not tampering, but it must not
+        // lower the watermark either.
+        const auto thirtyMin = 30LL * 60 * 1000;
+        const auto mild = mkc::trial::touch (prior, prior.lastSeenMs - thirtyMin);
         CHECK (! mild.tampered);
-        CHECK (mild.lastSeenMs == prior.lastSeenMs - 30LL * 60 * 1000);
+        CHECK (mild.lastSeenMs == prior.lastSeenMs);
+
+        // Repeated sub-tolerance rollbacks can't walk the watermark back:
+        // stepping the clock back 30 min three times in a row is a 90 min
+        // rollback, which trips the tamper check on the last step.
+        auto walked = prior;
+        for (int step = 1; step <= 3; ++step)
+            walked = mkc::trial::touch (walked, prior.lastSeenMs - step * thirtyMin);
+        CHECK (walked.tampered);
+        CHECK (walked.lastSeenMs == prior.lastSeenMs);
+
+        // Forward time still advances it.
+        const auto ahead = mkc::trial::touch (prior, prior.lastSeenMs + day);
+        CHECK (ahead.lastSeenMs == prior.lastSeenMs + day);
 
         const auto text  = mkc::trial::serialise (minted);
         const auto again = mkc::trial::parse (text);
@@ -5463,6 +5478,40 @@ namespace
         CHECK (std::abs (readProcessorParameter (processor, "target", 999.0f) - targetBefore) < 0.001f);
     }
 
+    void testStateNestingScanSkipsQuotedTagEnds()
+    {
+        // Raw text, not XmlElement: JUCE's writer escapes '>' in attributes,
+        // so a hostile blob has to be built by hand.
+        const auto scan = [] (const juce::String& text)
+        {
+            const auto utf8 = text.toRawUTF8();
+            return LivestreamLevelerProcessor::stateNestingTooDeep (utf8, (int) std::strlen (utf8));
+        };
+
+        const auto nest = [] (const juce::String& open, int levels)
+        {
+            juce::String s;
+            for (int i = 0; i < levels; ++i)
+                s << open;
+            return s;
+        };
+
+        CHECK (! scan (nest ("<a>", 500)));
+        CHECK (scan (nest ("<a>", 600)));
+        // A quoted "/>" or ">" is not the tag end; each of these still nests.
+        CHECK (scan (nest ("<a x=\"/>\">", 600)));
+        CHECK (scan (nest ("<a x='/>'>", 600)));
+        CHECK (scan (nest ("<a x=\">\" y=\"/\">", 600)));
+        // Genuinely self-closing tags never nest, quoted '>' or not.
+        CHECK (! scan (nest ("<a x=\">\"/>", 2000)));
+
+        // A real saved state is nowhere near the limit.
+        LivestreamLevelerProcessor processor;
+        juce::MemoryBlock state;
+        processor.getStateInformation (state);
+        CHECK (! LivestreamLevelerProcessor::stateNestingTooDeep (state.getData(), (int) state.getSize()));
+    }
+
     void testUserPresetNamesAreSanitizedToThePresetFolder()
     {
         PresetDirGuard presets;
@@ -6405,6 +6454,7 @@ int main()
     testProcessorRestoresStateContainingRetiredParameter();
     testUserPresetSaveLoadRoundtrip();
     testUserPresetRejectsCorruptFiles();
+    testStateNestingScanSkipsQuotedTagEnds();
     testUserPresetNamesAreSanitizedToThePresetFolder();
     testUserPresetUniqueDefaultName();
     testProcessorParameterIdsAreCurrent();

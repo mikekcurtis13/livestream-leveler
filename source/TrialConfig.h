@@ -92,7 +92,10 @@ namespace mkc::trial
             return s;   // leave lastSeen alone — don't launder a rollback
         }
 
-        s.lastSeenMs = now;
+        // Never move the watermark backwards: a tolerated small rollback
+        // must not lower it, or repeated sub-tolerance rollbacks walk it
+        // back an hour at a time without ever tripping the tamper check.
+        s.lastSeenMs = juce::jmax (s.lastSeenMs, now);
         s.tampered   = false;
         return s;
     }

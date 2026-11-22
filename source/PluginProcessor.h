@@ -251,6 +251,9 @@ public:
     // Trim, strip path separators / illegal filename characters, cap length.
     // Empty result means the name is unusable.
     static juce::String      sanitizeUserPresetName (const juce::String& raw);
+    // Nesting-depth pre-scan for state/preset blobs, run before JUCE's
+    // recursive XML parser. True when the data nests deeper than 512.
+    static bool stateNestingTooDeep (const void* data, int sizeInBytes);
 
     static juce::File getLicenseFile();
     static juce::File getActivationTokenFile();   // sibling file in the same dir, holds the ACTV- token
