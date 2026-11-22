@@ -1524,8 +1524,12 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
         const auto dimCol = kCol_brandCream.withAlpha (0.75f);
         const auto labelCol = dimCol.interpolatedWith (baseRgb.withAlpha (0.75f + fade * 0.25f), fade * 0.7f + 0.3f);
 
-        const auto agcStr = (readoutAgcDb >= 0.0f ? juce::String ("+") : juce::String())
-                          + juce::String (readoutAgcDb, 1);
+        // Sign from the value as displayed (whole tenths), not the raw float:
+        // a tiny negative like -0.02 used to read "+-0.0" — the >= 0 test and
+        // the formatter disagreed about negative zero.
+        const int agcTenths = (int) std::lround (readoutAgcDb * 10.0f);
+        const auto agcStr = juce::String (agcTenths < 0 ? "-" : "+")
+                          + juce::String ((float) std::abs (agcTenths) / 10.0f, 1);
         drawColLabel   (kAgcColX, kThinColW, "AGC",   labelCol);
         drawColReadout (kAgcColX, kThinColW, agcStr,  labelCol);
 
