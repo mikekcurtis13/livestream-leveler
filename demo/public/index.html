@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Livestream Leveler — Hear It On Your Service</title>
-<meta name="description" content="Upload your last service and hear it before and after Livestream Leveler.">
+<title>Livestream Leveler — Hear It On Your Own Show</title>
+<meta name="description" content="Upload your last show or service and hear it before and after Livestream Leveler.">
 <style>
   :root {
     --bg: #080e10;
@@ -111,14 +111,14 @@
 <body>
 <main>
   <div class="brand">Livestream Leveler</div>
-  <h1>Hear it on your own service.</h1>
-  <p class="lede">Drop in last Sunday's recording. Livestream Leveler listens for the dialogue, sets its level the way
+  <h1>Hear it on your own show.</h1>
+  <p class="lede">Drop in your last show or service. Livestream Leveler listens for the dialogue, sets its level the way
     the Learn button does, and renders the whole thing. Then flip between before and after.</p>
 
   <section id="upload">
     <label class="drop" id="drop">
       <input type="file" id="file" accept="audio/*,video/*,.wav,.mp3,.m4a,.mp4,.mov,.aac,.flac">
-      <strong>Drop your service recording here</strong>
+      <strong>Drop your recording here</strong>
       <span>or click to choose a file · MP3, WAV, or video · up to {{MAX_HOURS}} hours</span>
     </label>
     <div class="tips">
@@ -172,7 +172,7 @@
     queued: ['Waiting in line', ''],
     decode: ['Reading your recording', ''],
     learn: ['Listening for dialogue', 'Doing what Learn does: finding the spoken parts and setting input trim from them.'],
-    render: ['Leveling', 'Running the whole service through the plugin, start to finish.'],
+    render: ['Leveling', 'Running the whole recording through the plugin, start to finish.'],
     encode: ['Getting playback ready', 'Almost there.'],
   };
 
@@ -290,7 +290,7 @@
     const tracks = [...document.querySelectorAll('.track')];
     const abButtons = [...document.querySelectorAll('.ab button')];
 
-    // Same vertical scale for both, so a quiet sermon looks quiet.
+    // Same vertical scale for both, so quiet talking looks quiet.
     const scale = 1 / Math.max(0.05, ...r.before.waveform.peaks, ...r.after.waveform.peaks);
 
     function drawWave(canvas, wave, which, playhead) {

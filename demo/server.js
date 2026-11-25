@@ -1,4 +1,4 @@
-// Livestream Leveler web demo: upload a service recording, get a
+// Livestream Leveler web demo: upload a show or service recording, get a
 // before/after A/B page rendered through the real processor chain.
 //
 // No npm dependencies on purpose — Node's http + child_process, ffmpeg,
@@ -363,7 +363,7 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-// Uploads of a full service video can take a while on church Wi-Fi.
+// Uploads of a full-length video can take a while on venue Wi-Fi.
 server.requestTimeout = 0;
 server.headersTimeout = 60_000;
 server.listen(PORT, () => {
