@@ -1,36 +1,47 @@
-LIVESTREAM LEVELER — END-USER LICENSE AGREEMENT
+LIVESTREAM LEVELER - END-USER LICENSE AGREEMENT
 
-Copyright (c) 2026 Michael Curtis (Produced by mkc). All rights reserved.
+Copyright (c) 2026 Movement Brands LLC (d/b/a Produced by mkc).
+All rights reserved.
 
-IMPORTANT — READ CAREFULLY: This End-User License Agreement ("Agreement") is a
-legal contract between you (either an individual or a single entity, "Licensee")
-and Michael Curtis / Produced by mkc ("Licensor") for the Livestream Leveler
-audio plugin, standalone application, and accompanying documentation
-(collectively, the "Software"). By installing, copying, activating, or using
-the Software, you agree to be bound by the terms of this Agreement.
+IMPORTANT - READ CAREFULLY: This End-User License Agreement ("Agreement") is a
+legal contract between you (either an individual or a single entity,
+"Licensee") and Movement Brands LLC, doing business as Produced by mkc
+("Licensor"), for the Livestream Leveler audio plugin, standalone application,
+and accompanying documentation (collectively, the "Software"). By installing,
+copying, activating, or using the Software, you agree to be bound by the terms
+of this Agreement.
 
 1. GRANT OF LICENSE
    a. Paid License: Subject to purchase of a valid license key ("MKCL-" key)
       and compliance with this Agreement, Licensor grants Licensee a
       non-exclusive, non-transferable, non-sublicensable license to install,
-      activate, and use the Software on up to the number of computers ("seats")
-      permitted by the purchased license key.
+      activate, and use the Software on up to the number of computers
+      ("seats") stated at the time of purchase.
    b. Trial Evaluation: If you have not purchased a license key, you may
       evaluate the Software free of charge for a single fourteen (14) calendar
       day trial period per machine. After the trial expires, audio processing
       reverts to clean passthrough until a valid license key is activated.
+   c. Updates: A paid license includes all future updates and versions of
+      Livestream Leveler at no additional charge, for as long as Licensor
+      continues to publish them. Updates are governed by this Agreement unless
+      they come with a different agreement.
 
-2. ACTIVATION AND SEAT MANAGEMENT
+2. ACTIVATION, SEATS, AND PRIVACY
    The Software uses cryptographic license keys and per-machine activation
    tokens to verify seat entitlements. A brief internet connection is required
-   to activate or deactivate a seat. You may transfer an active seat to a
+   to activate or deactivate a seat. You may move an active seat to a
    replacement computer by deactivating the existing machine inside the
    Software header before activating the new machine.
 
+   Activation and deactivation send your license key and a machine identifier
+   to Licensor's license server. The Software does not send audio, recordings,
+   or usage data, and it does not need an internet connection to process
+   audio.
+
 3. RESTRICTIONS
    You may not, and may not permit any third party to:
-   a. Sell, rent, lease, lend, sublicense, redistribute, or publicly host
-      copies of the Software or any license key or activation token;
+   a. Sell, rent, lease, lend, transfer, sublicense, redistribute, or publicly
+      host copies of the Software or any license key or activation token;
    b. Share a license key across unaffiliated organizations or beyond the
       purchased seat limit;
    c. Modify, circumvent, tamper with, or remove the licensing, activation, or
@@ -45,29 +56,48 @@ the Software, you agree to be bound by the terms of this Agreement.
    third-party open-source components acknowledged in the Third-Party Notices
    below.
 
-5. TERMINATION
+5. REFUNDS
+   Refunds are governed by the refund policy shown at checkout when you
+   purchased your license.
+
+6. TERMINATION
    This Agreement is effective until terminated. Your rights under this
    Agreement terminate automatically without notice if you fail to comply with
    any of its terms. Upon termination, you must cease all use of the Software
    and destroy all copies in your possession.
 
-6. DISCLAIMER OF WARRANTIES
-   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-   IMPLIED, INCLUDING WITHOUT LIMITATION THE WARRANTIES OF MERCHANTABILITY,
-   FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. THE ENTIRE RISK AS TO
-   THE QUALITY AND PERFORMANCE OF THE SOFTWARE IS WITH YOU.
+7. DISCLAIMER OF WARRANTIES
+   TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, THE SOFTWARE IS PROVIDED
+   "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING WITHOUT
+   LIMITATION THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+   PURPOSE, AND NONINFRINGEMENT. THE ENTIRE RISK AS TO THE QUALITY AND
+   PERFORMANCE OF THE SOFTWARE IS WITH YOU.
 
-7. LIMITATION OF LIABILITY
-   IN NO EVENT SHALL LICENSOR OR ITS SUPPLIERS BE LIABLE FOR ANY SPECIAL,
-   INCIDENTAL, INDIRECT, OR CONSEQUENTIAL DAMAGES WHATSOEVER (INCLUDING,
-   WITHOUT LIMITATION, DAMAGES FOR LOSS OF BUSINESS PROFITS, STREAM OR EVENT
-   INTERRUPTION, LOSS OF INFORMATION, OR ANY OTHER PECUNIARY LOSS) ARISING OUT
-   OF THE USE OF OR INABILITY TO USE THE SOFTWARE, EVEN IF LICENSOR HAS BEEN
-   ADVISED OF THE POSSIBILITY OF SUCH DAMAGES. IN ALL CASES, LICENSOR'S TOTAL
-   CUMULATIVE LIABILITY SHALL NOT EXCEED THE AMOUNT ACTUALLY PAID BY LICENSEE
-   FOR THE SOFTWARE.
+8. LIMITATION OF LIABILITY
+   TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, IN NO EVENT SHALL
+   LICENSOR OR ITS SUPPLIERS BE LIABLE FOR ANY SPECIAL, INCIDENTAL, INDIRECT,
+   OR CONSEQUENTIAL DAMAGES WHATSOEVER (INCLUDING, WITHOUT LIMITATION, DAMAGES
+   FOR LOSS OF BUSINESS PROFITS, STREAM OR EVENT INTERRUPTION, LOSS OF
+   INFORMATION, OR ANY OTHER PECUNIARY LOSS) ARISING OUT OF THE USE OF OR
+   INABILITY TO USE THE SOFTWARE, EVEN IF LICENSOR HAS BEEN ADVISED OF THE
+   POSSIBILITY OF SUCH DAMAGES. IN ALL CASES, LICENSOR'S TOTAL CUMULATIVE
+   LIABILITY SHALL NOT EXCEED THE AMOUNT ACTUALLY PAID BY LICENSEE FOR THE
+   SOFTWARE.
 
-8. CONTACT
+9. GOVERNING LAW
+   This Agreement is governed by the laws of the State of Arkansas, without
+   regard to its conflict-of-law rules. Any dispute arising from this
+   Agreement shall be brought in the state or federal courts located in
+   Benton County, Arkansas, and both parties consent to that jurisdiction.
+
+10. GENERAL
+   If any provision of this Agreement is held unenforceable, that provision
+   shall be enforced to the maximum extent permissible and the remaining
+   provisions shall remain in full effect. This Agreement is the entire
+   agreement between the parties regarding the Software and supersedes any
+   prior understanding.
+
+11. CONTACT
    Questions regarding licensing or support may be directed to:
    michael@producedbymkc.com
    https://producedbymkc.com
@@ -90,22 +120,22 @@ Specifically:
 
   - dsp/VariComp.h
       * A/B-flip envelope smoothing pair (alternating-update GR envelopes
-        whose average is the applied gain reduction) — adapted from
+        whose average is the applied gain reduction) - adapted from
         ButterComp2.
       * Vari-mu RMS-release coefficient evolution
           newMuSpd = muSpd - 1 + (drive * adjSpd) / muSpd
-        with bounds [adjSpd, 2*adjSpd] — adapted from Pressure6 /
+        with bounds [adjSpd, 2*adjSpd] - adapted from Pressure6 /
         PurestSquish.
 
   - dsp/VariSaturator.h
       * 4-tap half-sample interpolator with the (sqrt(2) - 1) coefficient,
         cross-coupled ATA filter pair using the 0.915965594177219
         attenuation constant, and the residue reconstruction
-        (current + half-step + previous-half) / 1.187 — adapted from
+        (current + half-step + previous-half) / 1.187 - adapted from
         Density2's structural skeleton.
       * Asymmetric sqrt-bend waveshaper of the form
           x -= x * |x| * (1 +/- sqrt(|x|)) * 0.25
-        with sign-of-x selecting the bend direction — adapted from
+        with sign-of-x selecting the bend direction - adapted from
         Tube2's asymmetric stage.
 
 MIT License
