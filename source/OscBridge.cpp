@@ -8,8 +8,6 @@
 namespace mkc {
 
 namespace {
-    constexpr int    kListenPort = 9000;
-    constexpr int    kSendPort   = 9001;
     constexpr auto   kSendHost   = "127.0.0.1";
     constexpr int    kTimerHz    = 10;
 

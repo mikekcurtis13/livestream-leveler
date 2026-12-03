@@ -52,17 +52,7 @@ public:
                 msSample += k * k;
             }
 
-            sumSq -= buffer[(size_t) writeIdx];
-            buffer[(size_t) writeIdx] = msSample;
-            sumSq += msSample;
-            if (samplesSeen < windowSamples) ++samplesSeen;
-            if (++writeIdx >= windowSamples)
-            {
-                writeIdx = 0;
-                sumSq = 0.0;
-                for (int k = 0; k < windowSamples; ++k)
-                    sumSq += (double) buffer[(size_t) k];
-            }
+            pushSample (msSample, windowSamples);
         }
 
         // Divide by what has actually been written, not the full window, so the
@@ -88,17 +78,7 @@ public:
         {
             const float raw = msSamples[n];
             const float msSample = (std::isfinite (raw) && raw >= 0.0f) ? raw : 0.0f;
-            sumSq -= buffer[(size_t) writeIdx];
-            buffer[(size_t) writeIdx] = msSample;
-            sumSq += msSample;
-            if (samplesSeen < windowSamples) ++samplesSeen;
-            if (++writeIdx >= windowSamples)
-            {
-                writeIdx = 0;
-                sumSq = 0.0;
-                for (int k = 0; k < windowSamples; ++k)
-                    sumSq += (double) buffer[(size_t) k];
-            }
+            pushSample (msSample, windowSamples);
         }
 
         const double mean = sumSq / (double) std::max (1, std::min (samplesSeen, windowSamples));
@@ -112,6 +92,21 @@ public:
     }
 
 private:
+    void pushSample (float msSample, int windowSamples) noexcept
+    {
+        sumSq -= buffer[(size_t) writeIdx];
+        buffer[(size_t) writeIdx] = msSample;
+        sumSq += msSample;
+        if (samplesSeen < windowSamples) ++samplesSeen;
+        if (++writeIdx >= windowSamples)
+        {
+            writeIdx = 0;
+            sumSq = 0.0;
+            for (int k = 0; k < windowSamples; ++k)
+                sumSq += (double) buffer[(size_t) k];
+        }
+    }
+
     int    nch {2};
     KWeighting kw;
     std::vector<float> buffer;
@@ -185,24 +180,7 @@ public:
                 msSample += k * k;
             }
 
-            sumSq -= window[(size_t) writeIdx];
-            window[(size_t) writeIdx] = msSample;
-            sumSq += msSample;
-            if (samplesSeen < windowSamples) ++samplesSeen;
-            if (++writeIdx >= windowSamples)
-            {
-                writeIdx = 0;
-                sumSq = 0.0;
-                for (int k = 0; k < windowSamples; ++k)
-                    sumSq += (double) window[(size_t) k];
-            }
-
-            if (++hopCounter >= hopSamples)
-            {
-                hopCounter = 0;
-                if (samplesSeen >= windowSamples)   // first block needs a full window
-                    pushBlock (sumSq / (double) windowSamples);
-            }
+            pushSample (msSample, windowSamples);
         }
 
         samplesSinceReset += (std::int64_t) numSamples;
@@ -227,24 +205,7 @@ public:
         {
             const float raw = msSamples[n];
             const float msSample = (std::isfinite (raw) && raw >= 0.0f) ? raw : 0.0f;
-            sumSq -= window[(size_t) writeIdx];
-            window[(size_t) writeIdx] = msSample;
-            sumSq += msSample;
-            if (samplesSeen < windowSamples) ++samplesSeen;
-            if (++writeIdx >= windowSamples)
-            {
-                writeIdx = 0;
-                sumSq = 0.0;
-                for (int k = 0; k < windowSamples; ++k)
-                    sumSq += (double) window[(size_t) k];
-            }
-
-            if (++hopCounter >= hopSamples)
-            {
-                hopCounter = 0;
-                if (samplesSeen >= windowSamples)
-                    pushBlock (sumSq / (double) windowSamples);
-            }
+            pushSample (msSample, windowSamples);
         }
 
         samplesSinceReset += (std::int64_t) numSamples;
@@ -271,6 +232,28 @@ public:
 
 private:
     static constexpr int kNumBins = 701;   // −70.0 .. 0.0 LUFS in 0.1 LU steps
+
+    void pushSample (float msSample, int windowSamples) noexcept
+    {
+        sumSq -= window[(size_t) writeIdx];
+        window[(size_t) writeIdx] = msSample;
+        sumSq += msSample;
+        if (samplesSeen < windowSamples) ++samplesSeen;
+        if (++writeIdx >= windowSamples)
+        {
+            writeIdx = 0;
+            sumSq = 0.0;
+            for (int k = 0; k < windowSamples; ++k)
+                sumSq += (double) window[(size_t) k];
+        }
+
+        if (++hopCounter >= hopSamples)
+        {
+            hopCounter = 0;
+            if (samplesSeen >= windowSamples)   // first block needs a full window
+                pushBlock (sumSq / (double) windowSamples);
+        }
+    }
 
     void serviceReset() noexcept
     {

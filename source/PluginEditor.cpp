@@ -970,11 +970,11 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
         };
         for (size_t i = 0; i < kNumTrackedParams; ++i)
             trackedParams[i] = proc.findParameter (kTrackedParamIds[i]);
-        inTrimParam    = proc.findParameter ("inTrim");
-        targetParam    = proc.findParameter ("target");
-        floorParam     = proc.findParameter ("floor");
-        agcRangeParam  = proc.findParameter ("agcRange");
-        voiceBiasParam = proc.findParameter ("voiceBias");
+        inTrimParam    = trackedParams[0];
+        targetParam    = trackedParams[1];
+        floorParam     = trackedParams[3];
+        agcRangeParam  = trackedParams[4];
+        voiceBiasParam = trackedParams[6];
         truePeakParam  = dynamic_cast<juce::AudioParameterChoice*> (
             proc.apvts.getParameter ("truePeak"));
     }
