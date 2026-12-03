@@ -2939,7 +2939,7 @@ void LivestreamLevelerEditor::promptSaveUserPreset()
         return;
 
     auto* window = new juce::AlertWindow ("Save Preset", "Name this setup:",
-                                           juce::MessageBoxIconType::NoIcon);
+                                           juce::MessageBoxIconType::NoIcon, this);
     // Prefill with an unused default ("New Preset", bumped while taken) — not
     // the current preset's name, so the field can't be saved over by accident.
     window->addTextEditor ("presetName", LivestreamLevelerProcessor::makeUniqueUserPresetName());
