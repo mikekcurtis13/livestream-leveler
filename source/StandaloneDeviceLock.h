@@ -58,7 +58,8 @@ public:
     {
         logger.reset (juce::FileLogger::createDefaultAppLogger (
             "Livestream Leveler", "io-lock.log",
-            "Livestream Leveler standalone I/O lock"));
+            "Livestream Leveler standalone I/O lock",
+            kMaxLogFileBytes));
 
         // Pin the saved device, not whatever JUCE opened when that device was
         // missing. When the saved names match the device already open, keep
@@ -97,6 +98,7 @@ private:
     // Bound the re-acquire attempts per external event; exhausting them holds
     // silent ("removed") until the next real device change resets the budget.
     static constexpr int kMaxRestoreAttempts = 5;
+    static constexpr juce::int64 kMaxLogFileBytes = 128 * 1024;
 
     void changeListenerCallback (juce::ChangeBroadcaster*) override
     {
@@ -241,8 +243,8 @@ private:
 
         selfInitiated = true;
         const auto error = deviceManager.setAudioDeviceSetup (target, true);
-        if (error.isNotEmpty() && logger != nullptr)
-            logger->logMessage ("            setAudioDeviceSetup error: " + error);
+        if (error.isNotEmpty())
+            writeLogLine ("            setAudioDeviceSetup error: " + error);
     }
 
     void adoptPin (const Setup& s)
@@ -263,15 +265,23 @@ private:
     }
 
     //==============================================================================
-    void log (const char* action, const Setup& now) const
+    void writeLogLine (const juce::String& line) const
     {
         if (logger == nullptr)
             return;
 
-        logger->logMessage (juce::Time::getCurrentTime().toString (true, true, true, true)
-                            + "  " + juce::String (action).paddedRight (' ', 8)
-                            + "  pin: " + describe (pinned)
-                            + "  now: " + describe (now));
+        logger->logMessage (line);
+        const auto& logFile = logger->getLogFile();
+        if (logFile.getSize() > kMaxLogFileBytes)
+            juce::FileLogger::trimFileSize (logFile, kMaxLogFileBytes);
+    }
+
+    void log (const char* action, const Setup& now) const
+    {
+        writeLogLine (juce::Time::getCurrentTime().toString (true, true, true, true)
+                      + "  " + juce::String (action).paddedRight (' ', 8)
+                      + "  pin: " + describe (pinned)
+                      + "  now: " + describe (now));
     }
 
     static juce::String describe (const Setup& s)

@@ -445,8 +445,17 @@ private:
 
         auto& box = isInput ? inputChanBox : outputChanBox;
         const int ch = box.getSelectedId() - 1;
-        if (ch < 0)
+        const int numChans = numDeviceChannels (deviceManager.getCurrentAudioDevice(), isInput);
+        if (ch < 0 || ch >= numChans)
+        {
+            if (numChans > 0)
+            {
+                applying = true;
+                fillMonoChannelBox (box, isInput);
+                applying = false;
+            }
             return;
+        }
 
         applying = true;
         auto setup = deviceManager.getAudioDeviceSetup();
@@ -544,7 +553,8 @@ private:
         const auto setup = deviceManager.getAudioDeviceSetup();
         const auto& bits = isInput ? setup.inputChannels : setup.outputChannels;
         const int first = bits.findNextSetBit (0);
-        box.setSelectedId (first >= 0 ? first + 1 : 1, juce::dontSendNotification);
+        const int validIdx = (first >= 0 && first < names.size()) ? first : 0;
+        box.setSelectedId (names.isEmpty() ? 0 : validIdx + 1, juce::dontSendNotification);
     }
 
     void fillRateAndBuffer()
