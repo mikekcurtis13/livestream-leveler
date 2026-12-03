@@ -678,6 +678,19 @@ namespace
         CHECK (processor.isDemoExpired());
         CHECK (processor.getDemoRemainingMs() == 0);
         CHECK (processor.shouldPassthrough());
+
+        // A corrupt/tampered trial stamp must refuse startTrial() and stay in passthrough.
+        LivestreamLevelerProcessor tamperedProc;
+        tamperedProc.setLicensedForTest (false);
+        tamperedProc.setTrialTamperedForTest (true);
+        CHECK (tamperedProc.isTrialTampered());
+        CHECK (! tamperedProc.isTrialStarted());
+        CHECK (tamperedProc.isDemoExpired());
+        CHECK (tamperedProc.shouldPassthrough());
+        tamperedProc.startTrial();
+        CHECK (! tamperedProc.isTrialStarted());
+        CHECK (tamperedProc.isTrialTampered());
+        CHECK (tamperedProc.shouldPassthrough());
     }
 
     void testProcessorActiveStartupRespectsTruePeakCeiling()

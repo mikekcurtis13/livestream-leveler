@@ -2242,8 +2242,9 @@ void LivestreamLevelerEditor::DeviceRemovedOverlay::paint (juce::Graphics& g)
 
 BetaOverlay::Mode LivestreamLevelerEditor::resolveOverlayMode() const
 {
-    if (proc.isBetaExpired()) return BetaOverlay::Mode::Expired;
-    if (proc.isLicensed())    return BetaOverlay::Mode::Hidden;
+    if (proc.isBetaExpired())   return BetaOverlay::Mode::Expired;
+    if (proc.isLicensed())      return BetaOverlay::Mode::Hidden;
+    if (proc.isTrialTampered()) return BetaOverlay::Mode::Activate;
 
     // Never started: opt-in card, unless they chose "I have a license key".
     if (! proc.isTrialStarted())
@@ -2267,15 +2268,18 @@ void LivestreamLevelerEditor::syncOverlayState()
 
     // Dismissable Activate: early invoke during a running trial, or the
     // "I have a key" path off StartTrial (Cancel returns to StartTrial).
-    // Mandatory Activate: trial expired — no Cancel.
-    const bool activateDismissable = activateFromStartTrial
-        || (proc.isTrialStarted() && ! proc.isDemoExpired() && userInvokedActivation);
+    // Mandatory Activate: trial expired or tampered — no Cancel.
+    const bool activateDismissable = ! proc.isTrialTampered()
+        && (activateFromStartTrial
+            || (proc.isTrialStarted() && ! proc.isDemoExpired() && userInvokedActivation));
     overlay.setDismissable (mode == BetaOverlay::Mode::Activate && activateDismissable);
 
     if (mode != lastOverlayMode)
     {
         overlay.setMode (mode);
         lastOverlayMode = mode;
+        if (mode == BetaOverlay::Mode::Activate && proc.isTrialTampered())
+            overlay.showError ("Trial file could not be verified. Enter a license key or email michael@producedbymkc.com.");
     }
 
     // Activate pill only while the trial is running and the overlay is down.
@@ -2410,6 +2414,8 @@ void LivestreamLevelerEditor::applyShowModeLock()
     guard (bypassButton,      true);
     guard (learnButton,       true);   // a learn already running keeps ticking; lock only blocks start/cancel
     guard (presetBar,          true);
+    if (activatePillBtn != nullptr)
+        guard (*activatePillBtn, true);
 
     // showModeButton itself stays full-brightness and clickable so the
     // lock can be released. The Target marker drag and the INTEGRATED
@@ -2863,7 +2869,10 @@ void LivestreamLevelerEditor::showPresetMenu()
                                             return;
                                         if (safe->proc.deleteUserPreset (name)
                                             && safe->currentPresetName == name)
+                                        {
                                             safe->currentPresetName.clear();
+                                            safe->presetBar.setPresetText ({});
+                                        }
                                     });
                                 return;
                             }
@@ -2875,7 +2884,20 @@ void LivestreamLevelerEditor::showPresetMenu()
                                     return;
                                 const auto name = userNames[index];
                                 if (safe->proc.loadUserPreset (name))
+                                {
                                     safe->selectPreset (name);
+                                }
+                                else
+                                {
+                                    juce::AlertWindow::showAsync (
+                                        juce::MessageBoxOptions()
+                                            .withIconType (juce::MessageBoxIconType::WarningIcon)
+                                            .withTitle ("Couldn't Load Preset")
+                                            .withMessage ("The preset \"" + name + "\" couldn't be loaded.")
+                                            .withButton ("OK")
+                                            .withAssociatedComponent (safe.getComponent()),
+                                        nullptr);
+                                }
                                 return;
                             }
 
@@ -2912,21 +2934,36 @@ void LivestreamLevelerEditor::promptSaveUserPreset()
     window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
 
     juce::Component::SafePointer<LivestreamLevelerEditor> safe (this);
+    juce::Component::SafePointer<juce::AlertWindow> safeWindow (window);
     window->enterModalState (true, juce::ModalCallbackFunction::create (
-        [safe, window] (int result)
+        [safe, safeWindow] (int result)
         {
-            if (safe == nullptr || result != 1)
+            if (safe == nullptr || safeWindow == nullptr || result != 1)
                 return;
 
             const auto name = LivestreamLevelerProcessor::sanitizeUserPresetName (
-                window->getTextEditorContents ("presetName"));
+                safeWindow->getTextEditorContents ("presetName"));
             if (name.isEmpty())
                 return;
 
             auto saveNow = [safe] (const juce::String& presetName)
             {
                 if (safe->proc.saveUserPreset (presetName))
+                {
                     safe->selectPreset (presetName);
+                }
+                else
+                {
+                    juce::AlertWindow::showAsync (
+                        juce::MessageBoxOptions()
+                            .withIconType (juce::MessageBoxIconType::WarningIcon)
+                            .withTitle ("Couldn't Save Preset")
+                            .withMessage ("Couldn't write \"" + presetName
+                                          + "\". Check disk space and permissions.")
+                            .withButton ("OK")
+                            .withAssociatedComponent (safe.getComponent()),
+                        nullptr);
+                }
             };
 
             if (safe->proc.getUserPresetNames().contains (name))
