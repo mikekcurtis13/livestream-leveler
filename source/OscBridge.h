@@ -56,8 +56,16 @@ public:
                BoolGetter   isLicensed,
                BoolGetter   isTrialStarted,
                BoolGetter   isDemoExpired,
-               BypassSetter setBypass);
+               BypassSetter setBypass,
+               int          listenPort = 9000,
+               int          sendPort   = 9001);
     ~OscBridge() override;
+
+   #if STREAM_LEVELER_PROCESSOR_TEST
+    void handleMessageForTest (const juce::OSCMessage& message) { oscMessageReceived (message); }
+    void handleBundleForTest  (const juce::OSCBundle&  bundle)  { oscBundleReceived  (bundle);  }
+    void tickForTest()                                          { timerCallback();              }
+   #endif
 
 private:
     void timerCallback() override;

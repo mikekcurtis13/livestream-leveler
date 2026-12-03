@@ -65,7 +65,9 @@ OscBridge::OscBridge (juce::AudioProcessorValueTreeState& apvtsRef,
                       BoolGetter   isLic,
                       BoolGetter   isStarted,
                       BoolGetter   isExp,
-                      BypassSetter setBp)
+                      BypassSetter setBp,
+                      int          listenPort,
+                      int          sendPort)
     : apvts          (apvtsRef),
       getAgcGrDb     (std::move (gAgc)),
       getLufsSFn     (std::move (gLufs)),
@@ -91,12 +93,13 @@ OscBridge::OscBridge (juce::AudioProcessorValueTreeState& apvtsRef,
     // The bind-success gate matters: OSCReceiver::connectToSocket returns
     // true even on an unbound socket, which would falsely mark
     // receiverConnected and break the second-instance bind-failure no-op.
-    receiverConnected = listenSocket.bindToPort (kListenPort, "127.0.0.1")
+    receiverConnected = (listenPort > 0)
+                     && listenSocket.bindToPort (listenPort, "127.0.0.1")
                      && receiver.connectToSocket (listenSocket);
     if (receiverConnected)
         receiver.addListener (this);
 
-    senderConnected = sender.connect (kSendHost, kSendPort);
+    senderConnected = (sendPort > 0) && sender.connect (kSendHost, sendPort);
 
     startTimerHz (kTimerHz);
 }
