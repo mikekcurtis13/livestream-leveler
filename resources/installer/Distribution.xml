@@ -17,10 +17,10 @@
         rootVolumeOnly="true"
         require-scripts="false"/>
 
-    <!-- macOS 11.0 deployment target matches CMakeLists.txt. -->
+    <!-- macOS 10.15 deployment target matches CMakeLists.txt. -->
     <volume-check>
         <allowed-os-versions>
-            <os-version min="11.0"/>
+            <os-version min="10.15"/>
         </allowed-os-versions>
     </volume-check>
 

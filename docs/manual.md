@@ -236,7 +236,7 @@ Values are plain floats (int accepted inbound) in real units, not normalized.
 | True-peak limiting | 4× oversampled, inter-sample peaks per BS.1770-4 Annex 2 |
 | Host-mappable parameters | Input Trim, Target LUFS, Floor, Voice Offset, Ceiling (−1 to −6 dBTP) |
 | Latency | A few milliseconds (limiter lookahead + oversampling), reported to the host and compensated automatically |
-| System requirements | macOS 11.0+ (Apple Silicon & Intel, universal) · Windows 10+ (x64) |
+| System requirements | macOS 10.15+ (Apple Silicon & Intel, universal) · Windows 10+ (x64) |
 | Activation | Per-machine license (`MKCL-` key); brief internet for activation and deactivation — never for audio |
 | Demo | Opt-in 14-day trial; passes audio through until you start, and again after expiry |
 
