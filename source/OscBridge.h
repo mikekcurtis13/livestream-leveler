@@ -49,6 +49,9 @@ public:
     using BoolGetter    = std::function<bool()>;
     using BypassSetter  = std::function<void (bool)>;   // called on the message thread
 
+    static constexpr int kDefaultListenPort = 9000;
+    static constexpr int kDefaultSendPort   = 9001;
+
     OscBridge (juce::AudioProcessorValueTreeState& apvts,
                FloatGetter  getAgcGrDb,
                FloatGetter  getLufsS,
@@ -56,8 +59,16 @@ public:
                BoolGetter   isLicensed,
                BoolGetter   isTrialStarted,
                BoolGetter   isDemoExpired,
-               BypassSetter setBypass);
+               BypassSetter setBypass,
+               int          listenPort = kDefaultListenPort,
+               int          sendPort   = kDefaultSendPort);
     ~OscBridge() override;
+
+   #if STREAM_LEVELER_PROCESSOR_TEST
+    void handleMessageForTest (const juce::OSCMessage& message) { oscMessageReceived (message); }
+    void handleBundleForTest  (const juce::OSCBundle&  bundle)  { oscBundleReceived  (bundle);  }
+    void tickForTest()                                          { timerCallback();              }
+   #endif
 
 private:
     void timerCallback() override;

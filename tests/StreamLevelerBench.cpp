@@ -1,3 +1,4 @@
+#include "PluginProcessor.h"
 #include "dsp/AgcLoop.h"
 #include "dsp/SpectralFlatness.h"
 #include "dsp/TruePeakLimiter.h"
@@ -285,6 +286,25 @@ int main()
 
     runFullChain ("Full chain", cleanBlocks);
     runFullChain ("Full chain + unsafe spikes", unsafeBlocks);
+
+    auto runFullProcessor = [] (const std::string& name,
+                                const std::vector<juce::AudioBuffer<float>>& sourceBlocks)
+    {
+        LivestreamLevelerProcessor processor;
+        processor.setLicensedForTest (true);
+        processor.setRateAndBufferSizeDetails (kSampleRate, kBlockSize);
+        processor.prepareToPlay (kSampleRate, kBlockSize);
+        juce::MidiBuffer midi;
+
+        printResult (runBench (name, sourceBlocks,
+            [&] (juce::AudioBuffer<float>& buffer)
+            {
+                processor.processBlock (buffer, midi);
+            }));
+    };
+
+    runFullProcessor ("Full processor (processBlock + meters + dry delay)", cleanBlocks);
+    runFullProcessor ("Full processor + unsafe spikes", unsafeBlocks);
 
     std::cout << "sink=" << gSink << '\n';
     return 0;

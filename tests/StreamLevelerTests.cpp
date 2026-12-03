@@ -1,5 +1,7 @@
 #include "ActivationConfig.h"
+#include "FactoryPresets.h"
 #include "LicenseGate.h"
+#include "OscBridge.h"
 #include "PluginProcessor.h"
 #include "TrialConfig.h"
 #include "TruePeakCeilings.h"
@@ -678,6 +680,19 @@ namespace
         CHECK (processor.isDemoExpired());
         CHECK (processor.getDemoRemainingMs() == 0);
         CHECK (processor.shouldPassthrough());
+
+        // A corrupt/tampered trial stamp must refuse startTrial() and stay in passthrough.
+        LivestreamLevelerProcessor tamperedProc;
+        tamperedProc.setLicensedForTest (false);
+        tamperedProc.setTrialTamperedForTest (true);
+        CHECK (tamperedProc.isTrialTampered());
+        CHECK (! tamperedProc.isTrialStarted());
+        CHECK (tamperedProc.isDemoExpired());
+        CHECK (tamperedProc.shouldPassthrough());
+        tamperedProc.startTrial();
+        CHECK (! tamperedProc.isTrialStarted());
+        CHECK (tamperedProc.isTrialTampered());
+        CHECK (tamperedProc.shouldPassthrough());
     }
 
     void testProcessorActiveStartupRespectsTruePeakCeiling()
@@ -852,6 +867,10 @@ namespace
             CHECK (r.errorMessage.contains ("verification"));
         }
 
+        // Wrapped pasted keys must compact internal spaces, tabs, CR, and LF.
+        CHECK (mkc::license::asymmetric::compactKey (" \tMKCL-TESTER-01-\r\nabcd \t\n ef==\r ")
+               == "MKCL-TESTER-01-abcdef==");
+
         // Seat-field sanitizer: finite numbers in [0, 10000] pass through,
         // everything else falls back.
         CHECK (Proc::sanitizeSeatField (juce::var (3),      -1) == 3);
@@ -887,6 +906,38 @@ namespace
         }
 
         CHECK_GT (sumSq, 0.0);
+
+        // Verify BS.1770-4 frequency shaping rather than unity passthrough:
+        // 20 Hz is attenuated by the stage-2 high-pass (~-13.7 dB -> ~0.21x),
+        // and 4 kHz is boosted by the stage-1 high-shelf (~+4.0 dB -> ~1.58x).
+        auto measureGainRatioAt = [] (double testFreqHz)
+        {
+            mkc::dsp::KWeighting filter;
+            filter.prepare (kSampleRate, 1);
+            double ph = 0.0;
+            const double inc = 2.0 * kPi * testFreqHz / kSampleRate;
+            double inSq = 0.0, outSq = 0.0;
+            constexpr int total = 48000;
+            for (int n = 0; n < total; ++n)
+            {
+                const float x = (float) (0.1 * std::sin (ph));
+                ph += inc;
+                const float y = filter.processSample (0, x);
+                if (n >= total / 2)
+                {
+                    inSq  += (double) x * (double) x;
+                    outSq += (double) y * (double) y;
+                }
+            }
+            return std::sqrt (outSq / std::max (inSq, 1.0e-18));
+        };
+
+        const double ratio20Hz = measureGainRatioAt (20.0);
+        const double ratio4kHz = measureGainRatioAt (4000.0);
+        CHECK_GT (ratio20Hz, 0.15);
+        CHECK_LT (ratio20Hz, 0.30);
+        CHECK_GT (ratio4kHz, 1.45);
+        CHECK_LT (ratio4kHz, 1.70);
     }
 
     void testKWeightingRejectsInvalidSamples()
@@ -995,6 +1046,37 @@ namespace
             meter.process (ptrs, buffer.getNumSamples());
 
         CHECK_LT (meter.getIntegratedLufs(), -90.0f);
+
+        // processPreWeighted must reject NaN/Inf/negative mean-square samples
+        // without poisoning sumSq or the integrated histogram, and re-sum on
+        // ring wrap so multi-hour runs never drift.
+        {
+            mkc::dsp::LoudnessMeter mom;
+            mkc::dsp::IntegratedLoudnessMeter integ;
+            mom.prepare (kSampleRate, 2, 0.4);
+            integ.prepare (kSampleRate, 2);
+
+            std::vector<float> badBlock ((size_t) kBlockSize, 0.01f);
+            badBlock[0] = std::numeric_limits<float>::quiet_NaN();
+            badBlock[1] = std::numeric_limits<float>::infinity();
+            badBlock[2] = -std::numeric_limits<float>::infinity();
+            badBlock[3] = -5.0f;
+            mom.processPreWeighted (badBlock.data(), kBlockSize);
+            integ.processPreWeighted (badBlock.data(), kBlockSize);
+
+            std::vector<float> cleanBlock ((size_t) kBlockSize, 0.01f);
+            for (int b = 0; b < 80; ++b)
+            {
+                mom.processPreWeighted (cleanBlock.data(), kBlockSize);
+                integ.processPreWeighted (cleanBlock.data(), kBlockSize);
+            }
+
+            const float expectedLufs = (float) (-0.691 + 10.0 * std::log10 (0.01));
+            CHECK (std::isfinite (mom.getMomentaryLufs()));
+            CHECK (std::isfinite (integ.getIntegratedLufs()));
+            CHECK_LT (std::abs (mom.getMomentaryLufs() - expectedLufs), 0.05f);
+            CHECK_LT (std::abs (integ.getIntegratedLufs() - expectedLufs), 0.15f);
+        }
     }
 
     void testTruePeakLimiterCeiling()
@@ -1256,6 +1338,21 @@ namespace
             CHECK (std::isfinite (gr));
             CHECK (allSamplesFinite (buffer));
             CHECK_LE (maxAbsSample (buffer), 64.0f);
+
+            // After the sanitized spike flushes through lookahead, the limiter
+            // must still hold the configured ceiling on subsequent hot audio.
+            double phase = 0.0;
+            float maxPostSpike = 0.0f;
+            for (int block = 0; block < 16; ++block)
+            {
+                fillSine (buffer, phase, 997.0, 2.0f);
+                const float postGr = limiter.process (buffer);
+                CHECK (std::isfinite (postGr));
+                CHECK (allSamplesFinite (buffer));
+                if (block >= 4)
+                    maxPostSpike = std::max (maxPostSpike, maxAbsSample (buffer));
+            }
+            CHECK_LE (maxPostSpike, dbToGain (params.ceilingDb) * 1.05f);
         }
     }
 
@@ -5397,6 +5494,184 @@ namespace
         juce::File dir;
     };
 
+    void testProcessorMidStreamRateAndLayoutChangesAndCrossRateState()
+    {
+        auto makeLayout = [] (const juce::AudioChannelSet& set)
+        {
+            juce::AudioProcessor::BusesLayout layout;
+            layout.inputBuses.add (set);
+            layout.outputBuses.add (set);
+            return layout;
+        };
+
+        LivestreamLevelerProcessor processor;
+        processor.setLicensedForTest (true);
+        processor.setRateAndBufferSizeDetails (48000.0, 512);
+        processor.prepareToPlay (48000.0, 512);
+        const int lat48k = processor.getLatencySamples();
+        CHECK_GT (lat48k, 0);
+
+        juce::MidiBuffer midi;
+        double phase = 0.0;
+        for (int b = 0; b < 20; ++b)
+        {
+            juce::AudioBuffer<float> buf (2, 512);
+            fillSpeechLike (buf, phase, dbToGain (-20.0f));
+            processor.processBlock (buf, midi);
+            CHECK (allSamplesFinite (buf));
+        }
+
+        // Mid-stream rate change: 48 kHz -> 44.1 kHz -> 96 kHz.
+        processor.setRateAndBufferSizeDetails (44100.0, 256);
+        processor.prepareToPlay (44100.0, 256);
+        CHECK_GT (processor.getLatencySamples(), 0);
+        for (int b = 0; b < 20; ++b)
+        {
+            juce::AudioBuffer<float> buf (2, 256);
+            fillSpeechLike (buf, phase, dbToGain (-20.0f));
+            processor.processBlock (buf, midi);
+            CHECK (allSamplesFinite (buf));
+        }
+
+        processor.setRateAndBufferSizeDetails (96000.0, 512);
+        processor.prepareToPlay (96000.0, 512);
+        CHECK_GT (processor.getLatencySamples(), lat48k);
+        for (int b = 0; b < 20; ++b)
+        {
+            juce::AudioBuffer<float> buf (2, 512);
+            fillSpeechLike (buf, phase, dbToGain (-20.0f));
+            processor.processBlock (buf, midi);
+            CHECK (allSamplesFinite (buf));
+        }
+
+        // Save state at 96 kHz with non-default host and internal parameters.
+        CHECK (setProcessorParameter (processor, "target",    -18.5f));
+        CHECK (setProcessorParameter (processor, "inTrim",     4.0f));
+        CHECK (setProcessorParameter (processor, "voiceBias",  5.0f));
+        CHECK (setProcessorParameter (processor, "speed",      8.0f));
+        juce::MemoryBlock savedAt96k;
+        processor.getStateInformation (savedAt96k);
+        CHECK_GT ((int) savedAt96k.getSize(), 0);
+
+        // Mid-stream stereo -> mono -> stereo switch.
+        CHECK (processor.setBusesLayout (makeLayout (juce::AudioChannelSet::mono())));
+        processor.setRateAndBufferSizeDetails (48000.0, 128);
+        processor.prepareToPlay (48000.0, 128);
+        for (int b = 0; b < 16; ++b)
+        {
+            juce::AudioBuffer<float> monoBuf (1, 128);
+            fillSine (monoBuf, phase, 440.0, 0.25f);
+            processor.processBlock (monoBuf, midi);
+            CHECK (allSamplesFinite (monoBuf));
+        }
+
+        CHECK (processor.setBusesLayout (makeLayout (juce::AudioChannelSet::stereo())));
+        processor.setRateAndBufferSizeDetails (44100.0, 256);
+        processor.prepareToPlay (44100.0, 256);
+
+        // Cross-rate restore onto a fresh 44.1 kHz processor.
+        LivestreamLevelerProcessor restoredProc;
+        restoredProc.setLicensedForTest (true);
+        restoredProc.setRateAndBufferSizeDetails (44100.0, 256);
+        restoredProc.prepareToPlay (44100.0, 256);
+        restoredProc.setStateInformation (savedAt96k.getData(), (int) savedAt96k.getSize());
+
+        CHECK (std::abs (readProcessorParameter (restoredProc, "target",    999.0f) - -18.5f) < 0.001f);
+        CHECK (std::abs (readProcessorParameter (restoredProc, "inTrim",    999.0f) -   4.0f) < 0.001f);
+        CHECK (std::abs (readProcessorParameter (restoredProc, "voiceBias", 999.0f) -   5.0f) < 0.001f);
+        CHECK (std::abs (readProcessorParameter (restoredProc, "speed",     999.0f) -   8.0f) < 0.001f);
+
+        for (int b = 0; b < 16; ++b)
+        {
+            juce::AudioBuffer<float> buf (2, 256);
+            fillSpeechLike (buf, phase, dbToGain (-20.0f));
+            restoredProc.processBlock (buf, midi);
+            CHECK (allSamplesFinite (buf));
+        }
+    }
+
+    void testFactoryPresetsApplyExpectedValues()
+    {
+        CHECK (mkc::factoryPresetCount() == 2);
+        CHECK (mkc::factoryPresetName (0) == "START HERE");
+        CHECK (mkc::factoryPresetName (1) == "Broadcast Dialnorm -24");
+        CHECK (mkc::factoryPresetName (-1).isEmpty());
+        CHECK (mkc::factoryPresetName (99).isEmpty());
+
+        LivestreamLevelerProcessor processor;
+        CHECK (setProcessorParameter (processor, "inTrim",    9.0f));
+        CHECK (setProcessorParameter (processor, "target",   -9.0f));
+        CHECK (setProcessorParameter (processor, "floor",   -25.0f));
+        CHECK (setProcessorParameter (processor, "voiceBias", 2.0f));
+
+        mkc::applyFactoryPreset (processor, 1);
+        CHECK (std::abs (readProcessorParameter (processor, "inTrim",    999.0f) -   0.0f) < 0.001f);
+        CHECK (std::abs (readProcessorParameter (processor, "target",    999.0f) - -17.0f) < 0.001f);
+        CHECK (std::abs (readProcessorParameter (processor, "floor",     999.0f) - -40.0f) < 0.001f);
+        CHECK (std::abs (readProcessorParameter (processor, "voiceBias", 999.0f) -   7.0f) < 0.001f);
+
+        mkc::applyFactoryPreset (processor, 0);
+        CHECK (std::abs (readProcessorParameter (processor, "target",    999.0f) - -14.0f) < 0.001f);
+
+        // Out-of-range preset indices must no-op.
+        mkc::applyFactoryPreset (processor, -1);
+        mkc::applyFactoryPreset (processor, 99);
+        CHECK (std::abs (readProcessorParameter (processor, "target",    999.0f) - -14.0f) < 0.001f);
+    }
+
+    void testOscBridgeInboundAndOutbound()
+    {
+        LivestreamLevelerProcessor processor;
+        bool bypassState = false;
+        float simLimGr = 0.0f;
+
+        // Pass listenPort=0 so tests never contend with a running instance on
+        // UDP 9000; drive inbound handlers and outbound timer ticks directly.
+        mkc::OscBridge bridge (
+            processor.apvts,
+            [] { return -2.5f; },
+            [] { return -14.2f; },
+            [&] { return simLimGr; },
+            [] { return true; },
+            [] { return false; },
+            [] { return false; },
+            [&] (bool on) { bypassState = on; },
+            0,
+            19091);
+
+        bridge.handleMessageForTest (juce::OSCMessage ("/ll/1/bypass", (juce::int32) 1));
+        CHECK (bypassState);
+        bridge.handleMessageForTest (juce::OSCMessage ("/ll/1/bypass", 0.0f));
+        CHECK (! bypassState);
+
+        bridge.handleMessageForTest (juce::OSCMessage ("/ll/1/knob/target", -18.5f));
+        CHECK (std::abs (readProcessorParameter (processor, "target", 999.0f) - -18.5f) < 0.001f);
+
+        bridge.handleMessageForTest (juce::OSCMessage ("/ll/1/knob/inTrim", 6.0f));
+        CHECK (std::abs (readProcessorParameter (processor, "inTrim", 999.0f) - 6.0f) < 0.001f);
+
+        bridge.handleMessageForTest (juce::OSCMessage ("/ll/1/knob/truePeak", -3.0f));
+        if (auto* peakChoice = dynamic_cast<juce::AudioParameterChoice*> (
+                processor.apvts.getParameter ("truePeak")))
+            CHECK (std::abs (mkc::TruePeakCeilings::dbFromIndex (peakChoice->getIndex()) - -3.0f) < 0.001f);
+
+        // Nested bundle with an int32 floor write and a non-finite argument (ignored).
+        juce::OSCBundle bundle;
+        bundle.addElement (juce::OSCMessage ("/ll/1/knob/floor", (juce::int32) -45));
+        bundle.addElement (juce::OSCMessage ("/ll/1/knob/target", std::numeric_limits<float>::quiet_NaN()));
+        bridge.handleBundleForTest (bundle);
+        CHECK (std::abs (readProcessorParameter (processor, "floor",  999.0f) - -45.0f) < 0.001f);
+        CHECK (std::abs (readProcessorParameter (processor, "target", 999.0f) - -18.5f) < 0.001f);
+
+        // Exercise outbound tick path including alarm engage/release transitions.
+        simLimGr = 2.0f;
+        for (int i = 0; i < 25; ++i)
+            bridge.tickForTest();
+        simLimGr = 0.0f;
+        for (int i = 0; i < 95; ++i)
+            bridge.tickForTest();
+    }
+
     void testUserPresetSaveLoadRoundtrip()
     {
         // A preset rides the getStateInformation/setStateInformation path,
@@ -5880,7 +6155,10 @@ namespace
     {
         const char* wavPath = std::getenv (envName);
         if (wavPath == nullptr || wavPath[0] == '\0')
+        {
+            std::cout << "SKIP optional audio fixture (" << envName << " unset)\n";
             return;
+        }
 
         juce::AudioFormatManager formats;
         formats.registerBasicFormats();
@@ -6161,7 +6439,10 @@ namespace
     {
         const char* wavPath = std::getenv ("STREAM_LEVELER_DRUM_STEM_WAV");
         if (wavPath == nullptr || wavPath[0] == '\0')
+        {
+            std::cout << "SKIP optional audio fixture (STREAM_LEVELER_DRUM_STEM_WAV unset)\n";
             return;
+        }
 
         juce::AudioFormatManager formats;
         formats.registerBasicFormats();
@@ -6192,7 +6473,10 @@ namespace
     {
         const char* audioPath = std::getenv ("STREAM_LEVELER_GOOGLE_STRESS_AUDIO");
         if (audioPath == nullptr || audioPath[0] == '\0')
+        {
+            std::cout << "SKIP optional audio fixture (STREAM_LEVELER_GOOGLE_STRESS_AUDIO unset)\n";
             return;
+        }
 
         juce::AudioFormatManager formats;
         formats.registerBasicFormats();
@@ -6252,7 +6536,10 @@ namespace
     {
         const char* wavPath = std::getenv (envName);
         if (wavPath == nullptr || wavPath[0] == '\0')
+        {
+            std::cout << "SKIP optional audio fixture (" << envName << " unset)\n";
             return;
+        }
 
         const juce::File file (wavPath);
         if (! file.existsAsFile() || file.getSize() < 10 * 1024 * 1024)
@@ -6452,6 +6739,9 @@ int main()
     testProcessorRejectsMalformedState();
     testProcessorClampsRestoredParameterState();
     testProcessorRestoresStateContainingRetiredParameter();
+    testProcessorMidStreamRateAndLayoutChangesAndCrossRateState();
+    testFactoryPresetsApplyExpectedValues();
+    testOscBridgeInboundAndOutbound();
     testUserPresetSaveLoadRoundtrip();
     testUserPresetRejectsCorruptFiles();
     testStateNestingScanSkipsQuotedTagEnds();

@@ -28,7 +28,7 @@ On Linux images where `c++` is clang and libstdc++ will not link, configure with
 | `StreamLeveler` | — | The plugin |
 | `StreamLevelerTests` | yes | Processor + DSP + license checks. No third-party framework. |
 | `StreamLevelerRender` | no | `StreamLevelerRender in.wav out.wav`. Full chain, prints activity stats. |
-| `StreamLevelerBench` | no | Manual DSP cost. Does not link the processor. |
+| `StreamLevelerBench` | no | Manual DSP cost (isolated stages + full `LivestreamLevelerProcessor::processBlock`). |
 | `StreamLevelerKeygen` | no | Prints an SLVL- key for a tester name. |
 | `StreamLevelerInitKeys` | no | RSA keypair for a keyserver. |
 

@@ -210,6 +210,7 @@ public:
     // the trial machinery entirely. Method names keep the historical
     // "demo" wording (OSC state strings, existing tests).
     bool        isTrialStarted()     const noexcept;
+    bool        isTrialTampered()    const noexcept { return trialTampered.load (std::memory_order_relaxed); }
     juce::int64 getDemoRemainingMs() const noexcept;   // 0 if not started / expired
     bool        isDemoExpired()      const noexcept;   // true only after a started trial ends
     bool        shouldPassthrough()  const noexcept
@@ -228,6 +229,7 @@ public:
     // controllable regardless of any license.key on the build machine.
     void setLicensedForTest (bool b) noexcept { licensed.store (b, std::memory_order_relaxed); }
     void forceDemoExpiredForTest()   noexcept { forceTrialExpiredForTest = true; }
+    void setTrialTamperedForTest (bool b) noexcept { trialTampered.store (b, std::memory_order_relaxed); }
     // Offline renderer only: pin AGC max boost without changing Range/cut.
     // Negative leaves the Range × 2.0 mapping in place.
     void setOfflineMaxBoostDb (float db) noexcept { offlineMaxBoostDb = db; }

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(StreamLeveler VERSION 1.0.22 LANGUAGES C CXX)
+project(StreamLeveler VERSION 1.0.23 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -396,6 +396,8 @@ juce_add_console_app(StreamLevelerBench
 
 target_sources(StreamLevelerBench PRIVATE
     tests/StreamLevelerBench.cpp
+    source/PluginProcessor.cpp
+    source/OscBridge.cpp
 )
 
 target_include_directories(StreamLevelerBench PRIVATE source)
@@ -403,13 +405,21 @@ target_include_directories(StreamLevelerBench PRIVATE source)
 target_compile_definitions(StreamLevelerBench PRIVATE
     JUCE_USE_CURL=0
     JUCE_WEB_BROWSER=0
+    STREAM_LEVELER_ENABLE_BETA_EXPIRY=${STREAM_LEVELER_ENABLE_BETA_EXPIRY_VALUE}
+    STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS=${STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS_VALUE}
+    STREAM_LEVELER_PROCESSOR_TEST=1
+    JucePlugin_Name="Livestream Leveler"
     _USE_MATH_DEFINES
 )
 
 target_link_libraries(StreamLevelerBench PRIVATE
     juce::juce_core
+    juce::juce_cryptography
     juce::juce_audio_basics
+    juce::juce_audio_formats
+    juce::juce_audio_processors
     juce::juce_dsp
+    juce::juce_osc
 PUBLIC
     juce::juce_recommended_config_flags
     juce::juce_recommended_warning_flags

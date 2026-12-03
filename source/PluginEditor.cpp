@@ -160,13 +160,12 @@ namespace
                            (float) kBarBottomY, (float) kBarTopY);
     }
 
-    float readUiParamValue (LivestreamLevelerProcessor& proc,
-                            const char* id,
-                            float fallback,
-                            float minValue,
-                            float maxValue) noexcept
+    float readCachedParamValue (const juce::RangedAudioParameter* param,
+                                float fallback,
+                                float minValue,
+                                float maxValue) noexcept
     {
-        if (auto* param = proc.findParameter (id))
+        if (param != nullptr)
         {
             const float value = param->convertFrom0to1 (param->getValue());
             if (std::isfinite (value))
@@ -963,8 +962,24 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
                           "a saved setup, or Save As New Preset... to keep your own.");
     presetBar.onClick = [this] { showPresetMenu(); };
     addAndMakeVisible (presetBar);
+    {
+        static constexpr const char* kTrackedParamIds[kNumTrackedParams] {
+            "inTrim", "target", "speed", "floor", "agcRange",
+            "pull", "voiceBias", "truePeak", "outTrim", "variComp",
+            "variSat", "bypass", "variMode", "contentMode"
+        };
+        for (size_t i = 0; i < kNumTrackedParams; ++i)
+            trackedParams[i] = proc.findParameter (kTrackedParamIds[i]);
+        inTrimParam    = trackedParams[0];
+        targetParam    = trackedParams[1];
+        floorParam     = trackedParams[3];
+        agcRangeParam  = trackedParams[4];
+        voiceBiasParam = trackedParams[6];
+        truePeakParam  = dynamic_cast<juce::AudioParameterChoice*> (
+            proc.apvts.getParameter ("truePeak"));
+    }
     // Baseline for the modified flag: whatever state the editor opened with.
-    presetSnapshot = proc.captureFullState();
+    presetSnapshot = captureParamSnapshot();
 
     // Labels — positioned manually in resized() so they sit below value text.
     styleLabel (inTrimLbl,     "Input Trim");
@@ -2242,8 +2257,9 @@ void LivestreamLevelerEditor::DeviceRemovedOverlay::paint (juce::Graphics& g)
 
 BetaOverlay::Mode LivestreamLevelerEditor::resolveOverlayMode() const
 {
-    if (proc.isBetaExpired()) return BetaOverlay::Mode::Expired;
-    if (proc.isLicensed())    return BetaOverlay::Mode::Hidden;
+    if (proc.isBetaExpired())   return BetaOverlay::Mode::Expired;
+    if (proc.isLicensed())      return BetaOverlay::Mode::Hidden;
+    if (proc.isTrialTampered()) return BetaOverlay::Mode::Activate;
 
     // Never started: opt-in card, unless they chose "I have a license key".
     if (! proc.isTrialStarted())
@@ -2267,15 +2283,18 @@ void LivestreamLevelerEditor::syncOverlayState()
 
     // Dismissable Activate: early invoke during a running trial, or the
     // "I have a key" path off StartTrial (Cancel returns to StartTrial).
-    // Mandatory Activate: trial expired — no Cancel.
-    const bool activateDismissable = activateFromStartTrial
-        || (proc.isTrialStarted() && ! proc.isDemoExpired() && userInvokedActivation);
+    // Mandatory Activate: trial expired or tampered — no Cancel.
+    const bool activateDismissable = ! proc.isTrialTampered()
+        && (activateFromStartTrial
+            || (proc.isTrialStarted() && ! proc.isDemoExpired() && userInvokedActivation));
     overlay.setDismissable (mode == BetaOverlay::Mode::Activate && activateDismissable);
 
     if (mode != lastOverlayMode)
     {
         overlay.setMode (mode);
         lastOverlayMode = mode;
+        if (mode == BetaOverlay::Mode::Activate && proc.isTrialTampered())
+            overlay.showError ("Trial file could not be verified. Enter a license key or email michael@producedbymkc.com.");
     }
 
     // Activate pill only while the trial is running and the overlay is down.
@@ -2410,6 +2429,8 @@ void LivestreamLevelerEditor::applyShowModeLock()
     guard (bypassButton,      true);
     guard (learnButton,       true);   // a learn already running keeps ticking; lock only blocks start/cancel
     guard (presetBar,          true);
+    if (activatePillBtn != nullptr)
+        guard (*activatePillBtn, true);
 
     // showModeButton itself stays full-brightness and clickable so the
     // lock can be released. The Target marker drag and the INTEGRATED
@@ -2437,7 +2458,7 @@ void LivestreamLevelerEditor::startLearn()
     learnInputLufsSum   = 0.0;
     learnEffTargetSum   = 0.0;
     learnValidTicks     = 0;
-    learnStartTrim      = readUiParamValue (proc, "inTrim", 0.0f, -24.0f, 24.0f);
+    learnStartTrim      = readCachedParamValue (inTrimParam, 0.0f, -24.0f, 24.0f);
     learnButton.setToggleState (true, juce::dontSendNotification);
     learnButton.setButtonText ("Learn 10s");
 }
@@ -2863,7 +2884,10 @@ void LivestreamLevelerEditor::showPresetMenu()
                                             return;
                                         if (safe->proc.deleteUserPreset (name)
                                             && safe->currentPresetName == name)
+                                        {
                                             safe->currentPresetName.clear();
+                                            safe->presetBar.setPresetText ({});
+                                        }
                                     });
                                 return;
                             }
@@ -2875,7 +2899,20 @@ void LivestreamLevelerEditor::showPresetMenu()
                                     return;
                                 const auto name = userNames[index];
                                 if (safe->proc.loadUserPreset (name))
+                                {
                                     safe->selectPreset (name);
+                                }
+                                else
+                                {
+                                    juce::AlertWindow::showAsync (
+                                        juce::MessageBoxOptions()
+                                            .withIconType (juce::MessageBoxIconType::WarningIcon)
+                                            .withTitle ("Couldn't Load Preset")
+                                            .withMessage ("The preset \"" + name + "\" couldn't be loaded.")
+                                            .withButton ("OK")
+                                            .withAssociatedComponent (safe.getComponent()),
+                                        nullptr);
+                                }
                                 return;
                             }
 
@@ -2890,7 +2927,7 @@ void LivestreamLevelerEditor::showPresetMenu()
 void LivestreamLevelerEditor::selectPreset (const juce::String& name)
 {
     currentPresetName = name;
-    presetSnapshot = proc.captureFullState();
+    presetSnapshot = captureParamSnapshot();
     presetModified = false;
     presetBar.setPresetText (name);
     presetBar.setModified (false);
@@ -2902,7 +2939,7 @@ void LivestreamLevelerEditor::promptSaveUserPreset()
         return;
 
     auto* window = new juce::AlertWindow ("Save Preset", "Name this setup:",
-                                           juce::MessageBoxIconType::NoIcon);
+                                           juce::MessageBoxIconType::NoIcon, this);
     // Prefill with an unused default ("New Preset", bumped while taken) — not
     // the current preset's name, so the field can't be saved over by accident.
     window->addTextEditor ("presetName", LivestreamLevelerProcessor::makeUniqueUserPresetName());
@@ -2912,21 +2949,36 @@ void LivestreamLevelerEditor::promptSaveUserPreset()
     window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
 
     juce::Component::SafePointer<LivestreamLevelerEditor> safe (this);
+    juce::Component::SafePointer<juce::AlertWindow> safeWindow (window);
     window->enterModalState (true, juce::ModalCallbackFunction::create (
-        [safe, window] (int result)
+        [safe, safeWindow] (int result)
         {
-            if (safe == nullptr || result != 1)
+            if (safe == nullptr || safeWindow == nullptr || result != 1)
                 return;
 
             const auto name = LivestreamLevelerProcessor::sanitizeUserPresetName (
-                window->getTextEditorContents ("presetName"));
+                safeWindow->getTextEditorContents ("presetName"));
             if (name.isEmpty())
                 return;
 
             auto saveNow = [safe] (const juce::String& presetName)
             {
                 if (safe->proc.saveUserPreset (presetName))
+                {
                     safe->selectPreset (presetName);
+                }
+                else
+                {
+                    juce::AlertWindow::showAsync (
+                        juce::MessageBoxOptions()
+                            .withIconType (juce::MessageBoxIconType::WarningIcon)
+                            .withTitle ("Couldn't Save Preset")
+                            .withMessage ("Couldn't write \"" + presetName
+                                          + "\". Check disk space and permissions.")
+                            .withButton ("OK")
+                            .withAssociatedComponent (safe.getComponent()),
+                        nullptr);
+                }
             };
 
             if (safe->proc.getUserPresetNames().contains (name))
@@ -2952,9 +3004,28 @@ void LivestreamLevelerEditor::promptSaveUserPreset()
         }), true);
 }
 
+std::array<float, LivestreamLevelerEditor::kNumTrackedParams>
+LivestreamLevelerEditor::captureParamSnapshot() const noexcept
+{
+    std::array<float, kNumTrackedParams> snap {};
+    for (size_t i = 0; i < kNumTrackedParams; ++i)
+        if (const auto* p = trackedParams[i])
+            snap[i] = p->convertFrom0to1 (p->getValue());
+    return snap;
+}
+
 void LivestreamLevelerEditor::updatePresetModified()
 {
-    const bool dirty = ! proc.captureFullState().isEquivalentTo (presetSnapshot);
+    const auto current = captureParamSnapshot();
+    bool dirty = false;
+    for (size_t i = 0; i < kNumTrackedParams; ++i)
+    {
+        if (std::abs (current[i] - presetSnapshot[i]) > 1.0e-4f)
+        {
+            dirty = true;
+            break;
+        }
+    }
     if (dirty == presetModified)
         return;
     presetModified = dirty;
@@ -2963,8 +3034,7 @@ void LivestreamLevelerEditor::updatePresetModified()
 
 void LivestreamLevelerEditor::showCeilingMenu()
 {
-    auto* peakChoice = dynamic_cast<juce::AudioParameterChoice*> (
-        proc.apvts.getParameter ("truePeak"));
+    auto* peakChoice = truePeakParam;
     if (peakChoice == nullptr)
         return;
 
@@ -2994,6 +3064,9 @@ void LivestreamLevelerEditor::showCeilingMenu()
 
 void LivestreamLevelerEditor::timerCallback()
 {
+    if (! isShowing() && learnTicksLeft <= 0)
+        return;
+
     // Two clocks in one timer. The timer runs at 60 Hz for display
     // smoothness — ballistics, sub-pixel lane scroll, repaints — while
     // everything calibrated against the original 30 Hz tick (ring-
@@ -3065,8 +3138,8 @@ void LivestreamLevelerEditor::timerCallback()
     const float vba = proc.getDialogBiasAsymptoteDb();   // ungated/unsmoothed — Learn's aim, not the meter's
     const float cmp = proc.getVariGrDb();
     const float lim = proc.getLimiterGrDb();
-    const float tg  = readUiParamValue (proc, "target", -14.0f, -32.0f,  -8.0f);
-    const float gt  = readUiParamValue (proc, "floor",  -40.0f, -60.0f, -20.0f);
+    const float tg  = readCachedParamValue (targetParam, -14.0f, -32.0f,  -8.0f);
+    const float gt  = readCachedParamValue (floorParam,  -40.0f, -60.0f, -20.0f);
     // Boost / cut zones on the LUFS meter mirror the AGC's actual reach.
     // The processor derives these from agcRange (×2.0 boost, ×2.4 cut);
     // re-derive them here with the same scaling so the visible zones
@@ -3074,15 +3147,14 @@ void LivestreamLevelerEditor::timerCallback()
     // 10 by default, possibly less in a legacy session. Cut stays signed
     // negative — the paint code uses (centerY − mc·pixPerDb) and
     // expects mc < 0 to walk downward.
-    const float ar  = readUiParamValue (proc, "agcRange", 10.0f, 0.0f, 10.0f);
+    const float ar  = readCachedParamValue (agcRangeParam, 10.0f, 0.0f, 10.0f);
     const float mb  =  ar * 2.0f;
     const float mc  = -ar * 2.4f;
     // Voice Offset matches processBlock.
-    const float dbk = readUiParamValue (proc, "voiceBias", 7.0f, 0.0f, 10.0f);
+    const float dbk = readCachedParamValue (voiceBiasParam, 7.0f, 0.0f, 10.0f);
     float tp = mkc::TruePeakCeilings::dbFromIndex (mkc::TruePeakCeilings::defaultIndex);
-    if (auto* peakChoice = dynamic_cast<juce::AudioParameterChoice*> (
-            proc.apvts.getParameter ("truePeak")))
-        tp = mkc::TruePeakCeilings::dbFromIndex (peakChoice->getIndex());
+    if (truePeakParam != nullptr)
+        tp = mkc::TruePeakCeilings::dbFromIndex (truePeakParam->getIndex());
     // Gate closed = wash on. Sample the flag, not a per-tick duty: a
     // silent stretch still has the gate closed, but the host may not
     // deliver a block between 30 Hz UI ticks, and a 0/1 duty then
@@ -3097,7 +3169,7 @@ void LivestreamLevelerEditor::timerCallback()
     // gesture wins over the measurement.
     if (dataTick && learnTicksLeft > 0)
     {
-        const float trimNow = readUiParamValue (proc, "inTrim", 0.0f, -24.0f, 24.0f);
+        const float trimNow = readCachedParamValue (inTrimParam, 0.0f, -24.0f, 24.0f);
         if (std::abs (trimNow - learnStartTrim) > 0.05f)
         {
             abortLearn ("Learn");
