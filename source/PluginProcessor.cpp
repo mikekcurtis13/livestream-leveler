@@ -795,7 +795,7 @@ bool LivestreamLevelerProcessor::activateLocally (const juce::String& enteredKey
             // SLVL- beta path — no machine binding, no /activate POST.
             auto f = getLicenseFile();
             f.getParentDirectory().createDirectory();
-            if (! f.replaceWithText (enteredKey.trim()))
+            if (! f.replaceWithText (mkc::license::asymmetric::compactKey (enteredKey)))
             {
                 result.errorMessage = "Couldn't write license file.";
                 return true;
@@ -863,9 +863,14 @@ void LivestreamLevelerProcessor::startActivation (
     // or it would stick on.
     deactivationBusy.store (false, std::memory_order_relaxed);
 
+    // Strip internal whitespace and line breaks once so local validation,
+    // the /activate POST body, and the persisted license.key all see the
+    // exact same single-line key when a user pastes a wrapped email key.
+    const auto compactKey = mkc::license::asymmetric::compactKey (enteredKey);
+
     ActivationResult result;
     juce::String slug, nonce;
-    if (activateLocally (enteredKey, result, slug, nonce))
+    if (activateLocally (compactKey, result, slug, nonce))
     {
         // Local resolution (SLVL- success, or any hard failure). Commit
         // in-memory license state HERE — the editor completion is UI-only
@@ -884,7 +889,7 @@ void LivestreamLevelerProcessor::startActivation (
     deactivationEpoch.fetch_add (1, std::memory_order_relaxed);
 
     activationWorker = std::make_unique<ActivationWorker> (
-        *this, enteredKey.trim(), cachedMachineId, slug, nonce, epoch, std::move (completion));
+        *this, compactKey, cachedMachineId, slug, nonce, epoch, std::move (completion));
     activationWorker->startThread();
 }
 
@@ -950,7 +955,8 @@ void LivestreamLevelerProcessor::startDeactivation (
         return;
     }
 
-    const auto storedKey = getLicenseFile().loadFileAsString().trim();
+    const auto storedKey = mkc::license::asymmetric::compactKey (
+        getLicenseFile().loadFileAsString());
     if (storedKey.isEmpty() || ! storedKey.toUpperCase().startsWith ("MKCL-"))
     {
         result.errorMessage = "Only paid licenses can release a seat from the plugin.";
@@ -1266,6 +1272,15 @@ LivestreamLevelerProcessor::parseActivationResponse (int statusCode,
     const auto returnedWithinLimit = obj->getProperty ("withinLimit").isBool()
                                        ? (bool) obj->getProperty ("withinLimit")
                                        : true;
+
+    if (! returnedWithinLimit)
+    {
+        result.withinLimit  = false;
+        result.seatCount    = returnedSeatCount;
+        result.seatLimit    = returnedSeatLimit;
+        result.errorMessage = "Activation server response: Seat limit reached for this license key.";
+        return result;
+    }
 
     // Independently verify the token before trusting it — defense in
     // depth against a compromised/man-in-the-middle response. We're

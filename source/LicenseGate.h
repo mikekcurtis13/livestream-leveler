@@ -310,13 +310,18 @@ namespace mkc::license
             juce::String machineId;
         };
 
-        inline std::optional<ValidatedActivation> validateActivationToken (const juce::String& tokenText)
+        inline juce::String compactKey (const juce::String& keyText)
         {
             juce::String compact;
-            for (auto c : tokenText)
+            for (auto c : keyText)
                 if (c != ' ' && c != '\t' && c != '\r' && c != '\n')
                     compact += c;
-            const auto trimmed = compact.trim();
+            return compact;
+        }
+
+        inline std::optional<ValidatedActivation> validateActivationToken (const juce::String& tokenText)
+        {
+            const auto trimmed = compactKey (tokenText);
             if (! trimmed.toUpperCase().startsWith ("ACTV-")) return {};
 
             const auto rest = trimmed.substring (5);
@@ -346,12 +351,7 @@ namespace mkc::license
             // Tolerate whitespace inside the pasted key — the email may
             // wrap the base64 signature across lines. Strip all spaces
             // and newlines before parsing.
-            juce::String compact;
-            for (auto c : keyText)
-                if (c != ' ' && c != '\t' && c != '\r' && c != '\n')
-                    compact += c;
-
-            const auto trimmed = compact.trim();
+            const auto trimmed = compactKey (keyText);
 
             // Probe prefix case-insensitively; the rest of the key is
             // case-sensitive (slug uppercase A-Z0-9, base64 mixed-case).

@@ -852,6 +852,23 @@ namespace
             CHECK (r.errorMessage.contains ("verification"));
         }
 
+        // ok:true with withinLimit:false must fail closed even if ok was set.
+        {
+            const auto r = Proc::parseActivationResponse (200,
+                "{\"ok\":true,\"activationToken\":\"ACTV-TESTER-01-AABBCCDD-Zm9yZ2Vk\","
+                "\"seatCount\":3,\"seatLimit\":2,\"withinLimit\":false}",
+                slug, nonce, machine);
+            CHECK (! r.ok);
+            CHECK (! r.withinLimit);
+            CHECK (r.seatCount == 3);
+            CHECK (r.seatLimit == 2);
+            CHECK (r.errorMessage.containsIgnoreCase ("seat limit"));
+        }
+
+        // Wrapped pasted keys must compact internal spaces, tabs, CR, and LF.
+        CHECK (mkc::license::asymmetric::compactKey (" \tMKCL-TESTER-01-\r\nabcd \t\n ef==\r ")
+               == "MKCL-TESTER-01-abcdef==");
+
         // Seat-field sanitizer: finite numbers in [0, 10000] pass through,
         // everything else falls back.
         CHECK (Proc::sanitizeSeatField (juce::var (3),      -1) == 3);
