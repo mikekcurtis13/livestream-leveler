@@ -89,10 +89,19 @@ private:
     bool               showModeLocked { false };
     PresetBar          presetBar;
     juce::String       currentPresetName { "START HERE" };
-    // Full-state snapshot taken when a preset was selected; the 10 Hz
-    // timer compares captureFullState() against it to light the bar's
-    // modified flag.
-    juce::ValueTree    presetSnapshot;
+    // Cached parameter pointers + 14-value snapshot taken when a preset was
+    // selected; the 10 Hz timer compares current values against it without
+    // allocating a full ValueTree copy on every check.
+    static constexpr size_t kNumTrackedParams = 14;
+    std::array<const juce::RangedAudioParameter*, kNumTrackedParams> trackedParams {};
+    std::array<float, kNumTrackedParams> presetSnapshot {};
+    const juce::RangedAudioParameter* inTrimParam    { nullptr };
+    const juce::RangedAudioParameter* targetParam    { nullptr };
+    const juce::RangedAudioParameter* floorParam     { nullptr };
+    const juce::RangedAudioParameter* agcRangeParam  { nullptr };
+    const juce::RangedAudioParameter* voiceBiasParam { nullptr };
+    juce::AudioParameterChoice*       truePeakParam  { nullptr };
+    std::array<float, kNumTrackedParams> captureParamSnapshot() const noexcept;
     bool               presetModified { false };
     int                presetDirtyCount { 0 };
     void applyShowModeLock();

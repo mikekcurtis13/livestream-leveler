@@ -145,7 +145,8 @@ public:
             const float r = (nch > 1) ? sanitizeDetectorSample (io[1][n]) : l;
             fifoL[(size_t) fifoPos] = l;
             fifoR[(size_t) fifoPos] = r;
-            fifoPos = (fifoPos + 1) % fftSize;
+            if (++fifoPos >= fftSize)
+                fifoPos = 0;
             if (++hopCount >= fftSize / 2)
             {
                 hopCount = 0;
@@ -177,6 +178,13 @@ private:
             sumL2 += l * l;
             sumR2 += r * r;
             sumMid2 += m * m;
+        }
+        if (sumL2 + sumR2 <= 0.0)
+        {
+            runningPeak = std::max (1.0e-20f, runningPeak * peakDecayCoef);
+            if (heldFrames <= reprimeFrames)
+                ++heldFrames;
+            return;
         }
         const bool midCollapsed = sumMid2 < 0.05 * std::max (sumL2, sumR2);
         const bool useL = sumL2 >= sumR2;

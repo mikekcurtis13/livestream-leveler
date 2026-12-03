@@ -117,10 +117,23 @@ void OscBridge::timerCallback()
 {
     if (! senderConnected) return;
 
+    static const juce::OSCAddressPattern kPatAgcGr        (kAddrAgcGr);
+    static const juce::OSCAddressPattern kPatMeterLufs    (kAddrMeterLufs);
+    static const juce::OSCAddressPattern kPatMeterLimGr   (kAddrMeterLimGr);
+    static const juce::OSCAddressPattern kPatAlarmAgc     (kAddrAlarmAgc);
+    static const juce::OSCAddressPattern kPatLicenseState (kAddrLicenseState);
+    static const juce::OSCAddressPattern kPatKnobs[kNumKnobs] {
+        juce::OSCAddressPattern (kKnobs[0].address),
+        juce::OSCAddressPattern (kKnobs[1].address),
+        juce::OSCAddressPattern (kKnobs[2].address),
+        juce::OSCAddressPattern (kKnobs[3].address),
+        juce::OSCAddressPattern (kKnobs[4].address),
+    };
+
     // AGC gain reduction — continuous feedback. Sign convention matches
     // the editor's sparkline: positive dB = the AGC is cutting,
     // negative = boosting. JUCE OSC float = 32-bit IEEE 754.
-    (void) sender.send (juce::OSCAddressPattern (kAddrAgcGr),
+    (void) sender.send (kPatAgcGr,
                         (float) getAgcGrDb());
 
     // Meter feeds — continuous (not change-detected) because these
@@ -128,9 +141,9 @@ void OscBridge::timerCallback()
     // the touch-strip global meter on Companion; limiter GR feeds the
     // AGC alarm + a "limiter activity" indicator.
     const float limGrDb = (float) getLimGrFn();   // one read feeds both the meter feed and the alarm below
-    (void) sender.send (juce::OSCAddressPattern (kAddrMeterLufs),
+    (void) sender.send (kPatMeterLufs,
                         (float) getLufsSFn());
-    (void) sender.send (juce::OSCAddressPattern (kAddrMeterLimGr),
+    (void) sender.send (kPatMeterLimGr,
                         limGrDb);
 
     // AGC alarm — ring-buffer count of "limiter was hot" ticks over
@@ -152,7 +165,7 @@ void OscBridge::timerCallback()
 
     if (alarmEngaged != lastAlarmSent)
     {
-        (void) sender.send (juce::OSCAddressPattern (kAddrAlarmAgc),
+        (void) sender.send (kPatAlarmAgc,
                             (juce::int32) (alarmEngaged ? 1 : 0));
         lastAlarmSent = alarmEngaged;
     }
@@ -167,7 +180,7 @@ void OscBridge::timerCallback()
 
     if (state != lastLicenseState)
     {
-        (void) sender.send (juce::OSCAddressPattern (kAddrLicenseState), state);
+        (void) sender.send (kPatLicenseState, state);
         lastLicenseState = state;
     }
 
@@ -190,7 +203,7 @@ void OscBridge::timerCallback()
             const bool firstSend = std::isnan (lastKnobValues[i]);
             if (firstSend || std::abs (reported - lastKnobValues[i]) >= kKnobEpsilon)
             {
-                (void) sender.send (juce::OSCAddressPattern (kKnobs[i].address), reported);
+                (void) sender.send (kPatKnobs[i], reported);
                 lastKnobValues[i] = reported;
             }
         }
