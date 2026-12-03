@@ -55,8 +55,14 @@ public:
             sumSq -= buffer[(size_t) writeIdx];
             buffer[(size_t) writeIdx] = msSample;
             sumSq += msSample;
-            writeIdx = (writeIdx + 1) % windowSamples;
             if (samplesSeen < windowSamples) ++samplesSeen;
+            if (++writeIdx >= windowSamples)
+            {
+                writeIdx = 0;
+                sumSq = 0.0;
+                for (int k = 0; k < windowSamples; ++k)
+                    sumSq += (double) buffer[(size_t) k];
+            }
         }
 
         // Divide by what has actually been written, not the full window, so the
@@ -80,12 +86,19 @@ public:
         const int windowSamples = (int) buffer.size();
         for (int n = 0; n < numSamples; ++n)
         {
-            const float msSample = msSamples[n];
+            const float raw = msSamples[n];
+            const float msSample = (std::isfinite (raw) && raw >= 0.0f) ? raw : 0.0f;
             sumSq -= buffer[(size_t) writeIdx];
             buffer[(size_t) writeIdx] = msSample;
             sumSq += msSample;
-            writeIdx = (writeIdx + 1) % windowSamples;
             if (samplesSeen < windowSamples) ++samplesSeen;
+            if (++writeIdx >= windowSamples)
+            {
+                writeIdx = 0;
+                sumSq = 0.0;
+                for (int k = 0; k < windowSamples; ++k)
+                    sumSq += (double) buffer[(size_t) k];
+            }
         }
 
         const double mean = sumSq / (double) std::max (1, std::min (samplesSeen, windowSamples));
@@ -175,9 +188,14 @@ public:
             sumSq -= window[(size_t) writeIdx];
             window[(size_t) writeIdx] = msSample;
             sumSq += msSample;
-            writeIdx = (writeIdx + 1) % windowSamples;
-
             if (samplesSeen < windowSamples) ++samplesSeen;
+            if (++writeIdx >= windowSamples)
+            {
+                writeIdx = 0;
+                sumSq = 0.0;
+                for (int k = 0; k < windowSamples; ++k)
+                    sumSq += (double) window[(size_t) k];
+            }
 
             if (++hopCounter >= hopSamples)
             {
@@ -207,13 +225,19 @@ public:
         const int windowSamples = (int) window.size();
         for (int n = 0; n < numSamples; ++n)
         {
-            const float msSample = msSamples[n];
+            const float raw = msSamples[n];
+            const float msSample = (std::isfinite (raw) && raw >= 0.0f) ? raw : 0.0f;
             sumSq -= window[(size_t) writeIdx];
             window[(size_t) writeIdx] = msSample;
             sumSq += msSample;
-            writeIdx = (writeIdx + 1) % windowSamples;
-
             if (samplesSeen < windowSamples) ++samplesSeen;
+            if (++writeIdx >= windowSamples)
+            {
+                writeIdx = 0;
+                sumSq = 0.0;
+                for (int k = 0; k < windowSamples; ++k)
+                    sumSq += (double) window[(size_t) k];
+            }
 
             if (++hopCounter >= hopSamples)
             {
@@ -270,8 +294,10 @@ private:
 
     void pushBlock (double meanSq) noexcept
     {
+        if (! std::isfinite (meanSq) || meanSq <= 0.0)
+            return;
         const double lufs = -0.691 + 10.0 * std::log10 (std::max (meanSq, 1.0e-12));
-        if (lufs <= -70.0) return;   // absolute gate
+        if (! std::isfinite (lufs) || lufs <= -70.0) return;   // absolute gate
         const int bin = std::clamp ((int) ((lufs + 70.0) * 10.0), 0, kNumBins - 1);
         binCount[(size_t) bin] += 1.0;
         binPower[(size_t) bin] += meanSq;

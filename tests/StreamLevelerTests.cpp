@@ -1012,6 +1012,37 @@ namespace
             meter.process (ptrs, buffer.getNumSamples());
 
         CHECK_LT (meter.getIntegratedLufs(), -90.0f);
+
+        // processPreWeighted must reject NaN/Inf/negative mean-square samples
+        // without poisoning sumSq or the integrated histogram, and re-sum on
+        // ring wrap so multi-hour runs never drift.
+        {
+            mkc::dsp::LoudnessMeter mom;
+            mkc::dsp::IntegratedLoudnessMeter integ;
+            mom.prepare (kSampleRate, 2, 0.4);
+            integ.prepare (kSampleRate, 2);
+
+            std::vector<float> badBlock ((size_t) kBlockSize, 0.01f);
+            badBlock[0] = std::numeric_limits<float>::quiet_NaN();
+            badBlock[1] = std::numeric_limits<float>::infinity();
+            badBlock[2] = -std::numeric_limits<float>::infinity();
+            badBlock[3] = -5.0f;
+            mom.processPreWeighted (badBlock.data(), kBlockSize);
+            integ.processPreWeighted (badBlock.data(), kBlockSize);
+
+            std::vector<float> cleanBlock ((size_t) kBlockSize, 0.01f);
+            for (int b = 0; b < 80; ++b)
+            {
+                mom.processPreWeighted (cleanBlock.data(), kBlockSize);
+                integ.processPreWeighted (cleanBlock.data(), kBlockSize);
+            }
+
+            const float expectedLufs = (float) (-0.691 + 10.0 * std::log10 (0.01));
+            CHECK (std::isfinite (mom.getMomentaryLufs()));
+            CHECK (std::isfinite (integ.getIntegratedLufs()));
+            CHECK_LT (std::abs (mom.getMomentaryLufs() - expectedLufs), 0.05f);
+            CHECK_LT (std::abs (integ.getIntegratedLufs() - expectedLufs), 0.15f);
+        }
     }
 
     void testTruePeakLimiterCeiling()
