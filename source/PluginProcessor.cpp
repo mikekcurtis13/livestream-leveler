@@ -1273,15 +1273,6 @@ LivestreamLevelerProcessor::parseActivationResponse (int statusCode,
                                        ? (bool) obj->getProperty ("withinLimit")
                                        : true;
 
-    if (! returnedWithinLimit)
-    {
-        result.withinLimit  = false;
-        result.seatCount    = returnedSeatCount;
-        result.seatLimit    = returnedSeatLimit;
-        result.errorMessage = "Activation server response: Seat limit reached for this license key.";
-        return result;
-    }
-
     // Independently verify the token before trusting it — defense in
     // depth against a compromised/man-in-the-middle response. We're
     // running on Mike's customers' machines; if anything looks wrong
