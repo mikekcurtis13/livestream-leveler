@@ -1,6 +1,116 @@
+LIVESTREAM LEVELER — END-USER LICENSE AGREEMENT
+
+Copyright (c) 2026 Michael Curtis (Produced by mkc). All rights reserved.
+
+IMPORTANT — READ CAREFULLY: This End-User License Agreement ("Agreement") is a
+legal contract between you (either an individual or a single entity, "Licensee")
+and Michael Curtis / Produced by mkc ("Licensor") for the Livestream Leveler
+audio plugin, standalone application, and accompanying documentation
+(collectively, the "Software"). By installing, copying, activating, or using
+the Software, you agree to be bound by the terms of this Agreement.
+
+1. GRANT OF LICENSE
+   a. Paid License: Subject to purchase of a valid license key ("MKCL-" key)
+      and compliance with this Agreement, Licensor grants Licensee a
+      non-exclusive, non-transferable, non-sublicensable license to install,
+      activate, and use the Software on up to the number of computers ("seats")
+      permitted by the purchased license key.
+   b. Trial Evaluation: If you have not purchased a license key, you may
+      evaluate the Software free of charge for a single fourteen (14) calendar
+      day trial period per machine. After the trial expires, audio processing
+      reverts to clean passthrough until a valid license key is activated.
+
+2. ACTIVATION AND SEAT MANAGEMENT
+   The Software uses cryptographic license keys and per-machine activation
+   tokens to verify seat entitlements. A brief internet connection is required
+   to activate or deactivate a seat. You may transfer an active seat to a
+   replacement computer by deactivating the existing machine inside the
+   Software header before activating the new machine.
+
+3. RESTRICTIONS
+   You may not, and may not permit any third party to:
+   a. Sell, rent, lease, lend, sublicense, redistribute, or publicly host
+      copies of the Software or any license key or activation token;
+   b. Share a license key across unaffiliated organizations or beyond the
+      purchased seat limit;
+   c. Modify, circumvent, tamper with, or remove the licensing, activation, or
+      trial-expiration mechanisms of the Software;
+   d. Remove or alter any copyright, trademark, or attribution notices included
+      in the Software.
+
+4. OWNERSHIP
+   The Software is licensed, not sold. Licensor retains all right, title, and
+   interest in and to the Software, including all copyrights, trade secrets,
+   trademarks, and other intellectual property rights, subject only to the
+   third-party open-source components acknowledged in the Third-Party Notices
+   below.
+
+5. TERMINATION
+   This Agreement is effective until terminated. Your rights under this
+   Agreement terminate automatically without notice if you fail to comply with
+   any of its terms. Upon termination, you must cease all use of the Software
+   and destroy all copies in your possession.
+
+6. DISCLAIMER OF WARRANTIES
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING WITHOUT LIMITATION THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. THE ENTIRE RISK AS TO
+   THE QUALITY AND PERFORMANCE OF THE SOFTWARE IS WITH YOU.
+
+7. LIMITATION OF LIABILITY
+   IN NO EVENT SHALL LICENSOR OR ITS SUPPLIERS BE LIABLE FOR ANY SPECIAL,
+   INCIDENTAL, INDIRECT, OR CONSEQUENTIAL DAMAGES WHATSOEVER (INCLUDING,
+   WITHOUT LIMITATION, DAMAGES FOR LOSS OF BUSINESS PROFITS, STREAM OR EVENT
+   INTERRUPTION, LOSS OF INFORMATION, OR ANY OTHER PECUNIARY LOSS) ARISING OUT
+   OF THE USE OF OR INABILITY TO USE THE SOFTWARE, EVEN IF LICENSOR HAS BEEN
+   ADVISED OF THE POSSIBILITY OF SUCH DAMAGES. IN ALL CASES, LICENSOR'S TOTAL
+   CUMULATIVE LIABILITY SHALL NOT EXCEED THE AMOUNT ACTUALLY PAID BY LICENSEE
+   FOR THE SOFTWARE.
+
+8. CONTACT
+   Questions regarding licensing or support may be directed to:
+   michael@producedbymkc.com
+   https://producedbymkc.com
+
+===============================================================================
+THIRD-PARTY NOTICES
+===============================================================================
+
+1. Airwindows DSP Adaptations (MIT License)
+-------------------------------------------------------------------------------
+
+Portions of the DSP code in source/dsp/ are adapted from the Airwindows
+plugin collection by Chris Johnson, used under the MIT License:
+
+  Copyright (c) Airwindows
+  https://github.com/airwindows/airwindows
+  https://www.patreon.com/airwindows
+
+Specifically:
+
+  - dsp/VariComp.h
+      * A/B-flip envelope smoothing pair (alternating-update GR envelopes
+        whose average is the applied gain reduction) — adapted from
+        ButterComp2.
+      * Vari-mu RMS-release coefficient evolution
+          newMuSpd = muSpd - 1 + (drive * adjSpd) / muSpd
+        with bounds [adjSpd, 2*adjSpd] — adapted from Pressure6 /
+        PurestSquish.
+
+  - dsp/VariSaturator.h
+      * 4-tap half-sample interpolator with the (sqrt(2) - 1) coefficient,
+        cross-coupled ATA filter pair using the 0.915965594177219
+        attenuation constant, and the residue reconstruction
+        (current + half-step + previous-half) / 1.187 — adapted from
+        Density2's structural skeleton.
+      * Asymmetric sqrt-bend waveshaper of the form
+          x -= x * |x| * (1 +/- sqrt(|x|)) * 0.25
+        with sign-of-x selecting the bend direction — adapted from
+        Tube2's asymmetric stage.
+
 MIT License
 
-Copyright (c) 2026 Michael Curtis
+Copyright (c) Chris Johnson / Airwindows
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -20,13 +130,106 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
----
 
-Portions of the DSP code in source/dsp/ are adapted from the Airwindows
-plugin collection by Chris Johnson, used under the MIT License:
+2. Embedded Fonts (SIL Open Font License 1.1)
+-------------------------------------------------------------------------------
 
-  Copyright (c) Airwindows
-  https://github.com/airwindows/airwindows
+This software embeds the following fonts under the SIL Open Font License,
+Version 1.1:
 
-Specifically:
-  - dsp/ButterCompLoop.h adapts the algorithm from ButterComp2
+  - DM Sans (DMSansRegular.ttf, DMSansMedium.ttf, DMSansBold.ttf)
+    Copyright 2014-2017 Indian Type Foundry (info@indiantypefoundry.com)
+    with Reserved Font Name 'Poppins'. Copyright 2019 Google LLC.
+
+  - DM Mono (DMMonoRegular.ttf, DMMonoMedium.ttf)
+    Copyright 2020 The DM Mono Project Authors
+    (https://www.github.com/googlefonts/dm-mono)
+
+  - Cormorant Garamond (CormorantGaramond.ttf)
+    Copyright 2015 The Cormorant Project Authors
+    (github.com/CatharsisFonts/Cormorant)
+
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font creation
+efforts of academic and linguistic communities, and to provide a free and
+open framework in which fonts may be shared and improved in partnership
+with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded,
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply
+to any document created using the fonts or their derivatives.
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting,
+or substituting -- in part or in whole -- any of the components of the
+Original Version, by changing formats or by porting the Font Software to a
+new environment.
+
+"Author" refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,
+in Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the corresponding
+Copyright Holder. This restriction only applies to the primary font name as
+presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to promote, endorse or advertise any
+Modified Version, except to acknowledge the contribution(s) of the
+Copyright Holder(s) and the Author(s) or with their explicit written
+permission.
+
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created
+using the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
