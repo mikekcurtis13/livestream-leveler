@@ -66,7 +66,7 @@ jobs:
         run: cmake --build build --config Release --target StreamLeveler_Standalone --parallel
 
       - name: Build tests
-        run: cmake --build build --config Release --target StreamLevelerTests --parallel
+        run: cmake --build build --config Release --target StreamLevelerTests StreamLevelerHostParity --parallel
 
       - name: Run tests
         run: ctest --test-dir build -C Release --output-on-failure
@@ -75,7 +75,8 @@ jobs:
       # (open/close cycles, parameter sweeps, state round-trips) — the
       # unit tests run the processor headless. Pinned version so a
       # pluginval release can't change what "passing" means under us.
-      # Strictness 5 matches the local pre-release check.
+      # Strictness 10 enables background thread-safety state restoration
+      # and parameter fuzzing (matching live-host snapshot recalls).
       #
       # Gate on pluginval's printed result, not its exit code: the
       # Windows GUI-subsystem pluginval.exe returns exit 1 even on a
@@ -89,9 +90,18 @@ jobs:
           Invoke-WebRequest -Uri "https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_Windows.zip" -OutFile pluginval.zip
           Expand-Archive pluginval.zip -DestinationPath pluginval
           $vst3 = "build/StreamLeveler_artefacts/Release/VST3/Livestream Leveler.vst3"
-          & "pluginval/pluginval.exe" --strictness-level 5 --timeout-ms 120000 --validate $vst3 2>&1 | Tee-Object -FilePath pluginval.log
+          & "pluginval/pluginval.exe" --strictness-level 10 --timeout-ms 120000 --validate $vst3 2>&1 | Tee-Object -FilePath pluginval.log
           $log = Get-Content -Raw pluginval.log
           if (($log -notmatch "SUCCESS") -or ($log -match "FAILED")) { throw "pluginval reported failures" }
+
+      - name: Verify hosted VST3 parity
+        shell: pwsh
+        run: |
+          $vst3 = (Resolve-Path "build/StreamLeveler_artefacts/Release/VST3/Livestream Leveler.vst3").Path
+          $exe = Get-ChildItem -Path build/StreamLevelerHostParity_artefacts -Recurse -File -Filter "*.exe" | Select-Object -First 1
+          if (-not $exe) { throw "StreamLevelerHostParity executable not found" }
+          & $exe.FullName --vst3 $vst3
+          if ($LASTEXITCODE -ne 0) { throw "StreamLevelerHostParity failed" }
 
       - name: Stage VST3 bundle
         shell: pwsh
