@@ -36,6 +36,12 @@ cmake --build build --target StreamLevelerTests
 ctest --test-dir build --output-on-failure
 ```
 
+Full macOS live-stability & hosted VST3/AU parity suite (`ctest` + `auval` + `pluginval` strictness 10 + hosted VST3/AU sample parity + Standalone launch + Big Five host check):
+
+```bash
+./scripts/test-live-hosts-mac.sh
+```
+
 Optional golden-audio regression tests accept WAV paths via CMake cache variables (see `CMakeLists.txt`).
 
 ## Layout
@@ -63,3 +69,4 @@ Tagged pushes (`v*`) trigger CI in `.github/workflows/` — Windows runs tests o
 | `StreamLevelerInitKeys` | RSA keypair generator for activation server |
 | `StreamLevelerRender` | Offline WAV renderer through the full chain |
 | `StreamLevelerBench` | Manual DSP cost benchmark |
+| `StreamLevelerHostParity` | Hosted VST3/AU parity, GUI lifecycle, and state verifier |
