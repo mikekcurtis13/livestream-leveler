@@ -1,0 +1,9 @@
+build
+dist
+analysis
+notes
+wiki
+docs
+.git
+**/node_modules
+**/.DS_Store

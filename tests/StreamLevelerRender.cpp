@@ -9,6 +9,7 @@
 #include <iostream>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace
 {
@@ -39,7 +40,7 @@ namespace
 
     bool hasArg (int argc, char* argv[], const char* name)
     {
-        for (int i = 3; i + 1 < argc; ++i)
+        for (int i = 3; i < argc; ++i)
             if (std::string (argv[i]) == name)
                 return true;
 
@@ -87,7 +88,156 @@ namespace
                   << " [--target -14] [--in-trim 0] [--range 10] [--pull 8]"
                   << " [--speed 5] [--voice-bias 5] [--true-peak -1]"
                   << " [--vari-comp 5] [--vari-sat 3]"
-                  << " [--floor -40] [--max-boost 20]\n";
+                  << " [--floor -40] [--max-boost 20]"
+                  << " [--auto-learn] [--progress]\n";
+    }
+
+    // Takes argc/argv rather than a parsed struct so each pass reads the
+    // same flags the same way. inTrim is passed separately: auto-learn
+    // measures at the starting trim, then renders at the learned one.
+    void configureProcessor (LivestreamLevelerProcessor& processor,
+                             double sampleRate,
+                             float inTrim,
+                             int argc,
+                             char* argv[])
+    {
+        processor.setRateAndBufferSizeDetails (sampleRate, kBlockSize);
+        processor.prepareToPlay (sampleRate, kBlockSize);
+
+        setProcessorParameter (processor, "inTrim", inTrim);
+        setProcessorParameter (processor, "target", parseFloatArg (argc, argv, "--target", -14.0f));
+        setProcessorParameter (processor, "agcRange", parseFloatArg (argc, argv, "--range", 10.0f));
+        setProcessorParameter (processor, "pull", parseFloatArg (argc, argv, "--pull", 8.0f));
+        setProcessorParameter (processor, "speed", parseFloatArg (argc, argv, "--speed", 5.0f));
+        setProcessorParameter (processor, "voiceBias",
+                               parseFloatArg (argc, argv, "--voice-bias",
+                                              parseFloatArg (argc, argv, "--dialog-bias", 5.0f)));
+        setProcessorParameter (processor, "truePeak",
+                               (float) mkc::TruePeakCeilings::indexFromDb (
+                                   parseFloatArg (argc, argv, "--true-peak", -1.0f)));
+        setProcessorParameter (processor, "variComp", parseFloatArg (argc, argv, "--vari-comp", 5.0f));
+        setProcessorParameter (processor, "variSat", parseFloatArg (argc, argv, "--vari-sat", 3.0f));
+        setProcessorParameter (processor, "floor", parseFloatArg (argc, argv, "--floor", -40.0f));
+        setProcessorParameter (processor, "bypass", 0.0f);
+        if (hasArg (argc, argv, "--max-boost"))
+            processor.setOfflineMaxBoostDb (parseFloatArg (argc, argv, "--max-boost", 20.0f));
+    }
+
+    // Runs the whole file through the processor. `onBlock` sees each
+    // processed block and the processor state after it; return false to
+    // abort. Progress prints as "progress <label> <0..1>" lines on stdout
+    // so a wrapping service can parse them.
+    template <typename OnBlock>
+    bool runPass (juce::AudioFormatReader& reader,
+                  LivestreamLevelerProcessor& processor,
+                  const char* progressLabel,
+                  OnBlock&& onBlock)
+    {
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        juce::MidiBuffer midi;
+        int lastPct = -1;
+
+        for (juce::int64 pos = 0; pos < reader.lengthInSamples; pos += kBlockSize)
+        {
+            const int todo = (int) std::min<juce::int64> (kBlockSize, reader.lengthInSamples - pos);
+            buffer.clear();
+            reader.read (&buffer, 0, todo, pos, true, true);
+            if (reader.numChannels == 1)
+                buffer.copyFrom (1, 0, buffer, 0, 0, todo);
+
+            juce::AudioBuffer<float> block (buffer.getArrayOfWritePointers(), 2, todo);
+            processor.processBlock (block, midi);
+            if (! onBlock (block))
+                return false;
+
+            if (progressLabel != nullptr)
+            {
+                const int pct = (int) (100 * (pos + todo) / reader.lengthInSamples);
+                if (pct != lastPct)
+                {
+                    std::cout << "progress " << progressLabel << ' '
+                              << (double) pct / 100.0 << std::endl;
+                    lastPct = pct;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    // Offline stand-in for the editor's Learn button. Learn averages the
+    // pre-AGC input short-term LUFS and (target − bias asymptote) over the
+    // window the operator plays it, in the dB domain, and moves trim by
+    // the difference. Here there is no operator pointing it at the
+    // sermon, so the window is "everywhere the detector is confident it's
+    // hearing dialogue": blocks whose bias asymptote is at least 60 % of
+    // the file's 95th-percentile asymptote. A file with no real dialogue
+    // (p95 under 0.5 dB, or under 2 s of dialogue blocks) calibrates
+    // against every above-floor block instead — Learn on music.
+    struct LearnSample
+    {
+        float inputLufs;
+        float biasAsymptoteDb;
+    };
+
+    struct LearnResult
+    {
+        bool valid = false;
+        bool dialogue = false;
+        float trimDb = 0.0f;
+        double windowSeconds = 0.0;
+    };
+
+    LearnResult computeLearn (const std::vector<LearnSample>& samples,
+                              float startTrim,
+                              float targetLufs,
+                              double secondsPerBlock)
+    {
+        LearnResult result;
+        constexpr double kMinWindowSeconds = 2.0;   // same floor as the editor's Learn
+        const auto minBlocks = (size_t) std::ceil (kMinWindowSeconds / secondsPerBlock);
+        if (samples.size() < minBlocks)
+            return result;
+
+        std::vector<float> asymptotes;
+        asymptotes.reserve (samples.size());
+        for (const auto& s : samples)
+            asymptotes.push_back (s.biasAsymptoteDb);
+        const auto p95Index = (size_t) (0.95 * (double) (asymptotes.size() - 1));
+        std::nth_element (asymptotes.begin(), asymptotes.begin() + (std::ptrdiff_t) p95Index, asymptotes.end());
+        const float p95 = asymptotes[p95Index];
+
+        auto average = [&] (float minAsymptote, double& inSum, double& wantSum) -> size_t
+        {
+            size_t n = 0;
+            inSum = wantSum = 0.0;
+            for (const auto& s : samples)
+            {
+                if (s.biasAsymptoteDb < minAsymptote)
+                    continue;
+                inSum   += (double) s.inputLufs;
+                wantSum += (double) (targetLufs - s.biasAsymptoteDb);
+                ++n;
+            }
+            return n;
+        };
+
+        double inSum = 0.0, wantSum = 0.0;
+        size_t n = 0;
+        if (p95 >= 0.5f)
+        {
+            n = average (0.6f * p95, inSum, wantSum);
+            result.dialogue = n >= minBlocks;
+        }
+        if (! result.dialogue)
+            n = average (-1.0e9f, inSum, wantSum);
+
+        const double measuredIn = inSum / (double) n;
+        const double wantedIn   = wantSum / (double) n;
+        result.trimDb = juce::jlimit (-24.0f, 24.0f, startTrim + (float) (wantedIn - measuredIn));
+        result.windowSeconds = (double) n * secondsPerBlock;
+        result.valid = true;
+        return result;
     }
 }
 
@@ -135,49 +285,56 @@ int main (int argc, char* argv[])
     }
     stream.release();
 
+    const bool showProgress = hasArg (argc, argv, "--progress");
+    float inTrim = parseFloatArg (argc, argv, "--in-trim", 0.0f);
+
+    if (hasArg (argc, argv, "--auto-learn"))
+    {
+        const float targetLufs = parseFloatArg (argc, argv, "--target", -14.0f);
+        std::vector<LearnSample> samples;
+        samples.reserve ((size_t) (reader->lengthInSamples / kBlockSize + 1));
+
+        LivestreamLevelerProcessor learner;
+        configureProcessor (learner, reader->sampleRate, inTrim, argc, argv);
+        runPass (*reader, learner, showProgress ? "learn" : nullptr,
+                 [&] (const juce::AudioBuffer<float>&)
+                 {
+                     const float li = learner.getInputShortTermLufs();
+                     if (li > -70.0f)   // the integrated meter's absolute gate, as Learn uses
+                         samples.push_back ({ li, learner.getDialogBiasAsymptoteDb() });
+                     return true;
+                 });
+        learner.releaseResources();
+
+        const auto learn = computeLearn (samples, inTrim, targetLufs,
+                                         (double) kBlockSize / reader->sampleRate);
+        if (learn.valid)
+        {
+            std::cout << "autoLearn trimDb=" << learn.trimDb
+                      << " window=" << (learn.dialogue ? "dialogue" : "program")
+                      << " windowSeconds=" << learn.windowSeconds << '\n';
+            inTrim = learn.trimDb;
+        }
+        else
+        {
+            std::cout << "autoLearn skipped: under 2 s of signal above -70 LUFS\n";
+        }
+    }
+
     LivestreamLevelerProcessor processor;
-    processor.setRateAndBufferSizeDetails (reader->sampleRate, kBlockSize);
-    processor.prepareToPlay (reader->sampleRate, kBlockSize);
-
-    setProcessorParameter (processor, "inTrim", parseFloatArg (argc, argv, "--in-trim", 0.0f));
-    setProcessorParameter (processor, "target", parseFloatArg (argc, argv, "--target", -14.0f));
-    setProcessorParameter (processor, "agcRange", parseFloatArg (argc, argv, "--range", 10.0f));
-    setProcessorParameter (processor, "pull", parseFloatArg (argc, argv, "--pull", 8.0f));
-    setProcessorParameter (processor, "speed", parseFloatArg (argc, argv, "--speed", 5.0f));
-    setProcessorParameter (processor, "voiceBias",
-                           parseFloatArg (argc, argv, "--voice-bias",
-                                          parseFloatArg (argc, argv, "--dialog-bias", 5.0f)));
-    setProcessorParameter (processor, "truePeak",
-                           (float) mkc::TruePeakCeilings::indexFromDb (
-                               parseFloatArg (argc, argv, "--true-peak", -1.0f)));
-    setProcessorParameter (processor, "variComp", parseFloatArg (argc, argv, "--vari-comp", 5.0f));
-    setProcessorParameter (processor, "variSat", parseFloatArg (argc, argv, "--vari-sat", 3.0f));
-    setProcessorParameter (processor, "floor", parseFloatArg (argc, argv, "--floor", -40.0f));
-    setProcessorParameter (processor, "bypass", 0.0f);
-    if (hasArg (argc, argv, "--max-boost"))
-        processor.setOfflineMaxBoostDb (parseFloatArg (argc, argv, "--max-boost", 20.0f));
-
-    juce::AudioBuffer<float> buffer (2, kBlockSize);
-    juce::MidiBuffer midi;
+    configureProcessor (processor, reader->sampleRate, inTrim, argc, argv);
     RenderStats stats;
 
-    for (juce::int64 pos = 0; pos < reader->lengthInSamples; pos += kBlockSize)
+    const bool wrote = runPass (*reader, processor, showProgress ? "render" : nullptr,
+                                [&] (const juce::AudioBuffer<float>& block)
+                                {
+                                    updateStats (stats, block, processor);
+                                    return writer->writeFromAudioSampleBuffer (block, 0, block.getNumSamples());
+                                });
+    if (! wrote)
     {
-        const int todo = (int) std::min<juce::int64> (kBlockSize, reader->lengthInSamples - pos);
-        buffer.clear();
-        reader->read (&buffer, 0, todo, pos, true, true);
-        if (reader->numChannels == 1)
-            buffer.copyFrom (1, 0, buffer, 0, 0, todo);
-
-        juce::AudioBuffer<float> block (buffer.getArrayOfWritePointers(), 2, todo);
-        processor.processBlock (block, midi);
-        updateStats (stats, block, processor);
-
-        if (! writer->writeFromAudioSampleBuffer (block, 0, todo))
-        {
-            std::cerr << "Failed while writing output audio.\n";
-            return 1;
-        }
+        std::cerr << "Failed while writing output audio.\n";
+        return 1;
     }
 
     writer.reset();
