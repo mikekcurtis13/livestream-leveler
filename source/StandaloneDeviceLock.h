@@ -1,7 +1,9 @@
 #pragma once
 
 #include <juce_audio_devices/juce_audio_devices.h>
-#include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
+#if ! STREAM_LEVELER_PROCESSOR_TEST
+ #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
+#endif
 
 #include "StandaloneAudioSettings.h"
 
@@ -53,6 +55,7 @@
 class StandaloneDeviceLock final : private juce::ChangeListener
 {
 public:
+#if ! STREAM_LEVELER_PROCESSOR_TEST
     explicit StandaloneDeviceLock (juce::StandalonePluginHolder& holder)
         : deviceManager (holder.deviceManager)
     {
@@ -77,6 +80,7 @@ public:
         log ("PIN", pinned);
         deviceManager.addChangeListener (this);
     }
+#endif
 
     ~StandaloneDeviceLock() override
     {
@@ -90,9 +94,76 @@ public:
         return deviceRemoved.load (std::memory_order_relaxed);
     }
 
-private:
     using Setup = juce::AudioDeviceManager::AudioDeviceSetup;
 
+    enum class Action { Adopt, Hold, Restore, Removed };
+
+    // Pure decision step for the lock state machine. Exposed so unit tests
+    // can drive every transition (pin, channel collapse, hog-mode retry
+    // exhaustion, device removal, device return, operator intent, wildcard
+    // System Default) deterministically without hardware audio devices.
+    struct State
+    {
+        Setup        pinned;
+        juce::String lastList;
+        int          restoreAttempts { 0 };
+        bool         selfInitiated   { false };
+        bool         removed         { false };
+    };
+
+    static Action evaluateChange (State& state,
+                                  const Setup& liveSetup,
+                                  bool haveLiveDevice,
+                                  const juce::StringArray& availableInputs,
+                                  const juce::StringArray& availableOutputs,
+                                  bool operatorIntentConsumed,
+                                  Setup& restoreTargetOut)
+    {
+        const bool wasSelfInitiated = std::exchange (state.selfInitiated, false);
+
+        const auto listNow     = makeListKey (availableInputs, availableOutputs);
+        const bool listChanged = (listNow != state.lastList);
+        state.lastList = listNow;
+
+        if (operatorIntentConsumed)
+        {
+            state.pinned          = liveSetup;
+            state.removed         = false;
+            state.restoreAttempts = 0;
+            return Action::Adopt;
+        }
+
+        if (haveLiveDevice && sameDevice (state.pinned, liveSetup) && sameChannels (state.pinned, liveSetup))
+        {
+            state.pinned.sampleRate = liveSetup.sampleRate;
+            state.pinned.bufferSize = liveSetup.bufferSize;
+            state.removed           = false;
+            state.restoreAttempts   = 0;
+            return Action::Hold;
+        }
+
+        if (! wasSelfInitiated || listChanged)
+            state.restoreAttempts = 0;
+
+        if (isPinDeviceAvailable (state.pinned, availableInputs, availableOutputs)
+            && state.restoreAttempts < kMaxRestoreAttempts)
+        {
+            ++state.restoreAttempts;
+            restoreTargetOut = state.pinned;
+            restoreTargetOut.useDefaultInputChannels  = false;
+            restoreTargetOut.useDefaultOutputChannels = false;
+            restoreTargetOut.sampleRate = liveSetup.sampleRate;
+            restoreTargetOut.bufferSize = liveSetup.bufferSize;
+            state.selfInitiated = true;
+            return Action::Restore;
+        }
+
+        state.selfInitiated = true;
+        state.removed       = true;
+        return Action::Removed;
+    }
+
+private:
     // A device present in the list but not openable (hog/exclusive mode, a
     // driver mid-init) must not spin the message thread in restore-fail-restore.
     // Bound the re-acquire attempts per external event; exhausting them holds
@@ -102,64 +173,45 @@ private:
 
     void changeListenerCallback (juce::ChangeBroadcaster*) override
     {
-        // selfInitiated survives the async change notification our own
-        // setAudioDeviceSetup / closeAudioDevice triggers — the stock scoped-bool
-        // guard was reset before that async callback ran and never fired.
-        const bool wasSelfInitiated = std::exchange (selfInitiated, false);
-
         auto* type = deviceManager.getCurrentDeviceTypeObject();
         const auto ins  = type != nullptr ? type->getDeviceNames (true)  : juce::StringArray();
         const auto outs = type != nullptr ? type->getDeviceNames (false) : juce::StringArray();
 
-        const auto listNow     = makeListKey (ins, outs);
-        const bool listChanged = (listNow != lastList);
-        lastList = listNow;
-
         const auto setup   = deviceManager.getAudioDeviceSetup();
         const bool haveDev = deviceManager.getCurrentAudioDevice() != nullptr;
 
-        // Deliberate change: the settings panel raised OperatorDeviceIntent
-        // immediately before this device, channel, rate, or buffer change.
-        // Whatever the operator selected becomes the new pin.
-        if (mkc::OperatorDeviceIntent::consume())
-        {
-            adoptPin (setup);
-            clearRemoved();
-            restoreAttempts = 0;
-            log ("ADOPT", setup);
-            return;
-        }
+        State s { pinned, lastList, restoreAttempts, selfInitiated,
+                  deviceRemoved.load (std::memory_order_relaxed) };
+        Setup restoreTarget;
+        const auto action = evaluateChange (s, setup, haveDev, ins, outs,
+                                            mkc::OperatorDeviceIntent::consume(),
+                                            restoreTarget);
+        pinned          = s.pinned;
+        lastList        = s.lastList;
+        restoreAttempts = s.restoreAttempts;
+        selfInitiated   = s.selfInitiated;
 
-        // Fully on the pinned selection. An empty pinned name follows the OS
-        // default for that side and matches anything (System Default follows the
-        // system menu). Track the device's current rate / buffer so a later
-        // legitimate reconfigure isn't read as a drift.
-        if (haveDev && sameDevice (setup) && sameChannels (setup))
+        switch (action)
         {
-            pinned.sampleRate = setup.sampleRate;
-            pinned.bufferSize = setup.bufferSize;
-            clearRemoved();
-            restoreAttempts = 0;
-            log ("HOLD", setup);
-            return;
-        }
+            case Action::Adopt:
+                clearRemoved();
+                log ("ADOPT", setup);
+                return;
 
-        // Involuntary drift. A fresh external event (a real device list change,
-        // or a setup change we did not cause) resets the retry budget so a
-        // genuine device return always gets a clean re-acquire.
-        if (! wasSelfInitiated || listChanged)
-            restoreAttempts = 0;
+            case Action::Hold:
+                clearRemoved();
+                log ("HOLD", setup);
+                return;
 
-        if (isPinDeviceAvailable (ins, outs) && restoreAttempts < kMaxRestoreAttempts)
-        {
-            ++restoreAttempts;
-            log ("RESTORE", setup);
-            restorePin (setup);      // re-acquire pinned device + channels
-        }
-        else
-        {
-            log ("REMOVED", setup);
-            goRemoved();             // hold silent; editor paints red
+            case Action::Restore:
+                log ("RESTORE", setup);
+                applyRestoreTarget (restoreTarget);
+                return;
+
+            case Action::Removed:
+                log ("REMOVED", setup);
+                goRemoved();
+                return;
         }
     }
 
@@ -172,7 +224,7 @@ private:
         const auto ins  = type != nullptr ? type->getDeviceNames (true)  : juce::StringArray();
         const auto outs = type != nullptr ? type->getDeviceNames (false) : juce::StringArray();
 
-        if (isPinDeviceAvailable (ins, outs))
+        if (isPinDeviceAvailable (pinned, ins, outs))
         {
             log ("RESTORE", live);
             restorePin (live);
@@ -198,49 +250,51 @@ private:
         return ins.joinIntoString ("\n") + "\x1f" + outs.joinIntoString ("\n");
     }
 
-    bool isPinDeviceAvailable (const juce::StringArray& ins, const juce::StringArray& outs) const
+    static bool isPinDeviceAvailable (const Setup& pin,
+                                      const juce::StringArray& ins,
+                                      const juce::StringArray& outs)
     {
         // An empty name means "system default" for that side — the operator asked
         // to follow the default, so it is always considered available.
-        const bool inOk  = pinned.inputDeviceName .isEmpty() || ins .contains (pinned.inputDeviceName);
-        const bool outOk = pinned.outputDeviceName.isEmpty() || outs.contains (pinned.outputDeviceName);
+        const bool inOk  = pin.inputDeviceName .isEmpty() || ins .contains (pin.inputDeviceName);
+        const bool outOk = pin.outputDeviceName.isEmpty() || outs.contains (pin.outputDeviceName);
         return inOk && outOk;
     }
 
-    bool sameDevice (const Setup& s) const
+    static bool sameDevice (const Setup& pin, const Setup& s)
     {
         // Empty pinned name = "follow default" for that side → matches whatever
         // the current default is, so an OS default change reads as HOLD.
-        const bool inOk  = pinned.inputDeviceName .isEmpty() || s.inputDeviceName  == pinned.inputDeviceName;
-        const bool outOk = pinned.outputDeviceName.isEmpty() || s.outputDeviceName == pinned.outputDeviceName;
+        const bool inOk  = pin.inputDeviceName .isEmpty() || s.inputDeviceName  == pin.inputDeviceName;
+        const bool outOk = pin.outputDeviceName.isEmpty() || s.outputDeviceName == pin.outputDeviceName;
         return inOk && outOk;
     }
 
-    bool sameChannels (const Setup& s) const
+    bool sameDevice (const Setup& s) const { return sameDevice (pinned, s); }
+
+    static bool sameChannels (const Setup& pin, const Setup& s)
     {
         // Compare the active channel masks, not the useDefault flags — after a
         // device restart updateCurrentSetup() rewrites the masks from the
         // hardware, so the masks are the truth about what is patched. A
         // follow-default side ignores channels (it rides whatever the default is).
-        const bool inOk  = pinned.inputDeviceName .isEmpty() || s.inputChannels  == pinned.inputChannels;
-        const bool outOk = pinned.outputDeviceName.isEmpty() || s.outputChannels == pinned.outputChannels;
+        const bool inOk  = pin.inputDeviceName .isEmpty() || s.inputChannels  == pin.inputChannels;
+        const bool outOk = pin.outputDeviceName.isEmpty() || s.outputChannels == pin.outputChannels;
         return inOk && outOk;
     }
 
     void restorePin (const Setup& current)
     {
-        // Re-apply the pinned device + channel masks, riding the device's current
-        // sample rate / buffer so we re-acquire the right channels without
-        // fighting a legitimate rate change. Forcing useDefault* false makes
-        // setAudioDeviceSetup honour the explicit masks instead of collapsing
-        // back to the device's default pair. Success is judged on the next
-        // callback (are we on-pin?); a failure there falls through to "removed".
         Setup target = pinned;
         target.useDefaultInputChannels  = false;
         target.useDefaultOutputChannels = false;
         target.sampleRate = current.sampleRate;
         target.bufferSize = current.bufferSize;
+        applyRestoreTarget (target);
+    }
 
+    void applyRestoreTarget (const Setup& target)
+    {
         selfInitiated = true;
         const auto error = deviceManager.setAudioDeviceSetup (target, true);
         if (error.isNotEmpty())

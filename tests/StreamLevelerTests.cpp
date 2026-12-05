@@ -3,6 +3,7 @@
 #include "LicenseGate.h"
 #include "OscBridge.h"
 #include "PluginProcessor.h"
+#include "StandaloneDeviceLock.h"
 #include "TrialConfig.h"
 #include "TruePeakCeilings.h"
 #include "dsp/AgcLoop.h"
@@ -18,13 +19,80 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <cstdint>
 #include <cmath>
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <new>
 #include <string>
+#include <thread>
+#include <vector>
+
+namespace
+{
+    thread_local bool gTrapRealtimeAllocations = false;
+    std::atomic<std::size_t> gRealtimeAllocationCount { 0 };
+
+    struct ScopedRealtimeAllocationTrap
+    {
+        ScopedRealtimeAllocationTrap() noexcept
+        {
+            gRealtimeAllocationCount.store (0, std::memory_order_relaxed);
+            gTrapRealtimeAllocations = true;
+        }
+
+        ~ScopedRealtimeAllocationTrap() noexcept
+        {
+            gTrapRealtimeAllocations = false;
+        }
+    };
+}
+
+void* operator new (std::size_t size)
+{
+    if (gTrapRealtimeAllocations)
+        gRealtimeAllocationCount.fetch_add (1, std::memory_order_relaxed);
+
+    if (void* ptr = std::malloc (size == 0 ? 1 : size))
+        return ptr;
+
+    throw std::bad_alloc();
+}
+
+void operator delete (void* ptr) noexcept
+{
+    std::free (ptr);
+}
+
+void operator delete (void* ptr, std::size_t) noexcept
+{
+    std::free (ptr);
+}
+
+void* operator new[] (std::size_t size)
+{
+    if (gTrapRealtimeAllocations)
+        gRealtimeAllocationCount.fetch_add (1, std::memory_order_relaxed);
+
+    if (void* ptr = std::malloc (size == 0 ? 1 : size))
+        return ptr;
+
+    throw std::bad_alloc();
+}
+
+void operator delete[] (void* ptr) noexcept
+{
+    std::free (ptr);
+}
+
+void operator delete[] (void* ptr, std::size_t) noexcept
+{
+    std::free (ptr);
+}
 
 namespace
 {
@@ -6657,6 +6725,364 @@ namespace
         CHECK_LT (inPhase, 0.10f);
         CHECK_LT (antiPhase, 0.10f);
     }
+
+    void testRealtimeProcessBlockZeroAllocations()
+    {
+        // Sanity-check the trap itself first so a linker/visibility quirk can
+        // never let this test pass vacuously.
+        {
+            ScopedRealtimeAllocationTrap trap;
+            auto probe = std::make_unique<int> (42);
+            (void) probe;
+            CHECK_GT ((double) gRealtimeAllocationCount.load (std::memory_order_relaxed), 0.0);
+        }
+
+        LivestreamLevelerProcessor processor;
+        processor.setLicensedForTest (true);
+        processor.setRateAndBufferSizeDetails (kSampleRate, 256);
+        processor.prepareToPlay (kSampleRate, 256);
+
+        juce::MidiBuffer midi;
+        juce::AudioBuffer<float> buf64  (2, 64);
+        juce::AudioBuffer<float> buf256 (2, 256);
+        juce::AudioBuffer<float> buf512 (2, 512);   // oversized vs prepare(256) → chunked path
+        double phase = 0.0;
+
+        fillSpeechLike (buf64,  phase, dbToGain (-18.0f));
+        fillSpeechLike (buf256, phase, dbToGain (-16.0f));
+        fillSine       (buf512, phase, 997.0, 0.7f);
+
+        auto* pInTrim    = processor.findParameter ("inTrim");
+        auto* pTarget    = processor.findParameter ("target");
+        auto* pVoiceBias = processor.findParameter ("voiceBias");
+        auto* pSpeed     = processor.findParameter ("speed");
+        auto* pBypass    = processor.findParameter ("bypass");
+        CHECK (pInTrim != nullptr && pTarget != nullptr && pVoiceBias != nullptr
+               && pSpeed != nullptr && pBypass != nullptr);
+
+        {
+            ScopedRealtimeAllocationTrap trap;
+
+            for (int step = 0; step < 64; ++step)
+            {
+                // Sweep parameters on the audio thread as an automation lane would.
+                if (pInTrim != nullptr)
+                    pInTrim->setValue (0.25f + 0.5f * ((step & 1) ? 1.0f : 0.0f));
+                if (pTarget != nullptr)
+                    pTarget->setValue (0.3f + 0.4f * ((step & 2) ? 1.0f : 0.0f));
+                if (pVoiceBias != nullptr)
+                    pVoiceBias->setValue ((step & 4) ? 0.8f : 0.1f);
+                if (pSpeed != nullptr)
+                    pSpeed->setValue (0.1f * (float) (step % 10));
+                if (pBypass != nullptr)
+                    pBypass->setValue ((step % 8 == 7) ? 1.0f : 0.0f);
+
+                if (step == 32)
+                    processor.resetIntegratedLoudness();
+
+                if (step == 40)
+                {
+                    // Simulate mid-stream trial expiry → passthrough crossfade → re-activation.
+                    processor.setLicensedForTest (false);
+                    processor.forceDemoExpiredForTest();
+                }
+                if (step == 48)
+                    processor.setLicensedForTest (true);
+
+                if ((step % 5) == 0)
+                    processor.processBlockBypassed (buf64, midi);
+                else if ((step % 7) == 0)
+                    processor.processBlock (buf512, midi);
+                else
+                    processor.processBlock (buf256, midi);
+            }
+
+            CHECK (gRealtimeAllocationCount.load (std::memory_order_relaxed) == 0);
+        }
+
+        CHECK (allSamplesFinite (buf64));
+        CHECK (allSamplesFinite (buf256));
+        CHECK (allSamplesFinite (buf512));
+    }
+
+    void testConcurrentHostCueRecallAndAudioProcessing()
+    {
+        // Live hosts (LiveProfessor, SuperRack Performer, Gig Performer) fire
+        // cue/snapshot changes via setStateInformation + parameter changes +
+        // getStateInformation while the real-time audio callback runs at 64
+        // samples on a separate high-priority thread.
+        LivestreamLevelerProcessor processor;
+        processor.setLicensedForTest (true);
+        processor.setRateAndBufferSizeDetails (kSampleRate, 64);
+        processor.prepareToPlay (kSampleRate, 64);
+
+        // Pre-build 4 distinct snapshot blobs representing live show cues.
+        std::array<juce::MemoryBlock, 4> cueStates;
+        const float cueTargets[4]  { -14.0f, -18.0f, -12.0f, -20.0f };
+        const float cueTrims[4]    {   0.0f,   6.0f,  -4.0f,   9.0f };
+        const float cueBiases[4]   {   7.0f,   3.0f,   0.0f,   9.0f };
+        const float cueSpeeds[4]   {   5.0f,   8.0f,   2.0f,  10.0f };
+
+        for (int i = 0; i < 4; ++i)
+        {
+            CHECK (setProcessorParameter (processor, "target",    cueTargets[i]));
+            CHECK (setProcessorParameter (processor, "inTrim",    cueTrims[i]));
+            CHECK (setProcessorParameter (processor, "voiceBias", cueBiases[i]));
+            CHECK (setProcessorParameter (processor, "speed",     cueSpeeds[i]));
+            processor.getStateInformation (cueStates[(size_t) i]);
+            CHECK_GT ((double) cueStates[(size_t) i].getSize(), 0.0);
+        }
+
+        std::atomic<bool> stopAudio { false };
+        std::atomic<bool> nonFiniteSampleSeen { false };
+        std::atomic<bool> peakOverflowSeen { false };
+        std::atomic<std::size_t> audioAllocations { 0 };
+        std::atomic<int> blocksProcessed { 0 };
+
+        std::thread audioThread ([&]
+        {
+            juce::MidiBuffer midi;
+            juce::AudioBuffer<float> buffer (2, 64);
+            double phase = 0.0;
+
+            ScopedRealtimeAllocationTrap trap;
+
+            while (! stopAudio.load (std::memory_order_relaxed)
+                   || blocksProcessed.load (std::memory_order_relaxed) < 1000)
+            {
+                const int b = blocksProcessed.load (std::memory_order_relaxed);
+                if ((b & 1) == 0)
+                    fillSpeechLike (buffer, phase, dbToGain (-18.0f));
+                else
+                    fillSine (buffer, phase, 440.0, 0.5f);
+
+                if ((b % 11) == 0)
+                    processor.processBlockBypassed (buffer, midi);
+                else
+                    processor.processBlock (buffer, midi);
+
+                if (! allSamplesFinite (buffer))
+                    nonFiniteSampleSeen.store (true, std::memory_order_relaxed);
+                if (maxAbsSample (buffer) > 16.0f)
+                    peakOverflowSeen.store (true, std::memory_order_relaxed);
+
+                blocksProcessed.fetch_add (1, std::memory_order_relaxed);
+            }
+
+            audioAllocations.store (
+                gRealtimeAllocationCount.load (std::memory_order_relaxed),
+                std::memory_order_relaxed);
+        });
+
+        // Host control thread: fire 250 rapid snapshot recalls, parameter
+        // gestures, meter polls, and state saves while audio is running.
+        for (int cue = 0; cue < 250; ++cue)
+        {
+            const auto& blob = cueStates[(size_t) (cue & 3)];
+            processor.setStateInformation (blob.getData(), (int) blob.getSize());
+
+            mkc::applyFactoryPreset (processor, cue & 1);
+
+            if ((cue % 5) == 0)
+            {
+                juce::MemoryBlock saved;
+                processor.getStateInformation (saved);
+                CHECK_GT ((double) saved.getSize(), 0.0);
+            }
+
+            if ((cue % 15) == 0)
+                processor.resetIntegratedLoudness();
+
+            // Poll all UI/OSC meter atomics concurrently with audio writes.
+            const float m  = processor.getMomentaryLufs();
+            const float s  = processor.getShortTermLufs();
+            const float in = processor.getInputShortTermLufs();
+            const float il = processor.getIntegratedLufs();
+            const float gr = processor.getLevelerGrDb();
+            const float vb = processor.getDialogBiasDb();
+            const float lm = processor.getLimiterGrDb();
+            const float pk = processor.getOutputPeakDb();
+            if (! (std::isfinite (m) && std::isfinite (s) && std::isfinite (in)
+                   && std::isfinite (il) && std::isfinite (gr) && std::isfinite (vb)
+                   && std::isfinite (lm) && std::isfinite (pk)))
+            {
+                nonFiniteSampleSeen.store (true, std::memory_order_relaxed);
+            }
+        }
+
+        stopAudio.store (true, std::memory_order_relaxed);
+        audioThread.join();
+
+        CHECK (! nonFiniteSampleSeen.load (std::memory_order_relaxed));
+        CHECK (! peakOverflowSeen.load (std::memory_order_relaxed));
+        CHECK (audioAllocations.load (std::memory_order_relaxed) == 0);
+        CHECK_GT ((double) blocksProcessed.load (std::memory_order_relaxed), 500.0);
+    }
+
+    void testDenormalSilenceTailDoesNotSpikeCpu()
+    {
+        // Classic live-show failure on x86_64 and ARM: hot audio charges up
+        // the K-weighting biquads, AGC 8-band detector bank, and VariComp/Sat
+        // IIR states; then the console mutes the feed (0.0f digital silence).
+        // Without FTZ/DAZ (ScopedNoDenormals) and clean state decay, filter
+        // states ring down into subnormals (~1e-38) and CPU usage spikes 5-20x.
+        LivestreamLevelerProcessor processor;
+        processor.setLicensedForTest (true);
+        processor.setRateAndBufferSizeDetails (kSampleRate, 256);
+        processor.prepareToPlay (kSampleRate, 256);
+
+        juce::MidiBuffer midi;
+        juce::AudioBuffer<float> buffer (2, 256);
+        double phase = 0.0;
+
+        // 1) Charge all detectors/filters with 5 seconds of hot speech + music.
+        const int activeBlocks = (int) (kSampleRate * 5.0 / 256.0);
+        const auto activeStart = std::chrono::steady_clock::now();
+        for (int b = 0; b < activeBlocks; ++b)
+        {
+            fillSpeechLike (buffer, phase, dbToGain (-12.0f));
+            processor.processBlock (buffer, midi);
+        }
+        const double activeSec = std::chrono::duration<double> (
+            std::chrono::steady_clock::now() - activeStart).count();
+
+        // 2) Feed 20 seconds of pure digital zero (0.0f) + tiny 1e-30 impulses
+        // that cross straight through the subnormal range as filters decay.
+        const int silentBlocks = (int) (kSampleRate * 20.0 / 256.0);
+        const auto silentStart = std::chrono::steady_clock::now();
+        for (int b = 0; b < silentBlocks; ++b)
+        {
+            buffer.clear();
+            if ((b % 100) == 0)
+            {
+                buffer.setSample (0, 0, 1.0e-20f);
+                buffer.setSample (1, 0, -1.0e-20f);
+            }
+            processor.processBlock (buffer, midi);
+        }
+        const double silentSec = std::chrono::duration<double> (
+            std::chrono::steady_clock::now() - silentStart).count();
+
+        CHECK (allSamplesFinite (buffer));
+        const double activePerBlockUs = (activeSec * 1.0e6) / (double) activeBlocks;
+        const double silentPerBlockUs = (silentSec * 1.0e6) / (double) silentBlocks;
+
+        // Per-block time during silence decay must never explode relative to
+        // active audio (allow 3x slack for CI runner jitter; a real denormal
+        // stall is 8-30x slower and exceeds realtime budget).
+        CHECK_LT (silentPerBlockUs, std::max (activePerBlockUs * 3.0, 250.0));
+        // Must also stay well below the 5.33 ms real-time budget of a 256-sample block @ 48 kHz.
+        CHECK_LT (silentPerBlockUs, 1500.0);
+    }
+
+    void testStandaloneDeviceLockStateMachine()
+    {
+        using Setup  = juce::AudioDeviceManager::AudioDeviceSetup;
+        using Action = StandaloneDeviceLock::Action;
+        using State  = StandaloneDeviceLock::State;
+
+        auto makeMask = [] (std::initializer_list<int> channels)
+        {
+            juce::BigInteger mask;
+            for (int c : channels)
+                mask.setBit (c);
+            return mask;
+        };
+
+        Setup dm7;
+        dm7.inputDeviceName  = "Yamaha DM7 USB";
+        dm7.outputDeviceName = "Yamaha DM7 USB";
+        dm7.inputChannels    = makeMask ({ 14, 15 });   // console broadcast bus pair 15/16
+        dm7.outputChannels   = makeMask ({ 14, 15 });
+        dm7.sampleRate       = 48000.0;
+        dm7.bufferSize       = 256;
+
+        juce::StringArray withDm7    { "MacBook Pro Microphone", "Yamaha DM7 USB", "Dante Virtual Soundcard" };
+        juce::StringArray withoutDm7 { "MacBook Pro Microphone", "Dante Virtual Soundcard" };
+        juce::StringArray outsDm7    { "MacBook Pro Speakers",   "Yamaha DM7 USB", "Dante Virtual Soundcard" };
+        juce::StringArray outsNoDm7  { "MacBook Pro Speakers",   "Dante Virtual Soundcard" };
+
+        State state;
+        state.pinned = dm7;
+        Setup restoreTarget;
+
+        // 1) Normal operation on pinned device + channels, even if device rate reconfigured to 96k → HOLD.
+        Setup dm7At96k = dm7;
+        dm7At96k.sampleRate = 96000.0;
+        CHECK (StandaloneDeviceLock::evaluateChange (
+                   state, dm7At96k, true, withDm7, outsDm7, false, restoreTarget) == Action::Hold);
+        CHECK (! state.removed);
+        CHECK (state.pinned.sampleRate == 96000.0);
+
+        // 2) Same device still open, but channels collapsed to default 1/2 after USB hiccup → RESTORE pair 15/16.
+        Setup dm7Collapsed = dm7At96k;
+        dm7Collapsed.inputChannels  = makeMask ({ 0, 1 });
+        dm7Collapsed.outputChannels = makeMask ({ 0, 1 });
+        CHECK (StandaloneDeviceLock::evaluateChange (
+                   state, dm7Collapsed, true, withDm7, outsDm7, false, restoreTarget) == Action::Restore);
+        CHECK (! state.removed);
+        CHECK (restoreTarget.inputChannels == makeMask ({ 14, 15 }));
+        CHECK (restoreTarget.outputChannels == makeMask ({ 14, 15 }));
+        CHECK (! restoreTarget.useDefaultInputChannels);
+        CHECK (! restoreTarget.useDefaultOutputChannels);
+        CHECK (state.restoreAttempts == 1);
+
+        // 3) Pinned device vanishes and macOS falls back to MacBook Pro Mic/Speakers → REMOVED (hold silent!).
+        Setup macFallback;
+        macFallback.inputDeviceName  = "MacBook Pro Microphone";
+        macFallback.outputDeviceName = "MacBook Pro Speakers";
+        macFallback.inputChannels    = makeMask ({ 0 });
+        macFallback.outputChannels   = makeMask ({ 0, 1 });
+        macFallback.sampleRate       = 48000.0;
+        macFallback.bufferSize       = 512;
+        CHECK (StandaloneDeviceLock::evaluateChange (
+                   state, macFallback, true, withoutDm7, outsNoDm7, false, restoreTarget) == Action::Removed);
+        CHECK (state.removed);
+
+        // 4) DM7 returns to the device list → RESTORE immediately, then HOLD once open.
+        CHECK (StandaloneDeviceLock::evaluateChange (
+                   state, macFallback, false, withDm7, outsDm7, false, restoreTarget) == Action::Restore);
+        CHECK (restoreTarget.inputDeviceName == "Yamaha DM7 USB");
+        CHECK (restoreTarget.inputChannels == makeMask ({ 14, 15 }));
+
+        CHECK (StandaloneDeviceLock::evaluateChange (
+                   state, dm7At96k, true, withDm7, outsDm7, false, restoreTarget) == Action::Hold);
+        CHECK (! state.removed);
+        CHECK (state.restoreAttempts == 0);
+
+        // 5) Hog-mode / driver wedge: DM7 is in the list, but opening it fails repeatedly.
+        //    After 5 self-initiated restore attempts with no list change, give up and go REMOVED.
+        for (int attempt = 1; attempt <= 5; ++attempt)
+        {
+            CHECK (StandaloneDeviceLock::evaluateChange (
+                       state, macFallback, true, withDm7, outsDm7, false, restoreTarget) == Action::Restore);
+            CHECK (state.restoreAttempts == attempt);
+        }
+        CHECK (StandaloneDeviceLock::evaluateChange (
+                   state, macFallback, true, withDm7, outsDm7, false, restoreTarget) == Action::Removed);
+        CHECK (state.removed);
+
+        // 6) Operator explicitly switches to Dante Virtual Soundcard in Audio Settings → ADOPT new pin.
+        Setup dante;
+        dante.inputDeviceName  = "Dante Virtual Soundcard";
+        dante.outputDeviceName = "Dante Virtual Soundcard";
+        dante.inputChannels    = makeMask ({ 2, 3 });
+        dante.outputChannels   = makeMask ({ 2, 3 });
+        dante.sampleRate       = 48000.0;
+        dante.bufferSize       = 128;
+        CHECK (StandaloneDeviceLock::evaluateChange (
+                   state, dante, true, withDm7, outsDm7, true, restoreTarget) == Action::Adopt);
+        CHECK (! state.removed);
+        CHECK (state.pinned.inputDeviceName == "Dante Virtual Soundcard");
+        CHECK (state.pinned.inputChannels == makeMask ({ 2, 3 }));
+
+        // 7) Wildcard "System Default" pin (empty device names) follows OS default changes as HOLD.
+        State defaultPinState;
+        defaultPinState.pinned = Setup{};
+        CHECK (StandaloneDeviceLock::evaluateChange (
+                   defaultPinState, macFallback, true, withDm7, outsDm7, false, restoreTarget) == Action::Hold);
+        CHECK (! defaultPinState.removed);
+    }
 }
 
 int main()
@@ -6751,6 +7177,10 @@ int main()
     testTruePeakCeilingsAreHalfDbSteps();
     testFloorParameterUsesOneDbIncrements();
     testHostExposesOnlyOperatorParameters();
+    testRealtimeProcessBlockZeroAllocations();
+    testConcurrentHostCueRecallAndAudioProcessing();
+    testDenormalSilenceTailDoesNotSpikeCpu();
+    testStandaloneDeviceLockStateMachine();
     testOptionalMosaicGoldenWindows();
     traceMosaicPatEntry();
     testOptionalDrumStemDoesNotReadAsDialogOrApplause();

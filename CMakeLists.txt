@@ -337,6 +337,7 @@ target_link_libraries(StreamLevelerTests PRIVATE
     juce::juce_core
     juce::juce_cryptography
     juce::juce_audio_basics
+    juce::juce_audio_devices
     juce::juce_audio_formats
     juce::juce_audio_processors
     juce::juce_dsp
@@ -420,6 +421,44 @@ target_link_libraries(StreamLevelerBench PRIVATE
     juce::juce_audio_processors
     juce::juce_dsp
     juce::juce_osc
+PUBLIC
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_warning_flags
+)
+
+# ── Hosted plugin parity harness ────────────────────────────────────────────
+# Loads the compiled VST3 (and AU on macOS) bundles through JUCE's host
+# format wrappers, exercises editor open/close + audio processing, and
+# verifies sample-accurate VST3 vs. AU parity and cross-format state loading.
+juce_add_console_app(StreamLevelerHostParity
+    PRODUCT_NAME "stream-leveler-host-parity"
+)
+
+target_sources(StreamLevelerHostParity PRIVATE
+    tests/StreamLevelerHostParity.cpp
+)
+
+if(APPLE)
+    set(_sl_host_au_flag JUCE_PLUGINHOST_AU=1)
+else()
+    set(_sl_host_au_flag JUCE_PLUGINHOST_AU=0)
+endif()
+
+target_compile_definitions(StreamLevelerHostParity PRIVATE
+    JUCE_USE_CURL=0
+    JUCE_WEB_BROWSER=0
+    JUCE_PLUGINHOST_VST3=1
+    ${_sl_host_au_flag}
+    _USE_MATH_DEFINES
+)
+
+target_link_libraries(StreamLevelerHostParity PRIVATE
+    juce::juce_core
+    juce::juce_events
+    juce::juce_audio_basics
+    juce::juce_audio_processors
+    juce::juce_gui_basics
+    $<$<PLATFORM_ID:Darwin>:-framework\ CoreAudioKit>
 PUBLIC
     juce::juce_recommended_config_flags
     juce::juce_recommended_warning_flags
