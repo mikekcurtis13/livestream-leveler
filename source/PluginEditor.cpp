@@ -2287,7 +2287,11 @@ void LivestreamLevelerEditor::syncOverlayState()
     const bool activateDismissable = ! proc.isTrialTampered()
         && (activateFromStartTrial
             || (proc.isTrialStarted() && ! proc.isDemoExpired() && userInvokedActivation));
+    const bool trialEnded = proc.isTrialStarted()
+                         && proc.isDemoExpired()
+                         && ! proc.isTrialTampered();
     overlay.setDismissable (mode == BetaOverlay::Mode::Activate && activateDismissable);
+    overlay.setTrialExpired (mode == BetaOverlay::Mode::Activate && trialEnded);
 
     if (mode != lastOverlayMode)
     {
