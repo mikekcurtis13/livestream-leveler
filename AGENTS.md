@@ -3,7 +3,7 @@
 ## Cursor Cloud specific instructions
 
 Livestream Leveler is a single JUCE 8 / C++20 audio plugin (VST3 + Standalone
-on Linux; AU is macOS-only) plus small CLI tools, built with CMake. JUCE 8.0.4
+on Linux; AU is macOS-only) plus small CLI tools, built with CMake. JUCE 8.0.18-security
 is fetched via `FetchContent` on the first `cmake` configure (needs network;
 cached under `build/_deps/` afterward). Standard build/test commands live in
 `README.md`; the notes below are the non-obvious Linux/cloud caveats.
