@@ -196,6 +196,60 @@ purchase flow + cloud session env are solid.
 **Fix size:** ops/infra, not DSP. Small if manual Issues + `@cursor`;
 medium if collector Worker + YouTube/Gmail → Issues API.
 
+## v1.0.26 Follow-ups (reconciled from Notion Backlog, Dec 11–12, 2026)
+
+Logged after `v1.0.25` (`f07667d`) live-stability testing and cross-model code review (`gpt-6-luna` + `grok-4.7`), reconciled into this repo as the single canonical backlog on 2026-12-12.
+
+### DSP & Ballistics (`source/dsp/AgcLoop.h`)
+
+- [ ] **Prevent stale `musicAnchorLufs` re-arm after long dialog** (`AgcLoop.h:884-903`): `musicAnchorWeight` re-arms toward `1.0` on the 2.5 s attack while `musicAnchorLufs` never decays during dialog (only on the 90 s release inside the plant path), so a few seconds of walk-out music after a long sermon can re-trust a stale hot anchor.
+- [ ] **Fix pause / silence / applause asymmetry in `musicAnchorWeight`** (`AgcLoop.h:744-746, 898-903`):
+  - Dead air >= 5 s before dialog decays `musicAnchorWeight` without checking `dialogSectionActive`, eroding the handoff cushion before the first word.
+  - Gated pauses of 1–4 s freeze both decay paths (making the 20 s decay sounding-time rather than wall-clock).
+  - Long applause blocks Decay A for the entire ovation, pinning the cushion at full strength.
+- [ ] **Audit `sungVoiceScore` gating for held vowels and wide stereo choirs** (`AgcLoop.h:1645-1651`):
+  - AND-ing `contrastGate` onto `sungVoiceScore` can reject low-contrast held vowels (and squares `contrastGate` on the crest path via `harmGate`).
+  - `sungModGate` (0.25–0.31) leaves sung lines in `[0.15, 0.25)` dark on both `spokenScore` and `sungVoiceScore`.
+  - Lowering the `centerWeight` floor from `0.72` to `0.50` puts wide/decorrelated stereo choirs at `biasConf = 0` while having no effect in mono (`centerWeight = 1.0`).
+
+### Tests & Fixtures (`tests/StreamLevelerTests.cpp`)
+
+- [ ] **Resolve Mosaic Board Mix `prayer.avgGrDb` assertion** (`StreamLevelerTests.cpp:6610`): `prayer.avgGrDb = -9.41 dB` vs. `sermon.avgGrDb = -10.28 dB` (`expected < -9.78 dB`) because `musicAnchorWeight` now decays out during the long sermon while staying partially active during the shorter post-chorus prayer. Decide whether to adjust DSP balance or update the `+0.50 dB` bound.
+- [ ] **Resolve corporate `maxBiasDb <= 7.05` assertion** (`StreamLevelerTests.cpp:6843`): `TMM Raw with Nats.wav` (`7.67 dB`) and `Nate Volvo Stream.wav` (`7.68 dB`) exceed `7.05 dB` due to the `+0.85 dB` `kAtTargetExtraBias` cushion when `dialogBias = 7.0`. Confirm whether the bound should reflect the cushion or clamp at knob.
+- [ ] **Tighten `testAgcHotMusicBiasCompensationSettlesBackToKnob`** (`StreamLevelerTests.cpp:2221-2225`): assert a lower bound and `dialogSectionActive` at 8 s, and add a short-swell test (< 2.5 s) so a regression back to 0.40 s attack is caught.
+- [ ] **Add positive sung-voice regression with measured contrast** (`StreamLevelerTests.cpp:2418`): `testAgcSungVerseGetsLessBoostThanSpeech` currently leaves `contrast` at default `1.0` and passes even if `sungVoiceScore == 0`.
+- [ ] **Pin individual gates in `testAgcOrchestralMidBandEnsembleDoesNotEngageVoiceOffset`**: assert `modulationIndex` and `contrast` so removing either `contrastGate` or `sungModGate` fails the test.
+- [ ] **Add `musicAnchorWeight` test coverage for sustained gated quiet (>= 5 s) and applause hold.**
+
+### UI (`source/PluginEditor.cpp`)
+
+- [ ] **Rename Voice Offset meter label from `VOICE` to `OFFSET`** (`PluginEditor.cpp:1560`, and check any matching label/tooltip references).
+
+---
+
+## Neural Voice Classifier Exploration (Phases 2–3)
+
+Motivated by Dec 12 commencement sax/brass quintet bar chatter AND validated by the **Phase 1 baseline scorecard** (Dec 12, 2026) showing real **day-to-day normal-gig headroom** on quiet/sparse worship singing (`Aug 15 B.L.E.S.S.` `sung_verse_pad` 96.8% / 4.12 dB, `song_vocal_in` 90.5% / 2.01 dB, `michaela_sung` 68.8% / 1.40 dB; `Mosaic` `piano_vocal` 83.1% / 3.24 dB, `down_chorus` 66.7% / 0.88 dB) while dry speech, prayer-over-pads, full choruses, and TMM corporate speech are already strong.
+
+**4-model consensus (`Carbon`, `Grok 4.7`, `GPT-6 Luna`, `GPT-5.6 Sol`):**
+- Keep the entire `AgcLoop` state machine & ballistics intact (`dialogSectionActive`, Floor −50, prayer-gap freeze, music anchor, `centerWeight`, `spectrallyCollapsed`).
+- Reuse the existing `SpectralFlatness` 2048-pt Hann FFT (~21.3 ms hop) → 32–40 log-mel bands (80 Hz–8 kHz) over ~1.3–2.5 s causal context.
+- Causal Depthwise-Separable 1D-CNN / TCN (~15k–60k float32 params, static C++20 arrays, inline on the hop, zero heap allocs, no GRU, no worker thread, no ONNX Runtime).
+- **3 multi-label sigmoids:** `[p_speech, p_singing, p_applause]` (never softmax — prayer-over-pads and presenter-over-walk-on must coexist with music).
+- Keep **all** Google Drive captures (`TMM Raw with Nats.wav`, `Mosaic Board Mix Raw.wav`, `Who Are We B.L.E.S.S Aug 15`, `LR_Main1_SCE`, `Nate Volvo Stream.wav`), Ceremony #1, and `analysis/adversarial/` strictly held-out for evaluation.
+
+### Phase 2 — Offline Shadow Prototype
+- [ ] Build training pipeline in `analysis/` (PyTorch 2.13) on public speech, singing, instrumental, and applause corpora + synthetic SNR mixes (reverb, EQ, compression, telephone bandpass, whisper, brass/sax/flute/piano/guitar/choir hard negatives).
+- [ ] A/B test feature normalization: fixed training stats (Sol) vs. silence-frozen ~3 s EMA (Carbon) on `±12 dB` trim-invariance tests.
+- [ ] Score **both** integration modes in offline shadow mode against the Phase 1 v1.0.26 baseline:
+  - **Hybrid veto mode (Grok):** scalar stays primary, sustained `p_speech` gates false latches.
+  - **Front-end replacement mode (Carbon/Sol):** replaces `spokenScore`, `sungVoiceScore`, `sungVoiceW`, and `applauseTarget`.
+
+### Phase 3 — C++20 Control Trial & Ship Gate
+- [ ] Port winning shadow model to header-only static C++20 (Python vs. C++ parity `< 1e-4`), benchmark worst-case hop CPU on Intel `x86_64` and Apple Silicon (`< 100 µs/hop`, zero audio-thread allocs), and pass `pluginval` level 10.
+- [ ] Add Tier 3 invariance tests (`±12 dB` trim, 3–30 s silence-freeze pause test, anti-strobe 2–6 Hz articulated horn test, 44.1/48/96/192 kHz parity, returning-speech `0.5 s` rearm).
+- [ ] **Ship gate:** only ship if it beats v1.0.26 on the everyday-gig suite (`Mosaic`, `TMM`, `B.L.E.S.S.`, `Springdale`) with zero regression on prayer/whisper/remote/rearming and cuts Ceremony #1 walk-in saxes to `< 5%` (`≤ 2` flickers).
+
 ## Suggested order
 
 1. Bluetooth MIDI crash — small, ship-blocker for any standalone
