@@ -399,11 +399,14 @@ public:
         // Duck-peak release ~4 s: a chorus plants the peak instantly, a
         // ducked bed falls off before the next phrase re-arms the long hold.
         duckPeakRelCoef = timeCoef (sampleRate, 4.0);
-        // Chorus-level LUFS memory: fast attack so a chorus plants the
-        // anchor, ~90 s release so a verse doesn't dump it. Frozen for
-        // real while dialogSectionActive (see updateEffectiveTarget).
-        musicAnchorAttCoef = timeCoef (sampleRate, 0.40);
+        // Chorus-level LUFS memory: ~2.5 s attack so a sustained hot chorus
+        // plants the anchor without peak-holding a brief brass swell/stinger,
+        // ~90 s release during music so a verse doesn't dump it, and a ~20 s
+        // weight decay once dialog starts so the transition cushion settles
+        // back to the operator's Voice Offset knob over ~30–45 s.
+        musicAnchorAttCoef = timeCoef (sampleRate, 2.50);
         musicAnchorRelOneMinusCoef = oneMinusTimeCoef (sampleRate, 90.0);
+        musicAnchorDialogRelOneMinusCoef = (float) oneMinusTimeCoef (sampleRate, 20.0);
         spokenRideHoldSamps = (int) (sampleRate * 2.5);
         // Ramp the latched ride in and out instead of stepping the cascade
         // coefficients. Gain stays continuous either way, but a step changes
@@ -493,6 +496,7 @@ public:
         baselineLufs = -23.0f;
         lastSparseness = 0.0f;
         musicAnchorLufs = -120.0f;
+        musicAnchorWeight = 0.0f;
         spokenRideEnv = 0.0f;
         spokenRideSamps = 0;
         spokenBelowFloorSamps = 0;
@@ -737,6 +741,9 @@ private:
             if (gateLufs < params.gateLufs + gateHystDb
                 && gatedRunSamples < (int) (sr * 25.0))
                 ++gatedRunSamples;
+            if (gatedRunSamples >= (int) (sr * 5.0) && musicAnchorWeight > 0.0f)
+                musicAnchorWeight = smoothTowardOM (
+                    musicAnchorWeight, musicAnchorDialogRelOneMinusCoef, 0.0f);
             if (gatedSamples < holdSamples) ++gatedSamples;
             else if (gateLufs > params.gateLufs + gateHystDb)
             {
@@ -866,23 +873,34 @@ private:
         if (! inSectionGap && ! applauseCandidateActive && lufs > -50.0f)
             stepBaselineLufs (lufs);
 
-        // Chorus-level music memory. Peak-hold detector LUFS while the
-        // program is the band (no spoken section, score low, within 6 LU
-        // of TRGT so pads/verses don't count). Frozen through dialog so
-        // a 40-minute sermon still sits versus the last chorus.
+        // Chorus-level music memory. Track sustained band LUFS while the
+        // program is non-voice music (no spoken section, score low, within
+        // 6 LU of TRGT so pads/verses don't count). Seed no higher than TRGT
+        // so a brief cold-open stinger/swell must sustain to climb into the
+        // hot band. Once dialog engages, decay musicAnchorWeight on a ~20 s
+        // time constant so the handoff cushion eases back to the user's
+        // Voice Offset setting over ~30–45 s instead of pinning all show.
         constexpr float kMusicAnchorBandDb = 6.0f;
         if (! dialogSectionActive && ! applauseCandidateActive && ! gated
             && scoreEnv < 0.35f
             && lufs > params.targetLufs - kMusicAnchorBandDb)
         {
             if (musicAnchorLufs < -80.0f)
-                musicAnchorLufs = lufs;
-            else if (lufs > musicAnchorLufs)
+                musicAnchorLufs = std::min ((double) lufs, (double) params.targetLufs);
+            if (lufs > musicAnchorLufs)
                 musicAnchorLufs = smoothToward (musicAnchorLufs,
                                                 (double) musicAnchorAttCoef,
                                                 (double) lufs);
             else
                 stepMusicAnchorRelLufs (lufs);
+            musicAnchorWeight = smoothToward (musicAnchorWeight, musicAnchorAttCoef, 1.0f);
+        }
+        else if (! applauseCandidateActive
+                 && (dialogSectionActive || scoreEnv >= kBiasUnsureScore)
+                 && musicAnchorWeight > 0.0f)
+        {
+            musicAnchorWeight = smoothTowardOM (
+                musicAnchorWeight, musicAnchorDialogRelOneMinusCoef, 0.0f);
         }
 
         // Sparseness signal: how far below recent baseline the
@@ -917,21 +935,22 @@ private:
         // Voice Bias with it. Sung keeps full bias either way.
         // Quiet prayer/communion stay far below sit, so the extra
         // Mosaic sandbag stays off.
-        if (params.dialogBias > 0.0f && musicAnchorLufs > -80.0f)
+        if (params.dialogBias > 0.0f && musicAnchorLufs > -80.0f
+            && musicAnchorWeight > 1.0e-4f)
         {
             const float overTarget = (float) (musicAnchorLufs - params.targetLufs);
             const float hotT = smoothstep01 (overTarget, 0.8f, 3.5f);
             const float atTargetT = 1.0f - smoothstep01 (overTarget, 0.0f, 2.0f);
             const float speechMod = normalise01 (modAvg, 0.38f, 0.44f);
             constexpr float kHotMixBiasCut = 0.32f;
-            effDialogBias *= (1.0f - kHotMixBiasCut * hotT * speechMod);
+            effDialogBias *= (1.0f - musicAnchorWeight * kHotMixBiasCut * hotT * speechMod);
 
             const float sitLufs = params.targetLufs
                                 - params.dialogBias * (1.0f - sparseness * kIntimateBiasRelief);
             const float belowSit = sitLufs - lufs;
             const float nearSitT = 1.0f - normalise01 (belowSit, 1.5f, 7.0f);
             constexpr float kAtTargetExtraBias = 0.85f;
-            effDialogBias += kAtTargetExtraBias * atTargetT
+            effDialogBias += musicAnchorWeight * kAtTargetExtraBias * atTargetT
                            * (1.0f - sparseness) * nearSitT;
             effDialogBias = std::clamp (effDialogBias, 0.0f, 10.0f);
         }
@@ -1616,11 +1635,20 @@ private:
         // mod ≈ 0.33 vs 0.35) and the gap veto after music, so spokenScore
         // stays dark and Voice Bias cannot sandbag. Requires a dry-voice
         // mix (speechFrac 0.85+) so a vocal-forward down chorus (~0.82)
-        // does not light. harmGate still vetoes a centered sine/pad.
-        const float voiceBand = normalise01 (speechFracCls, 0.85f, 0.89f);
+        // does not light. Also require vocal-phrase modulation (modAvg
+        // above sustained ensemble legato), voiced/unvoiced flatness
+        // alternation (contrastGate), and the same 0.50 centerWeight
+        // floor as spokenScore so mid-band orchestral / wind / string
+        // ensembles (e.g. Pomp and Circumstance — no <80 Hz kick, no
+        // >5 kHz cymbals, dense 500–4k harmonics that open flatGate)
+        // cannot false-trigger Voice Offset in either stereo or mono.
+        const float voiceBand   = normalise01 (speechFracCls, 0.85f, 0.89f);
+        const float sungModGate = normalise01 (modAvg, 0.25f, 0.31f);
         const float sungVoiceScore = voiceBand * musicGate
-                                   * (0.72f + 0.28f * centerGate)
-                                   * harmGate;
+                                   * centerWeight
+                                   * harmGate
+                                   * contrastGate
+                                   * sungModGate;
         const float rawScore = std::max (spokenScore, sungVoiceScore);
 
         // Applause / broadband-noise detector. Applause crashes the
@@ -2299,7 +2327,9 @@ private:
     // Last chorus-level input LUFS. See updateEffectiveTarget.
     float musicAnchorAttCoef {0};
     double musicAnchorRelOneMinusCoef {0};
+    float musicAnchorDialogRelOneMinusCoef {0};
     double musicAnchorLufs {-120.0f};
+    float musicAnchorWeight {0.0f};
     float spokenRideEnv {0.0f};
     int   spokenRideSamps {0};
     int   spokenRideHoldSamps {0};

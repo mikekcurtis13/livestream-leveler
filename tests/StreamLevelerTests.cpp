@@ -2158,6 +2158,213 @@ namespace
         CHECK_LT (hotBias, atTargetBias - 0.6f);
     }
 
+    void testAgcHotMusicBiasCompensationSettlesBackToKnob()
+    {
+        // A hot chorus cushions the initial handoff into speech (~4.8–5.8 LU
+        // on a 7.0 knob), then relaxes over ~30–45 s so the speaker and the
+        // VOICE meter return to the operator's 7.0 setting instead of
+        // staying pinned near ~5 for the rest of the show.
+        mkc::dsp::AgcLoop agc;
+        agc.prepare (kSampleRate, 2);
+
+        auto params = defaultAgcParams();
+        params.targetLufs = -14.0f;
+        params.attackMs = 200.0f;
+        params.releaseMs = 700.0f;
+        params.depth = 0.8f;
+        params.dialogBias = 7.0f;
+        params.gateLufs = -80.0f;
+        agc.setParams (params);
+
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        double musicClock = 0.0;
+        double speechPhase = 0.0;
+        std::uint32_t noiseState = 0x51e11e55u;
+
+        constexpr int hotChorusBlocks = (int) (kSampleRate * 12.0 / kBlockSize);
+        for (int block = 0; block < hotChorusBlocks; ++block)
+        {
+            fillDenseChorusLike (buffer, musicClock, noiseState, dbToGain (0.0f));
+            agc.setSpectralFlatness (0.08f);
+            processAgcBlock (agc, buffer);
+        }
+
+        float biasAt8s = 0.0f;
+        float biasAt45s = 0.0f;
+        float biasAt75s = 0.0f;
+        constexpr int block8s  = (int) (kSampleRate * 8.0 / kBlockSize);
+        constexpr int block45s = (int) (kSampleRate * 45.0 / kBlockSize);
+        constexpr int totalSpeechBlocks = (int) (kSampleRate * 75.0 / kBlockSize);
+
+        for (int block = 0; block < totalSpeechBlocks; ++block)
+        {
+            // Show-level speech near sit so baselineLufs converges without
+            // ongoing sparseness relief masking the knob target.
+            fillSpeechLike (buffer, speechPhase, dbToGain (-12.0f));
+            agc.setSpectralFlatness (0.15f);
+            processAgcBlock (agc, buffer);
+
+            if (block + 1 == block8s)
+                biasAt8s = agc.getLastBiasDb();
+            else if (block + 1 == block45s)
+                biasAt45s = agc.getLastBiasDb();
+        }
+        biasAt75s = agc.getLastBiasDb();
+
+        if (std::getenv ("STREAM_LEVELER_PRINT_AUDIO_METRICS") != nullptr)
+        {
+            std::cout << "hot music bias decay: at8s=" << biasAt8s
+                      << " at45s=" << biasAt45s
+                      << " at75s=" << biasAt75s << '\n';
+        }
+
+        CHECK (agc.getDiagnostics().dialogSectionActive);
+        CHECK_LT (biasAt8s, 6.2f);
+        CHECK_GT (biasAt45s, 6.4f);
+        CHECK_GT (biasAt75s, 6.8f);
+        CHECK_LT (biasAt75s, 7.15f);
+    }
+
+    void testAgcOrchestralMidBandEnsembleDoesNotEngageVoiceOffset()
+    {
+        // Orchestral march / chorale (Pomp and Circumstance failure mode):
+        // brass + strings + woodwinds live almost entirely in 150 Hz–3.8 kHz
+        // (no <80 Hz kick/sub, no >5 kHz rock cymbals → speechFrac > 0.89),
+        // and multi-voice ensemble detuning + hall wash fill 500–4k densely
+        // enough to open flatGate (>0.05) through the real FFT. Must not
+        // false-trigger Voice Offset in either stereo or mono playback.
+        auto runOrchestra = [] (bool monoFeed)
+        {
+            mkc::dsp::AgcLoop agc;
+            mkc::dsp::SpectralFlatness flatness;
+            agc.prepare (kSampleRate, 2);
+            flatness.prepare (kSampleRate);
+
+            auto params = defaultAgcParams();
+            params.targetLufs = -14.0f;
+            params.dialogBias = 7.0f;
+            params.gateLufs = -55.0f;
+            agc.setParams (params);
+
+            juce::AudioBuffer<float> buffer (2, kBlockSize);
+            double sampleClock = 0.0;
+            std::uint32_t noiseL = 0x2468ace1u;
+            std::uint32_t noiseR = 0x13579bdfu;
+            float bpL = 0.0f, bpR = 0.0f;
+            float lp1L = 0.0f, lp1R = 0.0f;
+            float lp2L = 0.0f, lp2R = 0.0f;
+            float lp3L = 0.0f, lp3R = 0.0f;
+
+            // Band-limited hall/bowing ensemble wash inside 600–2200 Hz (3-pole
+            // roll-off) plus treble-register strings/brass/winds so K-weighted
+            // speechFrac sits >0.90 and FFT flatness clears 0.05, hitting the
+            // exact regime that defeated musicGate and flatGate before this fix.
+            const float hpWash = (float) std::exp (-2.0 * kPi * 700.0 / kSampleRate);
+            const float lpWash = (float) std::exp (-2.0 * kPi * 1700.0 / kSampleRate);
+            float prevWashL = 0.0f, prevWashR = 0.0f;
+
+            constexpr double chordRoots[4] { 523.25, 587.33, 659.25, 698.46 };
+            constexpr int barSamples = (int) (kSampleRate * 1.2);
+            constexpr int totalBlocks = (int) (kSampleRate * 14.0 / kBlockSize);
+
+            float maxBiasDb = 0.0f;
+            bool sawDialogSection = false;
+
+            for (int block = 0; block < totalBlocks; ++block)
+            {
+                for (int n = 0; n < kBlockSize; ++n)
+                {
+                    const double t = sampleClock / kSampleRate;
+                    const int barIdx = ((int) sampleClock / barSamples) & 3;
+                    const int barPos = ((int) sampleClock) % barSamples;
+                    const double root = chordRoots[barIdx];
+
+                    // Gentle legato swell across each bar (typical orchestral phrasing).
+                    const float barPhase = (float) barPos / (float) barSamples;
+                    const float swell = 0.72f + 0.28f * std::sin ((float) kPi * barPhase);
+                    const double vib1 = 1.0 + 0.004 * std::sin (2.0 * kPi * 5.1 * t);
+                    const double vib2 = 1.0 + 0.004 * std::sin (2.0 * kPi * 5.6 * t + 1.1);
+
+                    float brassStringsL = 0.0f;
+                    float brassStringsR = 0.0f;
+                    constexpr double ratios[6] { 1.0, 1.25, 1.5, 2.0, 2.5, 3.0 };
+                    constexpr float amps[6] { 0.30f, 0.24f, 0.26f, 0.20f, 0.14f, 0.10f };
+                    for (int h = 0; h < 6; ++h)
+                    {
+                        const double fL = root * ratios[h] * vib1;
+                        const double fR = root * ratios[h] * 1.003 * vib2;
+                        brassStringsL += amps[h] * (float) (
+                            std::sin (2.0 * kPi * fL * t + 0.3 * h)
+                          + 0.35 * std::sin (2.0 * kPi * fL * t + 0.7 * h));
+                        brassStringsR += amps[h] * (float) (
+                            std::sin (2.0 * kPi * fR * t + 1.2 + 0.5 * h)
+                          + 0.35 * std::sin (2.0 * kPi * fR * t + 0.4 + 0.9 * h));
+                    }
+
+                    const float wL = nextNoiseSample (noiseL);
+                    const float wR = nextNoiseSample (noiseR);
+                    bpL = hpWash * (bpL + wL - prevWashL);
+                    prevWashL = wL;
+                    lp1L = (1.0f - lpWash) * bpL  + lpWash * lp1L;
+                    lp2L = (1.0f - lpWash) * lp1L + lpWash * lp2L;
+                    lp3L = (1.0f - lpWash) * lp2L + lpWash * lp3L;
+                    bpR = hpWash * (bpR + wR - prevWashR);
+                    prevWashR = wR;
+                    lp1R = (1.0f - lpWash) * bpR  + lpWash * lp1R;
+                    lp2R = (1.0f - lpWash) * lp1R + lpWash * lp2R;
+                    lp3R = (1.0f - lpWash) * lp2R + lpWash * lp3R;
+
+                    const float g = dbToGain (-16.0f) * swell;
+                    float outL = g * (0.75f * brassStringsL + 0.25f * brassStringsR + 0.45f * lp3L);
+                    float outR = g * (0.25f * brassStringsL + 0.75f * brassStringsR + 0.45f * lp3R);
+                    if (monoFeed)
+                    {
+                        const float mono = 0.5f * (outL + outR);
+                        outL = mono;
+                        outR = mono;
+                    }
+
+                    buffer.setSample (0, n, outL);
+                    buffer.setSample (1, n, outR);
+                    sampleClock += 1.0;
+                }
+
+                const float* const* rd = buffer.getArrayOfReadPointers();
+                flatness.process (rd, kBlockSize, 2);
+                agc.setSpectralFlatness (flatness.getFlatness(), flatness.getContrast());
+                processAgcBlock (agc, buffer);
+
+                maxBiasDb = std::max (maxBiasDb, agc.getLastBiasDb());
+                sawDialogSection = sawDialogSection || agc.getDiagnostics().dialogSectionActive;
+            }
+
+            const auto diag = agc.getDiagnostics();
+            if (std::getenv ("STREAM_LEVELER_PRINT_AUDIO_METRICS") != nullptr)
+            {
+                std::cout << "orchestral (" << (monoFeed ? "mono" : "stereo") << ")"
+                          << " speechFrac=" << diag.speechFrac
+                          << " flat=" << flatness.getFlatness()
+                          << " contrast=" << flatness.getContrast()
+                          << " mod=" << diag.modulationIndex
+                          << " gapDepth=" << diag.gapDepth
+                          << " score=" << diag.voiceScore
+                          << " maxBias=" << maxBiasDb << '\n';
+            }
+
+            // Guard against a vacuous pass: the fixture must genuinely hit
+            // the mid-band + broadband-flat regime that defeated musicGate
+            // and flatGate before this fix.
+            CHECK_GT (diag.speechFrac, 0.89f);
+            CHECK_GT (flatness.getFlatness(), 0.055f);
+            CHECK (! sawDialogSection);
+            CHECK_LT (maxBiasDb, 0.25f);
+            CHECK_LT (agc.getLastBiasDb(), 0.10f);
+        };
+
+        runOrchestra (false);
+        runOrchestra (true);
+    }
+
     void testAgcSungVerseGetsLessBoostThanSpeech()
     {
         struct SungVsSpeechResult
@@ -7113,6 +7320,8 @@ int main()
     testAgcDenseMusicBelowTargetGetsUsefulLift();
     testAgcNearMusicErrorGetsLessPullThanFar();
     testAgcSpokenSitFollowsRecentMusicLevel();
+    testAgcHotMusicBiasCompensationSettlesBackToKnob();
+    testAgcOrchestralMidBandEnsembleDoesNotEngageVoiceOffset();
     testAgcSungVerseGetsLessBoostThanSpeech();
     testAgcDialogToWalkOnWithNatsReleasesSection();
     testAgcDialogToQuietPianoIntroReleasesSection();
