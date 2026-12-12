@@ -224,13 +224,10 @@ namespace
     }
 
     // ── Gain Activity curve helpers ────────────────────────────────────────
-    // Catmull-Rom → cubic Bézier through every sample. The curve passes
-    // through each point exactly (interpolation, not averaging — a
-    // one-tick limiter spike keeps its full height); tangents come from
-    // the neighbouring samples. Control-point Y is clamped to
-    // [minY, maxY] so a segment leaving a flat run can't overshoot
-    // across the lane's baseline and read as gain in the wrong
-    // direction.
+    // Lightweight polyline through every sample (~2.0 px spacing across
+    // the 240-sample history window). Visually indistinguishable from a
+    // 240-segment cubic spline at <2 px sample spacing while avoiding
+    // ~1,200 cubic Bézier tessellations per frame in CoreGraphics.
     void addSmoothCurve (juce::Path& path,
                          const juce::Point<float>* pts, int n,
                          bool startSubPath, float minY, float maxY)
@@ -238,33 +235,37 @@ namespace
         if (n <= 0)
             return;
 
-        if (startSubPath) path.startNewSubPath (pts[0]);
-        else              path.lineTo          (pts[0]);
-
-        for (int i = 0; i < n - 1; ++i)
+        const auto clampPt = [minY, maxY] (juce::Point<float> p) noexcept
         {
-            const auto& p0 = pts[std::max (i - 1, 0)];
-            const auto& p1 = pts[i];
-            const auto& p2 = pts[i + 1];
-            const auto& p3 = pts[std::min (i + 2, n - 1)];
+            return juce::Point<float> { p.x, juce::jlimit (minY, maxY, p.y) };
+        };
 
-            path.cubicTo ({ p1.x + (p2.x - p0.x) * (1.0f / 6.0f),
-                            juce::jlimit (minY, maxY, p1.y + (p2.y - p0.y) * (1.0f / 6.0f)) },
-                          { p2.x - (p3.x - p1.x) * (1.0f / 6.0f),
-                            juce::jlimit (minY, maxY, p2.y - (p3.y - p1.y) * (1.0f / 6.0f)) },
-                          p2);
-        }
+        const auto p0 = clampPt (pts[0]);
+        if (startSubPath) path.startNewSubPath (p0);
+        else              path.lineTo          (p0);
+
+        for (int i = 1; i < n; ++i)
+            path.lineTo (clampPt (pts[i]));
     }
 
-    // Area between the smooth curve and a horizontal baseline — the
-    // lane fills (cut, boost, limiter).
+    // Area between the curve and a horizontal baseline — the lane fills
+    // (cut, boost, limiter). Skips building a degenerate path when every
+    // point sits on the baseline so idle lanes issue zero fillPath calls.
     void addCurveArea (juce::Path& path,
                        const juce::Point<float>* pts, int n,
                        float baselineY, float minY, float maxY)
     {
+        path.clear();
         if (n <= 0)
             return;
 
+        float maxDev = 0.0f;
+        for (int i = 0; i < n; ++i)
+            maxDev = std::max (maxDev, std::abs (juce::jlimit (minY, maxY, pts[i].y) - baselineY));
+        if (maxDev < 0.25f)
+            return;
+
+        path.preallocateSpace (3 * (n + 3));
         path.startNewSubPath (pts[0].x, baselineY);
         addSmoothCurve (path, pts, n, false, minY, maxY);
         path.lineTo (pts[n - 1].x, baselineY);
@@ -346,6 +347,70 @@ namespace
     inline juce::Font monoFont (float size)
     {
         return juce::Font (juce::FontOptions (g_monoReg).withHeight (size));
+    }
+
+    struct CeilingPillLayout
+    {
+        juce::Font             font { juce::FontOptions (11.5f) };
+        juce::String           label;
+        float                  textW { 0.0f };
+        juce::Rectangle<float> box;
+        juce::Rectangle<int>   hitBounds;
+
+        static constexpr float kPadL     = 8.0f;
+        static constexpr float kArrowGap = 6.0f;
+        static constexpr float kArrowW   = 7.0f;
+        static constexpr float kPadR     = 7.0f;
+        static constexpr float kBoxH     = 18.0f;
+    };
+
+    CeilingPillLayout computeCeilingPillLayout (float truePeakDb)
+    {
+        CeilingPillLayout out;
+        out.font = sansFont (11.5f, true);
+        out.font.setExtraKerningFactor (0.14f);
+        out.label = "CEILING " + juce::String (truePeakDb, 1) + " dBTP";
+        out.textW = juce::GlyphArrangement::getStringWidth (out.font, out.label);
+
+        const float left = (float) kKnobAreaX;
+        const float w    = (float) (kWinW - kKnobAreaX - kKnobAreaR);
+        const float boxW = out.textW + CeilingPillLayout::kPadL + CeilingPillLayout::kArrowGap
+                         + CeilingPillLayout::kArrowW + CeilingPillLayout::kPadR;
+        const float boxX = left + w - 10.0f - boxW;
+        const float boxY = (float) kActivityBannerY + ((float) kHeaderBarH - CeilingPillLayout::kBoxH) * 0.5f;
+        out.box          = juce::Rectangle<float> (boxX, boxY, boxW, CeilingPillLayout::kBoxH);
+        out.hitBounds    = out.box.toNearestInt()
+                              .withY (kActivityBannerY)
+                              .withHeight (kHeaderBarH);
+        return out;
+    }
+
+    // Shared section banner header bar (teal top-rounded rect, left accent
+    // stripe, uppercase bold title). Pre-rendered into cached panel chrome.
+    void drawSectionBanner (juce::Graphics& g,
+                            juce::Rectangle<float> header,
+                            const juce::String& title,
+                            juce::Colour accent)
+    {
+        juce::Path headerPath;
+        headerPath.addRoundedRectangle (header.getX(), header.getY(),
+                                        header.getWidth(), header.getHeight(),
+                                        3.0f, 3.0f, true, true, false, false);
+        g.setColour (kCol_brandTeal);
+        g.fillPath (headerPath);
+
+        g.setColour (accent);
+        g.fillRect (juce::Rectangle<float> (header.getX() + 16.0f, header.getY() + 7.0f,
+                                            3.0f, header.getHeight() - 14.0f));
+
+        auto f = sansFont (19.36f, true);
+        f.setExtraKerningFactor (0.16f);
+        g.setColour (kCol_brandCream);
+        g.setFont (f);
+        g.drawText (title.toUpperCase(),
+                    juce::Rectangle<int> ((int) header.getX() + 28, (int) header.getY(),
+                                          (int) header.getWidth() - 28, (int) header.getHeight()),
+                    juce::Justification::centredLeft);
     }
 
     // ── Activate pill ────────────────────────────────────────────────────
@@ -833,6 +898,69 @@ namespace
                     return monoFont (16.0f);
             return juce::LookAndFeel_V4::getLabelFont (l);
         }
+
+        // Cache tooltip TextLayout across getTooltipBounds() and repeated
+        // drawTooltip() calls so balanced line-length shaping never runs
+        // redundantly on live repaints underneath a visible tooltip.
+        const juce::TextLayout& getCachedTooltipLayout (const juce::String& text,
+                                                        juce::Colour colour) const
+        {
+            if (text != cachedTooltipText || colour != cachedTooltipColour)
+            {
+                constexpr float kTooltipFontSize = 13.0f;
+                constexpr float kMaxTooltipWidth = 400.0f;
+
+                juce::AttributedString s;
+                s.setJustification (juce::Justification::centred);
+                s.append (text,
+                          juce::FontOptions (kTooltipFontSize, juce::Font::bold)
+                              .withMetricsKind (getDefaultMetricsKind()),
+                          colour);
+
+                cachedTooltipLayout = juce::TextLayout();
+                cachedTooltipLayout.createLayoutWithBalancedLineLengths (s, kMaxTooltipWidth);
+                cachedTooltipText   = text;
+                cachedTooltipColour = colour;
+            }
+            return cachedTooltipLayout;
+        }
+
+        juce::Rectangle<int> getTooltipBounds (const juce::String& tipText,
+                                               juce::Point<int> screenPos,
+                                               juce::Rectangle<int> parentArea) override
+        {
+            const auto& tl = getCachedTooltipLayout (
+                tipText, findColour (juce::TooltipWindow::textColourId));
+
+            const int w = (int) (tl.getWidth()  + 14.0f);
+            const int h = (int) (tl.getHeight() + 6.0f);
+
+            return juce::Rectangle<int> (
+                       screenPos.x > parentArea.getCentreX() ? screenPos.x - (w + 12) : screenPos.x + 24,
+                       screenPos.y > parentArea.getCentreY() ? screenPos.y - (h + 6)  : screenPos.y + 6,
+                       w, h)
+                .constrainedWithin (parentArea);
+        }
+
+        void drawTooltip (juce::Graphics& g, const juce::String& text, int width, int height) override
+        {
+            const juce::Rectangle<int> bounds (width, height);
+            constexpr float cornerSize = 5.0f;
+
+            g.setColour (findColour (juce::TooltipWindow::backgroundColourId));
+            g.fillRoundedRectangle (bounds.toFloat(), cornerSize);
+
+            g.setColour (findColour (juce::TooltipWindow::outlineColourId));
+            g.drawRoundedRectangle (bounds.toFloat().reduced (0.5f, 0.5f), cornerSize, 1.0f);
+
+            getCachedTooltipLayout (text, findColour (juce::TooltipWindow::textColourId))
+                .draw (g, { (float) width, (float) height });
+        }
+
+    private:
+        mutable juce::String     cachedTooltipText;
+        mutable juce::Colour     cachedTooltipColour;
+        mutable juce::TextLayout cachedTooltipLayout;
     };
 
     // Apply per-knob arc color and standard slider styling.
@@ -869,6 +997,7 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
       brandLnF (std::make_unique<LivestreamLevelerLookAndFeel>())
 {
     setLookAndFeel (brandLnF.get());
+    tooltipWindow.setBufferedToImage (true);
 
     setResizable (false, false);
 
@@ -981,6 +1110,15 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     // Baseline for the modified flag: whatever state the editor opened with.
     presetSnapshot = captureParamSnapshot();
 
+    if (truePeakParam != nullptr)
+        currentTruePeakDb = mkc::TruePeakCeilings::dbFromIndex (truePeakParam->getIndex());
+    else
+        currentTruePeakDb = mkc::TruePeakCeilings::dbFromIndex (mkc::TruePeakCeilings::defaultIndex);
+    updateCeilingHitBounds (currentTruePeakDb);
+
+    addAndMakeVisible (meterPanel);
+    addAndMakeVisible (gainActivityPanel);
+
     // Labels — positioned manually in resized() so they sit below value text.
     styleLabel (inTrimLbl,     "Input Trim");
     styleLabel (targetLbl,     "Target LUFS");
@@ -1084,10 +1222,8 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
     resized();
     syncOverlayState();
 
-    // 60 Hz display clock; everything calibrated against the original
-    // 30 Hz tick runs on every other callback — see the two-clock note
-    // at the top of timerCallback().
-    startTimerHz (60);
+    // 30 Hz display + data clock matching the meter history push rate.
+    startTimerHz (30);
 
     // Standalone only: pin the operator's chosen I/O. A USB interface
     // re-enumerating, or Dante Virtual Soundcard starting because QLab or
@@ -1120,140 +1256,215 @@ LivestreamLevelerEditor::~LivestreamLevelerEditor()
 
 // ─────────────────────────────────────────────────────────────────────────────
 
-void LivestreamLevelerEditor::paint (juce::Graphics& g)
+juce::String LivestreamLevelerEditor::AutoHideTooltipWindow::getTipFor (juce::Component& c)
 {
-    g.fillAll (kCol_nearBlack);
-
-    // ── Header ────────────────────────────────────────────────────────────
-    // Clip-guarded: the 60 Hz meter repaints never dirty this region,
-    // so skip its text/image work unless the header actually needs
-    // painting (trial-day changes, tester-name updates,
-    // host-driven exposes).
-    if (g.clipRegionIntersects (juce::Rectangle<int> (0, 0, kWinW, kHeaderH)))
+    const auto raw = juce::TooltipWindow::getTipFor (c);
+    if (raw.isEmpty())
     {
-        // Title — vertically centered within the header
-        const auto titleFont = sansFontMedium (38.5f);
-        g.setColour (kCol_brandCream);
-        g.setFont (titleFont);
-        g.drawText ("Livestream Leveler",
-                    juce::Rectangle<int> (kPadX, 0, 480, kHeaderH),
-                    juce::Justification::centredLeft);
-
-        // Build/version string — right of the title, dim. Picks up
-        // JucePlugin_VersionString which JUCE derives from the project()
-        // VERSION in CMakeLists.txt. Lets a tester read off "v0.9.0" from
-        // a screenshot without having to dig in the DAW's plugin manager.
-        {
-            const int titleW = juce::GlyphArrangement::getStringWidthInt (titleFont, "Livestream Leveler");
-            auto vf = sansFont (12.5f, true);
-            vf.setExtraKerningFactor (0.06f);
-            g.setColour (kCol_dimText);
-            g.setFont (vf);
-            g.drawText ("v" + juce::String (JucePlugin_VersionString),
-                        juce::Rectangle<int> (kPadX + titleW + 14, 0, 120, kHeaderH),
-                        juce::Justification::centredLeft);
-        }
-
-        // Licensed line / trial countdown — sits below the title.
-        //   Licensed: dim "LICENSED / NAME" so every screenshot the
-        //   user takes shows who the build is registered to.
-        //   Unlicensed + in-trial: coral "TRIAL · N DAYS LEFT" so
-        //   they know the window is open but the chain is still
-        //   processing.
-        //   Unlicensed + trial-expired: handled by the overlay.
-        {
-            auto f = sansFont (10.5f, true);
-            f.setExtraKerningFactor (0.18f);
-            g.setFont (f);
-
-            const auto tagArea = licensedTagBounds();
-
-            if (proc.isLicensed())
-            {
-                const auto name = proc.getTesterName();
-                if (name.isNotEmpty())
-                {
-                    // Build the tag string. Paid (MKCL-) licenses carry
-                    // seat info so the user can see "1 OF 2 MACHINES" or
-                    // a coral over-limit warning. Beta (SLVL-) licenses
-                    // have seatCount = -1 and just show "LICENSED / NAME".
-                    // Paid tags are clickable (deactivate); busy shows
-                    // DEACTIVATING so a double-click doesn't re-fire.
-                    const int cnt = proc.getSeatCount();
-                    const int lim = proc.getSeatLimit();
-                    juce::String tag = "LICENSED / " + name;
-                    juce::Colour col = kCol_dimText;
-                    // U+00B7 middle dot via explicit UTF-8 bytes (0xC2 0xB7).
-                    // Bare "·" in the source literal was mojibake-ing as
-                    // "Â·" once it got to JUCE's String — depends on the
-                    // host's locale at compile time. fromUTF8 sidesteps it.
-                    const juce::String midDot = juce::String::fromUTF8 ("\xc2\xb7");
-                    if (proc.isDeactivationBusy())
-                    {
-                        tag += "   " + midDot + "   DEACTIVATING";
-                    }
-                    else if (cnt > 0)
-                    {
-                        if (lim > 0)
-                        {
-                            tag += "   " + midDot + "   " + juce::String (cnt) + " OF "
-                                 + juce::String (lim) + " MACHINES";
-                            if (cnt > lim)
-                                col = kCol_brandCoral.withAlpha (0.85f);
-                        }
-                        else if (lim == 0)
-                        {
-                            tag += "   " + midDot + "   " + juce::String (cnt) + " MACHINES";
-                        }
-                    }
-                    g.setColour (col);
-                    g.drawText (tag, tagArea, juce::Justification::centredLeft);
-                }
-            }
-            else if (proc.isTrialStarted() && ! proc.isDemoExpired())
-            {
-                const auto remaining = proc.getDemoRemainingMs();
-                const int days = mkc::trial::remainingWholeDays (remaining);
-                const juce::String midDot = juce::String::fromUTF8 ("\xc2\xb7");
-                juce::String str;
-                if (days <= 1)
-                    str = "TRIAL  " + midDot + "  LAST DAY";
-                else
-                    str = "TRIAL  " + midDot + "  " + juce::String (days) + " DAYS LEFT";
-                g.setColour (kCol_brandCoral.withAlpha (0.85f));
-                g.drawText (str, tagArea, juce::Justification::centredLeft);
-            }
-        }
-
-        // Header bottom border
-        g.setColour (kCol_border);
-        g.fillRect (juce::Rectangle<int> (0, kHeaderH, kWinW, 1));
-
-        // Logo (right of header, just left of the Show Mode / Bypass stack)
-        if (logoImage.isValid())
-        {
-            const float logoH = 39.33f;
-            const float logoW = logoH * (float) logoImage.getWidth() / (float) logoImage.getHeight();
-            const int rightStackW = kHeaderBtnW + kShowModeBtnW + kHeaderBtnGap;
-            const float logoX = (float) (kWinW - kPadX - rightStackW - 12) - logoW;
-            const float logoY = (kHeaderH - logoH) * 0.5f;
-            g.setOpacity (0.88f);
-            g.drawImage (logoImage,
-                         juce::Rectangle<float> (logoX, logoY, logoW, logoH),
-                         juce::RectanglePlacement::xLeft | juce::RectanglePlacement::yMid
-                         | juce::RectanglePlacement::onlyReduceInSize);
-            g.setOpacity (1.0f);
-        }
+        lastRawTip.clear();
+        timedOut = false;
+        return {};
     }
 
-    // ── Meter panel: rounded well with a teal banner header ──────────────
+    const auto mousePos = juce::Desktop::getInstance().getMainMouseSource().getScreenPosition();
+    const auto now      = juce::Time::getApproximateMillisecondCounter();
+
+    if (raw != lastRawTip || mousePos.getDistanceFrom (anchorScreenPos) > 8.0f)
+    {
+        lastRawTip      = raw;
+        anchorScreenPos = mousePos;
+        hoverStartMs    = now;
+        timedOut        = false;
+    }
+    else if (! timedOut && (now - hoverStartMs) > 8600u) // 600 ms delay + 8 s read window
+    {
+        timedOut = true;
+    }
+
+    return timedOut ? juce::String() : raw;
+}
+
+void LivestreamLevelerEditor::updateCeilingHitBounds (float truePeakDb)
+{
+    if (std::abs (truePeakDb - cachedCeilingHitDb) <= 1.0e-4f && ! ceilingHitBounds.isEmpty())
+        return;
+
+    cachedCeilingHitDb = truePeakDb;
+    ceilingHitBounds   = computeCeilingPillLayout (truePeakDb).hitBounds;
+}
+
+void LivestreamLevelerEditor::ensureEditorChrome (float scale)
+{
+    if (editorChromeImage.isValid() && std::abs (scale - editorChromeScale) <= 0.01f)
+        return;
+
+    editorChromeScale = scale;
+    const int pxW = std::max (1, juce::roundToInt ((float) kWinW * scale));
+    const int pxH = std::max (1, juce::roundToInt ((float) kWinH * scale));
+
+    editorChromeImage = juce::Image (juce::Image::RGB, pxW, pxH, false);
+    juce::Graphics g (editorChromeImage);
+    g.addTransform (juce::AffineTransform::scale ((float) pxW / (float) kWinW,
+                                                  (float) pxH / (float) kWinH));
+
+    g.fillAll (kCol_nearBlack);
+
+    // ── Header static chrome ──────────────────────────────────────────────
+    const auto titleFont = sansFontMedium (38.5f);
+    g.setColour (kCol_brandCream);
+    g.setFont (titleFont);
+    g.drawText ("Livestream Leveler",
+                juce::Rectangle<int> (kPadX, 0, 480, kHeaderH),
+                juce::Justification::centredLeft);
+
+    {
+        const int titleW = juce::GlyphArrangement::getStringWidthInt (titleFont, "Livestream Leveler");
+        auto vf = sansFont (12.5f, true);
+        vf.setExtraKerningFactor (0.06f);
+        g.setColour (kCol_dimText);
+        g.setFont (vf);
+        g.drawText ("v" + juce::String (JucePlugin_VersionString),
+                    juce::Rectangle<int> (kPadX + titleW + 14, 0, 120, kHeaderH),
+                    juce::Justification::centredLeft);
+    }
+
+    g.setColour (kCol_border);
+    g.fillRect (juce::Rectangle<int> (0, kHeaderH, kWinW, 1));
+
+    if (logoImage.isValid())
+    {
+        const float logoH = 39.33f;
+        const float logoW = logoH * (float) logoImage.getWidth() / (float) logoImage.getHeight();
+        const int rightStackW = kHeaderBtnW + kShowModeBtnW + kHeaderBtnGap;
+        const float logoX = (float) (kWinW - kPadX - rightStackW - 12) - logoW;
+        const float logoY = (kHeaderH - logoH) * 0.5f;
+        g.setOpacity (0.88f);
+        g.drawImage (logoImage,
+                     juce::Rectangle<float> (logoX, logoY, logoW, logoH),
+                     juce::RectanglePlacement::xLeft | juce::RectanglePlacement::yMid
+                     | juce::RectanglePlacement::onlyReduceInSize);
+        g.setOpacity (1.0f);
+    }
+
+    // ── Automatic Gain Control panel static chrome ────────────────────────
+    const int knobAreaW = kWinW - kKnobAreaX - kKnobAreaR;
+    const float left  = (float) kKnobAreaX;
+    const float w     = (float) knobAreaW;
+    const float bodyT = (float) (kKnobAreaY + kHeaderBarH);
+
+    const juce::Rectangle<float> body (left, bodyT, w, (float) kKnobPanelBodyH);
+    g.setColour (kCol_well);
+    g.fillRect (body);
+    g.setColour (kCol_brandCream.withAlpha (0.28f));
+    g.drawRect (body, 1.5f);
+
+    drawSectionBanner (g,
+                       juce::Rectangle<float> (left, (float) kKnobAreaY, w, (float) kHeaderBarH),
+                       "Automatic Gain Control", kCol_brandCoral);
+}
+
+void LivestreamLevelerEditor::paint (juce::Graphics& g)
+{
+    const float scale = juce::jlimit (1.0f, 4.0f,
+                                      g.getInternalContext().getPhysicalPixelScaleFactor());
+    ensureEditorChrome (scale);
+
+    // MeterPanel and GainActivityPanel are setOpaque(true) children, so JUCE's
+    // clipObscuredRegions excludes both from g before paint() runs — this blit
+    // only touches exposed header, margin, or knob-panel pixels.
+    g.drawImage (editorChromeImage,
+                 juce::Rectangle<float> (0.0f, 0.0f, (float) kWinW, (float) kWinH),
+                 juce::RectanglePlacement::stretchToFit);
+
+    // Dynamic licensed / trial countdown tag below the header title.
+    const auto tagArea = licensedTagBounds();
+    if (g.clipRegionIntersects (tagArea))
+    {
+        auto f = sansFont (10.5f, true);
+        f.setExtraKerningFactor (0.18f);
+        g.setFont (f);
+
+        if (proc.isLicensed())
+        {
+            const auto name = proc.getTesterName();
+            if (name.isNotEmpty())
+            {
+                const int cnt = proc.getSeatCount();
+                const int lim = proc.getSeatLimit();
+                juce::String tag = "LICENSED / " + name;
+                juce::Colour col = kCol_dimText;
+                const juce::String midDot = juce::String::fromUTF8 ("\xc2\xb7");
+                if (proc.isDeactivationBusy())
+                {
+                    tag += "   " + midDot + "   DEACTIVATING";
+                }
+                else if (cnt > 0)
+                {
+                    if (lim > 0)
+                    {
+                        tag += "   " + midDot + "   " + juce::String (cnt) + " OF "
+                             + juce::String (lim) + " MACHINES";
+                        if (cnt > lim)
+                            col = kCol_brandCoral.withAlpha (0.85f);
+                    }
+                    else if (lim == 0)
+                    {
+                        tag += "   " + midDot + "   " + juce::String (cnt) + " MACHINES";
+                    }
+                }
+                g.setColour (col);
+                g.drawText (tag, tagArea, juce::Justification::centredLeft);
+            }
+        }
+        else if (proc.isTrialStarted() && ! proc.isDemoExpired())
+        {
+            const auto remaining = proc.getDemoRemainingMs();
+            const int days = mkc::trial::remainingWholeDays (remaining);
+            const juce::String midDot = juce::String::fromUTF8 ("\xc2\xb7");
+            juce::String str;
+            if (days <= 1)
+                str = "TRIAL  " + midDot + "  LAST DAY";
+            else
+                str = "TRIAL  " + midDot + "  " + juce::String (days) + " DAYS LEFT";
+            g.setColour (kCol_brandCoral.withAlpha (0.85f));
+            g.drawText (str, tagArea, juce::Justification::centredLeft);
+        }
+    }
+}
+
+// ─── MeterPanel (opaque child component with cached static chrome) ──────────
+
+LivestreamLevelerEditor::MeterPanel::MeterPanel (LivestreamLevelerEditor& ownerIn)
+    : owner (ownerIn)
+{
+    setOpaque (true);
+    setInterceptsMouseClicks (false, false);
+}
+
+void LivestreamLevelerEditor::MeterPanel::ensureChrome (float scale)
+{
+    const int panelW = kMeterPanelW;
+    const int panelH = kWinH - kMeterPanelY - kMeterPanelB;
+    if (chromeImage.isValid() && std::abs (scale - chromeScale) <= 0.01f)
+        return;
+
+    chromeScale   = scale;
+    const int pxW = std::max (1, juce::roundToInt ((float) panelW * scale));
+    const int pxH = std::max (1, juce::roundToInt ((float) panelH * scale));
+
+    chromeImage = juce::Image (juce::Image::RGB, pxW, pxH, false);
+    juce::Graphics g (chromeImage);
+    g.addTransform (juce::AffineTransform::translation (-(float) kMeterPanelX, -(float) kMeterPanelY)
+                        .scaled ((float) pxW / (float) panelW,
+                                 (float) pxH / (float) panelH));
+
+    g.fillAll (kCol_nearBlack);
+
     const auto panelBounds = juce::Rectangle<float> ((float) kMeterPanelX, (float) kMeterPanelY,
-                                                     (float) kMeterPanelW,
-                                                     (float) (kWinH - kMeterPanelY - kMeterPanelB));
+                                                     (float) panelW, (float) panelH);
     g.setColour (kCol_well);
     g.fillRoundedRectangle (panelBounds, 4.0f);
 
-    // Teal banner across the top of the panel, clipped to the rounded shape
     {
         juce::Graphics::ScopedSaveState s (g);
         juce::Path clip;
@@ -1266,9 +1477,6 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
     g.setColour (kCol_border);
     g.drawRoundedRectangle (panelBounds, 4.0f, 1.0f);
 
-    // "METERS" banner content — same treatment as the AGC / Gain Activity
-    // bars, with a tan accent rect on the left so each section's accent
-    // reads as a different sub-brand.
     {
         g.setColour (kCol_brandTan);
         g.fillRect (juce::Rectangle<float> (panelBounds.getX() + 16.0f,
@@ -1286,8 +1494,6 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
                     juce::Justification::centredLeft);
     }
 
-    // ── Meter columns ─────────────────────────────────────────────────────
-    // colX/colW define the *column* footprint; bar geometry is centered within.
     auto drawColLabel = [&] (int colX, int colW, const juce::String& label, juce::Colour col)
     {
         auto f = sansFont (11.5f, true);
@@ -1299,32 +1505,17 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
                     juce::Justification::centred);
     };
 
-    auto drawColReadout = [&] (int colX, int colW, const juce::String& value, juce::Colour col)
+    // LUFS heading, scale tick labels, dark bar well, and IN/OUT sub-labels.
     {
-        g.setColour (col);
-        g.setFont (monoFont (12.5f));
-        g.drawText (value,
-                    juce::Rectangle<int> (colX, kReadoutY + kLabelLineH + 3, colW, kReadoutH),
+        auto f = sansFont (16.8f, true);
+        f.setExtraKerningFactor (0.10f);
+        g.setColour (kCol_brandCream);
+        g.setFont (f);
+        g.drawText ("LUFS",
+                    juce::Rectangle<int> (kLufsBarX, kReadoutY,
+                                          kLufsBarW, kLabelLineH + 4),
                     juce::Justification::centred);
-    };
 
-    // ── LUFS bar + dB scale strip + markers ───────────────────────────────
-    {
-        // "LUFS" header centered over the full bar. Numeric readout itself
-        // lives in the hero callout below the meters; this is just the
-        // column heading.
-        {
-            auto f = sansFont (16.8f, true);
-            f.setExtraKerningFactor (0.10f);
-            g.setColour (kCol_brandCream);
-            g.setFont (f);
-            g.drawText ("LUFS",
-                        juce::Rectangle<int> (kLufsBarX, kReadoutY,
-                                              kLufsBarW, kLabelLineH + 4),
-                        juce::Justification::centred);
-        }
-
-        // Tick numbers in tick strip on bar's left
         g.setColour (kCol_dimText);
         g.setFont (monoFont (11.0f));
         for (float lvl : { 0.0f, -10.0f, -20.0f, -30.0f, -40.0f, -50.0f })
@@ -1335,9 +1526,6 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
                         juce::Justification::centredRight);
         }
 
-        // Bar background — single rounded rect across both halves so the
-        // outline reads as one meter. The IN/OUT split happens inside via
-        // the two cream fills and the center divider.
         const juce::Rectangle<float> lufsBar ((float) kLufsBarX, (float) kBarTopY,
                                               (float) kLufsBarW, (float) kBarH);
         const float centerX = lufsBar.getX() + lufsBar.getWidth() * 0.5f;
@@ -1349,433 +1537,65 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
         g.setColour (kCol_well);
         g.fillRoundedRectangle (lufsBar, 3.0f);
 
-        // The band under the floor line is the waterline: always visible,
-        // so the hold zone reads as a region instead of a thin mark.
-        // The activity wash below brightens it while the hold is on.
-        {
-            const float gy = lufsToY (currentFloorLufs);
-            juce::Graphics::ScopedSaveState s (g);
-            juce::Path clip;
-            clip.addRoundedRectangle (lufsBar, 3.0f);
-            g.reduceClipRegion (clip);
-            g.setColour (kCol_brandSage.withAlpha (0.10f));
-            g.fillRect (lufsBar.withTop (gy));
-        }
-
-        // Floor-active sage tint spans both halves — the floor hold is
-        // an AGC condition that informs the whole picture, not one side.
-        if (currentFloorActivity > 0.01f)
-        {
-            const float gy = lufsToY (currentFloorLufs);
-            juce::Graphics::ScopedSaveState s (g);
-            juce::Path clip;
-            clip.addRoundedRectangle (lufsBar, 3.0f);
-            g.reduceClipRegion (clip);
-            g.setColour (kCol_brandSage.withAlpha (0.13f * currentFloorActivity));
-            g.fillRect (lufsBar.withTop (gy));
-        }
-
-        // Cream gradient fills — IN side from currentInputLufs (post-trim,
-        // pre-AGC), OUT side from currentLufs (post-chain). Same gradient
-        // recipe and clip mask so both halves read as the same meter.
-        auto fillHalf = [&] (const juce::Rectangle<float>& half, float lufs)
-        {
-            if (lufs <= -90.0f) return;
-            const float fillTop = lufsToY (lufs);
-            juce::Graphics::ScopedSaveState s (g);
-            juce::Path clip;
-            clip.addRoundedRectangle (lufsBar, 3.0f);
-            g.reduceClipRegion (clip);
-
-            juce::ColourGradient grad (kCol_brandCream.withAlpha (0.5f), half.getX(), fillTop,
-                                       kCol_brandCream,                  half.getX(), lufsBar.getBottom(),
-                                       false);
-            g.setGradientFill (grad);
-            g.fillRect (half.withTop (fillTop));
-        };
-        fillHalf (inHalf,  currentInputLufs);
-        fillHalf (outHalf, currentLufs);
-
-        // Tick lines across both halves
-        g.setColour (juce::Colour::fromFloatRGBA (1.0f, 1.0f, 1.0f, 0.06f));
-        for (float lvl : { 0.0f, -10.0f, -20.0f, -30.0f, -40.0f, -50.0f })
-        {
-            const float ty = lufsToY (lvl);
-            g.drawHorizontalLine ((int) ty, lufsBar.getX(), lufsBar.getRight());
-        }
-
-        // Bar border
-        g.setColour (kCol_border);
-        g.drawRoundedRectangle (lufsBar, 3.0f, 1.0f);
-
-        // IN | OUT hairline divider — drawn after fills, before markers,
-        // so it shows at silence (where there's no fill cliff to imply the
-        // split) but doesn't break the visual continuity of TRGT/SPEECH
-        // lines when those paint over it. Slight cream tint so it reads
-        // against both the dark well and the cream fill.
-        g.setColour (kCol_brandCream.withAlpha (0.22f));
-        g.fillRect (juce::Rectangle<float> (centerX - 0.5f, lufsBar.getY(),
-                                            1.0f, lufsBar.getHeight()));
-
-        // IN / OUT sub-labels — sit in the row beneath the "LUFS" header,
-        // matching the y-band where other columns show their numeric
-        // readouts. Dim cream so they don't fight the main LUFS header
-        // for visual priority.
-        {
-            auto sf = sansFont (11.5f, true);
-            sf.setExtraKerningFactor (0.08f);
-            g.setFont (sf);
-            g.setColour (kCol_midText);
-            const int subY = kReadoutY + kLabelLineH + 3;
-            g.drawText ("IN",
-                        juce::Rectangle<int> ((int) inHalf.getX(), subY,
-                                              (int) inHalf.getWidth(), kReadoutH),
-                        juce::Justification::centred);
-            g.drawText ("OUT",
-                        juce::Rectangle<int> ((int) outHalf.getX(), subY,
-                                              (int) outHalf.getWidth(), kReadoutH),
-                        juce::Justification::centred);
-        }
-
-        // FLOOR marker (sage) — the line and the word. The value stays
-        // off the label; the gutter is too narrow and the number wraps.
-        {
-            const float gy = lufsToY (currentFloorLufs);
-            const auto col = kCol_brandSage.interpolatedWith (kCol_floorActive,
-                                                              0.55f + 0.45f * currentFloorActivity);
-            const float th = 2.5f + 0.5f * currentFloorActivity;
-            g.setColour (col);
-            g.fillRect (juce::Rectangle<float> (lufsBar.getX() - 4.0f, gy - th * 0.5f,
-                                                kLufsBarW + 8.0f, th));
-
-            const auto labelBounds = juce::Rectangle<int> (
-                kSitLineLabelX, (int) gy - 8, kVbiasLabelW, 16);
-            if (floorSelected)
-            {
-                g.setColour (kCol_brandSage.withAlpha (0.40f));
-                g.drawRoundedRectangle (labelBounds.toFloat().expanded (3.0f, 2.0f),
-                                        2.0f, 1.2f);
-                g.setColour (kCol_brandCream);
-            }
-            auto lf = sansFont (12.0f, true);
-            g.setFont (lf);
-            g.drawFittedText ("FLOOR", labelBounds,
-                              juce::Justification::centredLeft, 1);
-        }
-
-        // TRGT marker (coral) — line + "TRGT" label to the RIGHT
-        {
-            const float ty = lufsToY (currentTargetLufs);
-            constexpr float th = 2.5f;
-            g.setColour (kCol_brandCoral.withAlpha (0.9f));
-            g.fillRect (juce::Rectangle<float> (lufsBar.getX() - 4.0f, ty - th * 0.5f,
-                                                kLufsBarW + 8.0f, th));
-
-            const auto labelBounds = juce::Rectangle<int> (
-                kSitLineLabelX, (int) ty - 8, kTrgtLabelW, 16);
-            if (targetSelected)
-            {
-                g.setColour (kCol_brandCoral.withAlpha (0.40f));
-                g.drawRoundedRectangle (labelBounds.toFloat().expanded (3.0f, 2.0f),
-                                        2.0f, 1.2f);
-                g.setColour (kCol_brandCream);
-            }
-            else
-                g.setColour (kCol_brandCoral);
-            auto lf = sansFont (12.6f, true);
-            g.setFont (lf);
-            g.drawText ("TRGT", labelBounds, juce::Justification::centredLeft);
-        }
-
-        // VBIAS marker (sage, dashed) — the live effective target the
-        // AGC is steering toward right now: TRGT − (live voice bias,
-        // from the detector). While the detector says music the bias is
-        // ~0, the effective target IS the TRGT line, and this marker
-        // hides. When a person is out front, the line walks down from
-        // TRGT by the engaged bias amount and labels itself — so an
-        // operator trimming input against a solo voice sees the level
-        // land on VBIAS instead of an AGC that looks like it's
-        // undershooting TRGT. (v0.8.x drew this line at the knob
-        // value — a static goalpost. The VBIAS column still shows the
-        // live bias amount in LU; the Input Trim ring still shows the
-        // knob-value goalpost zone for soundcheck aiming.)
-        // Fades in/out over ~150 ms (speechFadeNorm) instead of popping
-        // at the threshold; position rides the display-ballistic bias so
-        // the line glides back up to TRGT while it fades.
-        if (speechFadeNorm > 0.01f)
-        {
-            const float vy = lufsToY (currentTargetLufs - dispBiasDb);
-            const float dashes[] = { 3.0f, 2.5f };
-            g.setColour (kCol_brandSage.withAlpha (0.9f * speechFadeNorm));
-            g.drawDashedLine (juce::Line<float> (lufsBar.getX() - 2.0f, vy,
-                                                  lufsBar.getRight() + 2.0f, vy),
-                              dashes, 2, 1.5f);
-
-            auto lf = sansFont (12.0f, true);
-            g.setColour (kCol_brandSage.withAlpha (speechFadeNorm));
-            g.setFont (lf);
-            g.drawFittedText ("VOICE",
-                              juce::Rectangle<int> (kSitLineLabelX, (int) vy - 8, kVbiasLabelW, 16),
-                              juce::Justification::centredLeft, 1);
-        }
+        auto sf = sansFont (11.5f, true);
+        sf.setExtraKerningFactor (0.08f);
+        g.setFont (sf);
+        g.setColour (kCol_midText);
+        const int subY = kReadoutY + kLabelLineH + 3;
+        g.drawText ("IN",
+                    juce::Rectangle<int> ((int) inHalf.getX(), subY,
+                                          (int) inHalf.getWidth(), kReadoutH),
+                    juce::Justification::centred);
+        g.drawText ("OUT",
+                    juce::Rectangle<int> ((int) outHalf.getX(), subY,
+                                          (int) outHalf.getWidth(), kReadoutH),
+                    juce::Justification::centred);
     }
 
-    // ── AGC floating bar ──────────────────────────────────────────────────
-    // Scaled to the LUFS bar (1 dB AGC = 1 dB LUFS in pixels). Max boost and
-    // max cut draw as outlined "headroom" zones above and below the target
-    // line, and the live AGC gain fills upward (boost / sage) or downward
-    // (cut / coral) within them. Everything stays within the LUFS bar's
-    // vertical span so the AGC tab always reads in the same space as the
-    // material it's correcting.
-    {
-        // Bar fill and label colour ride the display-ballistic value so
-        // motion is continuous between data ticks; the numeral comes
-        // from the ~7.5 Hz readout snapshot so digits don't strobe.
-        const float agcDb = -dispLvlGr;   // +ve = boost, -ve = cut
+    // Thin column static labels + dark bar wells (AGC label itself animates colour, so stays dynamic).
+    g.setColour (kCol_well);
+    g.fillRect (juce::Rectangle<float> ((float) kAgcBarX, (float) kBarTopY,
+                                        (float) kThinBarW, (float) kBarH));
 
-        // Animated label color: dim → fully colored as |agcDb| approaches ~1.5
-        const float fade = juce::jlimit (0.0f, 1.0f, std::abs (agcDb) / 1.5f);
-        const auto baseRgb = agcDb >= 0.0f ? kCol_brandSage : kCol_brandCoral;
-        const auto dimCol = kCol_brandCream.withAlpha (0.75f);
-        const auto labelCol = dimCol.interpolatedWith (baseRgb.withAlpha (0.75f + fade * 0.25f), fade * 0.7f + 0.3f);
+    drawColLabel (kDBiasColX, kThinColW, "VOICE", kCol_brandSage);
+    g.setColour (kCol_well);
+    g.fillRoundedRectangle (juce::Rectangle<float> ((float) kDBiasBarX, (float) kBarTopY,
+                                                    (float) kThinBarW, (float) kBarH), 2.0f);
 
-        // Sign from the value as displayed (whole tenths), not the raw float:
-        // a tiny negative like -0.02 used to read "+-0.0" — the >= 0 test and
-        // the formatter disagreed about negative zero.
-        const int agcTenths = (int) std::lround (readoutAgcDb * 10.0f);
-        const auto agcStr = juce::String (agcTenths < 0 ? "-" : "+")
-                          + juce::String ((float) std::abs (agcTenths) / 10.0f, 1);
-        drawColLabel   (kAgcColX, kThinColW, "AGC",   labelCol);
-        drawColReadout (kAgcColX, kThinColW, agcStr,  labelCol);
+    drawColLabel (kLimColX, kThinColW, "LIM", kCol_brandCoral.brighter (0.25f));
+    g.setColour (kCol_well);
+    g.fillRoundedRectangle (juce::Rectangle<float> ((float) kLimBarX, (float) kBarTopY,
+                                                    (float) kThinBarW, (float) kBarH), 2.0f);
 
-        const juce::Rectangle<float> rect ((float) kAgcBarX, (float) kBarTopY,
-                                           (float) kThinBarW, (float) kBarH);
+    drawColLabel (kPeakColX, kThinColW, "PEAK", kCol_brandTan.brighter (0.35f));
+    g.setColour (kCol_well);
+    g.fillRoundedRectangle (juce::Rectangle<float> ((float) kPeakBarX, (float) kBarTopY,
+                                                    (float) kThinBarW, (float) kBarH), 2.0f);
 
-        // Background well across the AGC tab (shows where there's no zone)
-        g.setColour (kCol_well);
-        g.fillRect (rect);
-
-        const float centerY  = lufsToY (currentTargetLufs);
-        const float pixPerDb = (float) kBarH / (kLufsTop - kLufsBottom);   // 4.67 px/dB
-
-        constexpr float kAgcTopBound    = (float) kBarTopY;
-        constexpr float kAgcBottomBound = (float) kBarBottomY;
-
-        const float boostTop  = juce::jmax (kAgcTopBound,
-                                            centerY - currentAgcBoostLimitDb * pixPerDb);
-        const float cutBottom = juce::jmin (kAgcBottomBound,
-                                            centerY - currentAgcCutLimitDb * pixPerDb);   // currentAgcCutLimitDb < 0
-
-        const juce::Rectangle<float> boostZone (rect.getX(), boostTop,
-                                                rect.getWidth(), centerY - boostTop);
-        const juce::Rectangle<float> cutZone   (rect.getX(), centerY,
-                                                rect.getWidth(), cutBottom - centerY);
-
-        // 1 — empty headroom rectangles (slightly lifted off the well)
-        const auto agcZoneBg = juce::Colour::fromRGB (0x05, 0x10, 0x14);
-        g.setColour (agcZoneBg);
-        if (currentAgcBoostLimitDb  >  0.05f) g.fillRect (boostZone);
-        if (currentAgcCutLimitDb   < -0.05f) g.fillRect (cutZone);
-
-        // 2 — live gain motion within those zones
-        if (agcDb > 0.05f && currentAgcBoostLimitDb > 0.05f)
-        {
-            const float h = std::min (agcDb * pixPerDb, boostZone.getHeight());
-            g.setColour (kCol_brandSage);
-            g.fillRect (juce::Rectangle<float> (rect.getX(), centerY - h, rect.getWidth(), h));
-        }
-        else if (agcDb < -0.05f && currentAgcCutLimitDb < -0.05f)
-        {
-            const float h = std::min (-agcDb * pixPerDb, cutZone.getHeight());
-            g.setColour (kCol_brandCoral);
-            g.fillRect (juce::Rectangle<float> (rect.getX(), centerY, rect.getWidth(), h));
-        }
-
-        // 3 — cream outline around each zone so they read against the panel
-        g.setColour (kCol_brandCream.withAlpha (0.4f));
-        if (currentAgcBoostLimitDb  >  0.05f) g.drawRect (boostZone, 1.0f);
-        if (currentAgcCutLimitDb   < -0.05f) g.drawRect (cutZone,   1.0f);
-
-        // 4 — target line crossing the zone boundary
-        g.setColour (kCol_brandCream);
-        g.fillRect (juce::Rectangle<float> (rect.getX() - 1.0f, centerY - 0.75f,
-                                            rect.getWidth() + 2.0f, 1.5f));
-
-        // 5 — outer border of the AGC tab
-        g.setColour (kCol_border);
-        g.drawRect (rect, 1.0f);
-    }
-
-    // ── DBIAS bar (sage, fills from top) ──────────────────────────────────
-    {
-        constexpr float maxBiasDb = 10.0f;
-        const float frac = juce::jlimit (0.0f, 1.0f, dispBiasDb / maxBiasDb);
-        const auto dbiasStr = juce::String (readoutBiasDb, 1);
-        const auto dbiasLabelCol = kCol_brandSage;
-        drawColLabel   (kDBiasColX, kThinColW, "VOICE",  dbiasLabelCol);
-        drawColReadout (kDBiasColX, kThinColW, dbiasStr, dbiasLabelCol);
-
-        const juce::Rectangle<float> rect ((float) kDBiasBarX, (float) kBarTopY,
-                                           (float) kThinBarW, (float) kBarH);
-        g.setColour (kCol_well);
-        g.fillRoundedRectangle (rect, 2.0f);
-
-        const float fillH = frac * (float) kBarH;
-        if (fillH > 0.5f)
-        {
-            juce::Graphics::ScopedSaveState s (g);
-            juce::Path clip;
-            clip.addRoundedRectangle (rect, 2.0f);
-            g.reduceClipRegion (clip);
-            g.setColour (kCol_brandSage);
-            g.fillRect (rect.withHeight (fillH));
-        }
-
-        g.setColour (kCol_border);
-        g.drawRoundedRectangle (rect, 2.0f, 1.0f);
-    }
-
-    // ── LIM bar (coral, fills from top) ───────────────────────────────────
-    {
-        constexpr float maxGrDb = 12.0f;
-        const float frac = juce::jlimit (0.0f, 1.0f, dispLimGr / maxGrDb);
-        const auto limStr = juce::String (readoutLimGr, 1);
-        const auto limLabelCol = kCol_brandCoral.brighter (0.25f);
-        drawColLabel   (kLimColX, kThinColW, "LIM",   limLabelCol);
-        drawColReadout (kLimColX, kThinColW, limStr,  limLabelCol);
-
-        const juce::Rectangle<float> rect ((float) kLimBarX, (float) kBarTopY,
-                                           (float) kThinBarW, (float) kBarH);
-        g.setColour (kCol_well);
-        g.fillRoundedRectangle (rect, 2.0f);
-
-        const float fillH = frac * (float) kBarH;
-        if (fillH > 0.5f)
-        {
-            juce::Graphics::ScopedSaveState s (g);
-            juce::Path clip;
-            clip.addRoundedRectangle (rect, 2.0f);
-            g.reduceClipRegion (clip);
-            g.setColour (kCol_brandCoral);
-            g.fillRect (rect.withHeight (fillH));
-        }
-
-        g.setColour (kCol_border);
-        g.drawRoundedRectangle (rect, 2.0f, 1.0f);
-    }
-
-    // ── PEAK ballistics meter (RMS deep tan + inst peak tan + cream hold) ─
-    {
-        // Readout (and its clip colour) follow the throttled snapshot so
-        // the digits don't strobe; the hold line below stays live.
-        const bool clipping = readoutPeakDb > 0.0f;
-        const auto holdStr = juce::String (readoutPeakDb, 1);
-
-        const auto peakLabelCol = kCol_brandTan.brighter (0.35f);
-        drawColLabel   (kPeakColX, kThinColW, "PEAK",  peakLabelCol);
-        drawColReadout (kPeakColX, kThinColW, holdStr,
-                        clipping ? kCol_brandCoral.brighter (0.25f) : peakLabelCol);
-
-        const juce::Rectangle<float> rect ((float) kPeakBarX, (float) kBarTopY,
-                                           (float) kThinBarW, (float) kBarH);
-        g.setColour (kCol_well);
-        g.fillRoundedRectangle (rect, 2.0f);
-
-        // RMS fill (deep tan)
-        {
-            const float ry = peakToY (rmsSmoothDb);
-            const float fillH = (float) kBarBottomY - ry;
-            if (fillH > 0.5f)
-            {
-                juce::Graphics::ScopedSaveState s (g);
-                juce::Path clip;
-                clip.addRoundedRectangle (rect, 2.0f);
-                g.reduceClipRegion (clip);
-                g.setColour (kCol_brandTan.darker (0.45f));
-                g.fillRect (juce::Rectangle<float> (rect.getX(), ry, rect.getWidth(), fillH));
-            }
-        }
-
-        // Instant peak fill (brand tan) — drawn over RMS
-        {
-            const float py = peakToY (currentPeakDb);
-            const float fillH = (float) kBarBottomY - py;
-            if (fillH > 0.5f)
-            {
-                juce::Graphics::ScopedSaveState s (g);
-                juce::Path clip;
-                clip.addRoundedRectangle (rect, 2.0f);
-                g.reduceClipRegion (clip);
-                g.setColour (kCol_brandTan);
-                g.fillRect (juce::Rectangle<float> (rect.getX(), py, rect.getWidth(), fillH));
-            }
-        }
-
-        // CEILING marker (coral, dashed) — the True Peak limiter's
-        // brickwall. Click the CEILING readout on the Gain Activity
-        // banner to cycle −0.5 / −1 / −2 / −3 / −6 dBTP.
-        {
-            const float cy = peakToY (currentTruePeakDb);
-            const float dashes[] = { 3.0f, 2.5f };
-            g.setColour (kCol_brandCoral.withAlpha (0.9f));
-            g.drawDashedLine (juce::Line<float> (rect.getX() - 2.0f, cy,
-                                                 rect.getRight() + 2.0f, cy),
-                              dashes, 2, 1.5f);
-        }
-
-        // Peak hold line — cream reads cleanly on tan; coral when held above 0
-        {
-            const float hy = peakToY (peakHoldDb);
-            g.setColour (clipping ? kCol_brandCoral : kCol_brandCream);
-            g.fillRect (juce::Rectangle<float> (rect.getX(), hy - 1.0f, rect.getWidth(), 2.0f));
-        }
-
-        g.setColour (kCol_border);
-        g.drawRoundedRectangle (rect, 2.0f, 1.0f);
-    }
-
-    // ── LUFS hero callout — below the meter bars ──────────────────────────
-    // Two big readouts side by side: SHORT TERM (3 s — sage, the
-    // operator's live reference) on the left, INTEGRATED (gated, since
-    // reset — coral, the number streaming platforms actually normalize
-    // on) on the right. Live value leads, contract value concludes.
-    // Integrated replaced the old MOMENTARY readout in v0.9: momentary
-    // duplicated what the LUFS bar already shows, while integrated is
-    // proof of delivery. Click the INTEGRATED half to reset it at
-    // stream start; the clock in its corner shows how much program the
-    // number represents.
+    // Hero callout static box, border, divider, accents, and captions.
     {
         const auto box = heroBoxBounds();
-
         g.setColour (kCol_deepBlack);
         g.fillRoundedRectangle (box, 5.0f);
         g.setColour (kCol_brandCream.withAlpha (0.22f));
         g.drawRoundedRectangle (box, 5.0f, 1.5f);
 
-        // Vertical divider down the middle
         g.setColour (kCol_brandCream.withAlpha (0.10f));
         g.fillRect (juce::Rectangle<float> (box.getCentreX() - 0.5f,
                                             box.getY() + 12.0f,
                                             1.0f,
                                             box.getHeight() - 24.0f));
 
-        auto drawHalf = [&] (juce::Rectangle<float> half,
-                              const juce::String& caption,
-                              const juce::String& subRight,
-                              juce::Colour accent,
-                              float valueDb)
+        auto drawHeroChrome = [&] (juce::Rectangle<float> half,
+                                   const juce::String& caption,
+                                   juce::Colour accent)
         {
-            // Accent rect on the left edge of this half
             g.setColour (accent);
             g.fillRect (juce::Rectangle<float> (half.getX() + 10.0f,
                                                 half.getY() + 12.0f,
                                                 3.0f,
                                                 half.getHeight() - 24.0f));
 
-            // Caption — full width of the half. The elapsed clock used
-            // to share this row, which squeezed "INTEGRATED" into an
-            // ellipsis at the half's width; the clock lives in the
-            // bottom-right strip instead.
             auto headF = sansFont (13.0f, true);
             headF.setExtraKerningFactor (0.18f);
             g.setColour (kCol_brandCream.withAlpha (0.95f));
@@ -1784,119 +1604,414 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
                               juce::Rectangle<int> ((int) half.getX() + 20, (int) half.getY() + 10,
                                                     (int) half.getWidth() - 24, 16),
                               juce::Justification::centredLeft, 1);
+        };
 
-            // Big number — bottom-trimmed to keep a clear strip for the
-            // clock row. Both halves trim so the two numbers share a
-            // centerline whether or not a clock is drawn.
+        const auto leftHalf  = juce::Rectangle<float> (box.getX(), box.getY(),
+                                                       box.getWidth() * 0.5f, box.getHeight());
+        const auto rightHalf = juce::Rectangle<float> (box.getCentreX(), box.getY(),
+                                                       box.getWidth() * 0.5f, box.getHeight());
+        drawHeroChrome (leftHalf,  "SHORT TERM", kCol_brandSage);
+        drawHeroChrome (rightHalf, "INTEGRATED", kCol_brandCoral);
+    }
+}
+
+void LivestreamLevelerEditor::MeterPanel::paint (juce::Graphics& g)
+{
+    const float scale = juce::jlimit (1.0f, 4.0f,
+                                      g.getInternalContext().getPhysicalPixelScaleFactor());
+    ensureChrome (scale);
+
+    g.drawImage (chromeImage, getLocalBounds().toFloat(),
+                 juce::RectanglePlacement::stretchToFit);
+
+    // Shift into editor coordinates so every shared layout constant and
+    // helper (lufsToY, peakToY, heroBoxBounds) lines up identically with hit-testing.
+    g.setOrigin (-kMeterPanelX, -kMeterPanelY);
+
+    const juce::Rectangle<int> columnsClip (kMeterPanelX, kReadoutY - 2,
+                                            kMeterPanelW, kBarBottomY - kReadoutY + 24);
+    if (g.clipRegionIntersects (columnsClip))
+    {
+        auto drawColLabel = [&] (int colX, int colW, const juce::String& label, juce::Colour col)
+        {
+            auto f = sansFont (11.5f, true);
+            f.setExtraKerningFactor (0.06f);
+            g.setColour (col);
+            g.setFont (f);
+            g.drawText (label,
+                        juce::Rectangle<int> (colX, kReadoutY, colW, kLabelLineH),
+                        juce::Justification::centred);
+        };
+
+        auto drawColReadout = [&] (int colX, int colW, const juce::String& value, juce::Colour col)
+        {
+            g.setColour (col);
+            g.setFont (monoFont (12.5f));
+            g.drawText (value,
+                        juce::Rectangle<int> (colX, kReadoutY + kLabelLineH + 3, colW, kReadoutH),
+                        juce::Justification::centred);
+        };
+
+        // ── LUFS bar dynamic fills + markers ──────────────────────────────
+        {
+            const juce::Rectangle<float> lufsBar ((float) kLufsBarX, (float) kBarTopY,
+                                                  (float) kLufsBarW, (float) kBarH);
+            const float centerX = lufsBar.getX() + lufsBar.getWidth() * 0.5f;
+            const juce::Rectangle<float> inHalf  (lufsBar.getX(), lufsBar.getY(),
+                                                  centerX - lufsBar.getX(), lufsBar.getHeight());
+            const juce::Rectangle<float> outHalf (centerX, lufsBar.getY(),
+                                                  lufsBar.getRight() - centerX, lufsBar.getHeight());
+
+            // Clip once for all interior bar washes + gradient fills.
+            {
+                const float gy = lufsToY (owner.currentFloorLufs);
+                juce::Graphics::ScopedSaveState s (g);
+                juce::Path clip;
+                clip.addRoundedRectangle (lufsBar, 3.0f);
+                g.reduceClipRegion (clip);
+
+                g.setColour (kCol_brandSage.withAlpha (0.10f + 0.13f * owner.currentFloorActivity));
+                g.fillRect (lufsBar.withTop (gy));
+
+                auto fillHalf = [&] (const juce::Rectangle<float>& half, float lufs)
+                {
+                    if (lufs <= -90.0f) return;
+                    const float fillTop = lufsToY (lufs);
+                    juce::ColourGradient grad (kCol_brandCream.withAlpha (0.5f), half.getX(), fillTop,
+                                               kCol_brandCream,                  half.getX(), lufsBar.getBottom(),
+                                               false);
+                    g.setGradientFill (grad);
+                    g.fillRect (half.withTop (fillTop));
+                };
+                fillHalf (inHalf,  owner.currentInputLufs);
+                fillHalf (outHalf, owner.currentLufs);
+            }
+
+            g.setColour (juce::Colour::fromFloatRGBA (1.0f, 1.0f, 1.0f, 0.06f));
+            for (float lvl : { 0.0f, -10.0f, -20.0f, -30.0f, -40.0f, -50.0f })
+            {
+                const float ty = lufsToY (lvl);
+                g.drawHorizontalLine ((int) ty, lufsBar.getX(), lufsBar.getRight());
+            }
+
+            g.setColour (kCol_border);
+            g.drawRoundedRectangle (lufsBar, 3.0f, 1.0f);
+
+            g.setColour (kCol_brandCream.withAlpha (0.22f));
+            g.fillRect (juce::Rectangle<float> (centerX - 0.5f, lufsBar.getY(),
+                                                1.0f, lufsBar.getHeight()));
+
+            // FLOOR marker (sage)
+            {
+                const float gy = lufsToY (owner.currentFloorLufs);
+                const auto col = kCol_brandSage.interpolatedWith (kCol_floorActive,
+                                                                  0.55f + 0.45f * owner.currentFloorActivity);
+                const float th = 2.5f + 0.5f * owner.currentFloorActivity;
+                g.setColour (col);
+                g.fillRect (juce::Rectangle<float> (lufsBar.getX() - 4.0f, gy - th * 0.5f,
+                                                    kLufsBarW + 8.0f, th));
+
+                const auto labelBounds = juce::Rectangle<int> (
+                    kSitLineLabelX, (int) gy - 8, kVbiasLabelW, 16);
+                if (owner.floorSelected)
+                {
+                    g.setColour (kCol_brandSage.withAlpha (0.40f));
+                    g.drawRoundedRectangle (labelBounds.toFloat().expanded (3.0f, 2.0f),
+                                            2.0f, 1.2f);
+                    g.setColour (kCol_brandCream);
+                }
+                auto lf = sansFont (12.0f, true);
+                g.setFont (lf);
+                g.drawFittedText ("FLOOR", labelBounds,
+                                  juce::Justification::centredLeft, 1);
+            }
+
+            // TRGT marker (coral)
+            {
+                const float ty = lufsToY (owner.currentTargetLufs);
+                constexpr float th = 2.5f;
+                g.setColour (kCol_brandCoral.withAlpha (0.9f));
+                g.fillRect (juce::Rectangle<float> (lufsBar.getX() - 4.0f, ty - th * 0.5f,
+                                                    kLufsBarW + 8.0f, th));
+
+                const auto labelBounds = juce::Rectangle<int> (
+                    kSitLineLabelX, (int) ty - 8, kTrgtLabelW, 16);
+                if (owner.targetSelected)
+                {
+                    g.setColour (kCol_brandCoral.withAlpha (0.40f));
+                    g.drawRoundedRectangle (labelBounds.toFloat().expanded (3.0f, 2.0f),
+                                            2.0f, 1.2f);
+                    g.setColour (kCol_brandCream);
+                }
+                else
+                {
+                    g.setColour (kCol_brandCoral);
+                }
+                auto lf = sansFont (12.6f, true);
+                g.setFont (lf);
+                g.drawText ("TRGT", labelBounds, juce::Justification::centredLeft);
+            }
+
+            // VOICE (effective target) marker
+            if (owner.speechFadeNorm > 0.01f)
+            {
+                const float vy = lufsToY (owner.currentTargetLufs - owner.dispBiasDb);
+                const float dashes[] = { 3.0f, 2.5f };
+                g.setColour (kCol_brandSage.withAlpha (0.9f * owner.speechFadeNorm));
+                g.drawDashedLine (juce::Line<float> (lufsBar.getX() - 2.0f, vy,
+                                                     lufsBar.getRight() + 2.0f, vy),
+                                  dashes, 2, 1.5f);
+
+                auto lf = sansFont (12.0f, true);
+                g.setColour (kCol_brandSage.withAlpha (owner.speechFadeNorm));
+                g.setFont (lf);
+                g.drawFittedText ("VOICE",
+                                  juce::Rectangle<int> (kSitLineLabelX, (int) vy - 8, kVbiasLabelW, 16),
+                                  juce::Justification::centredLeft, 1);
+            }
+        }
+
+        // ── AGC floating bar ──────────────────────────────────────────────
+        {
+            const float agcDb   = -owner.dispLvlGr;   // +ve = boost, -ve = cut
+            const float fade    = juce::jlimit (0.0f, 1.0f, std::abs (agcDb) / 1.5f);
+            const auto  baseRgb = agcDb >= 0.0f ? kCol_brandSage : kCol_brandCoral;
+            const auto  dimCol  = kCol_brandCream.withAlpha (0.75f);
+            const auto  labelCol = dimCol.interpolatedWith (baseRgb.withAlpha (0.75f + fade * 0.25f),
+                                                            fade * 0.7f + 0.3f);
+
+            const int  agcTenths = (int) std::lround (owner.readoutAgcDb * 10.0f);
+            const auto agcStr    = juce::String (agcTenths < 0 ? "-" : "+")
+                                 + juce::String ((float) std::abs (agcTenths) / 10.0f, 1);
+            drawColLabel   (kAgcColX, kThinColW, "AGC",  labelCol);
+            drawColReadout (kAgcColX, kThinColW, agcStr, labelCol);
+
+            const juce::Rectangle<float> rect ((float) kAgcBarX, (float) kBarTopY,
+                                               (float) kThinBarW, (float) kBarH);
+
+            const float centerY  = lufsToY (owner.currentTargetLufs);
+            const float pixPerDb = (float) kBarH / (kLufsTop - kLufsBottom);
+
+            constexpr float kAgcTopBound    = (float) kBarTopY;
+            constexpr float kAgcBottomBound = (float) kBarBottomY;
+
+            const float boostTop  = juce::jmax (kAgcTopBound,
+                                                centerY - owner.currentAgcBoostLimitDb * pixPerDb);
+            const float cutBottom = juce::jmin (kAgcBottomBound,
+                                                centerY - owner.currentAgcCutLimitDb * pixPerDb);
+
+            const juce::Rectangle<float> boostZone (rect.getX(), boostTop,
+                                                    rect.getWidth(), centerY - boostTop);
+            const juce::Rectangle<float> cutZone   (rect.getX(), centerY,
+                                                    rect.getWidth(), cutBottom - centerY);
+
+            const auto agcZoneBg = juce::Colour::fromRGB (0x05, 0x10, 0x14);
+            g.setColour (agcZoneBg);
+            if (owner.currentAgcBoostLimitDb >  0.05f) g.fillRect (boostZone);
+            if (owner.currentAgcCutLimitDb   < -0.05f) g.fillRect (cutZone);
+
+            if (agcDb > 0.05f && owner.currentAgcBoostLimitDb > 0.05f)
+            {
+                const float h = std::min (agcDb * pixPerDb, boostZone.getHeight());
+                g.setColour (kCol_brandSage);
+                g.fillRect (juce::Rectangle<float> (rect.getX(), centerY - h, rect.getWidth(), h));
+            }
+            else if (agcDb < -0.05f && owner.currentAgcCutLimitDb < -0.05f)
+            {
+                const float h = std::min (-agcDb * pixPerDb, cutZone.getHeight());
+                g.setColour (kCol_brandCoral);
+                g.fillRect (juce::Rectangle<float> (rect.getX(), centerY, rect.getWidth(), h));
+            }
+
+            g.setColour (kCol_brandCream.withAlpha (0.4f));
+            if (owner.currentAgcBoostLimitDb >  0.05f) g.drawRect (boostZone, 1.0f);
+            if (owner.currentAgcCutLimitDb   < -0.05f) g.drawRect (cutZone,   1.0f);
+
+            g.setColour (kCol_brandCream);
+            g.fillRect (juce::Rectangle<float> (rect.getX() - 1.0f, centerY - 0.75f,
+                                                rect.getWidth() + 2.0f, 1.5f));
+
+            g.setColour (kCol_border);
+            g.drawRect (rect, 1.0f);
+        }
+
+        // ── VOICE (DBIAS) bar ─────────────────────────────────────────────
+        {
+            constexpr float maxBiasDb = 10.0f;
+            const float frac = juce::jlimit (0.0f, 1.0f, owner.dispBiasDb / maxBiasDb);
+            drawColReadout (kDBiasColX, kThinColW, juce::String (owner.readoutBiasDb, 1), kCol_brandSage);
+
+            const juce::Rectangle<float> rect ((float) kDBiasBarX, (float) kBarTopY,
+                                               (float) kThinBarW, (float) kBarH);
+            const float fillH = frac * (float) kBarH;
+            if (fillH > 0.5f)
+            {
+                juce::Graphics::ScopedSaveState s (g);
+                juce::Path clip;
+                clip.addRoundedRectangle (rect, 2.0f);
+                g.reduceClipRegion (clip);
+                g.setColour (kCol_brandSage);
+                g.fillRect (rect.withHeight (fillH));
+            }
+
+            g.setColour (kCol_border);
+            g.drawRoundedRectangle (rect, 2.0f, 1.0f);
+        }
+
+        // ── LIM bar ───────────────────────────────────────────────────────
+        {
+            constexpr float maxGrDb = 12.0f;
+            const float frac = juce::jlimit (0.0f, 1.0f, owner.dispLimGr / maxGrDb);
+            drawColReadout (kLimColX, kThinColW, juce::String (owner.readoutLimGr, 1),
+                            kCol_brandCoral.brighter (0.25f));
+
+            const juce::Rectangle<float> rect ((float) kLimBarX, (float) kBarTopY,
+                                               (float) kThinBarW, (float) kBarH);
+            const float fillH = frac * (float) kBarH;
+            if (fillH > 0.5f)
+            {
+                juce::Graphics::ScopedSaveState s (g);
+                juce::Path clip;
+                clip.addRoundedRectangle (rect, 2.0f);
+                g.reduceClipRegion (clip);
+                g.setColour (kCol_brandCoral);
+                g.fillRect (rect.withHeight (fillH));
+            }
+
+            g.setColour (kCol_border);
+            g.drawRoundedRectangle (rect, 2.0f, 1.0f);
+        }
+
+        // ── PEAK ballistics meter ─────────────────────────────────────────
+        {
+            const bool clipping = owner.readoutPeakDb > 0.0f;
+            const auto peakLabelCol = kCol_brandTan.brighter (0.35f);
+            drawColReadout (kPeakColX, kThinColW, juce::String (owner.readoutPeakDb, 1),
+                            clipping ? kCol_brandCoral.brighter (0.25f) : peakLabelCol);
+
+            const juce::Rectangle<float> rect ((float) kPeakBarX, (float) kBarTopY,
+                                               (float) kThinBarW, (float) kBarH);
+
+            const float ry    = peakToY (owner.rmsSmoothDb);
+            const float rmsH  = (float) kBarBottomY - ry;
+            const float py    = peakToY (owner.currentPeakDb);
+            const float peakH = (float) kBarBottomY - py;
+
+            if (rmsH > 0.5f || peakH > 0.5f)
+            {
+                juce::Graphics::ScopedSaveState s (g);
+                juce::Path clip;
+                clip.addRoundedRectangle (rect, 2.0f);
+                g.reduceClipRegion (clip);
+
+                if (rmsH > 0.5f)
+                {
+                    g.setColour (kCol_brandTan.darker (0.45f));
+                    g.fillRect (juce::Rectangle<float> (rect.getX(), ry, rect.getWidth(), rmsH));
+                }
+                if (peakH > 0.5f)
+                {
+                    g.setColour (kCol_brandTan);
+                    g.fillRect (juce::Rectangle<float> (rect.getX(), py, rect.getWidth(), peakH));
+                }
+            }
+
+            {
+                const float cy = peakToY (owner.currentTruePeakDb);
+                const float dashes[] = { 3.0f, 2.5f };
+                g.setColour (kCol_brandCoral.withAlpha (0.9f));
+                g.drawDashedLine (juce::Line<float> (rect.getX() - 2.0f, cy,
+                                                     rect.getRight() + 2.0f, cy),
+                                  dashes, 2, 1.5f);
+            }
+
+            {
+                const float hy = peakToY (owner.peakHoldDb);
+                g.setColour (clipping ? kCol_brandCoral : kCol_brandCream);
+                g.fillRect (juce::Rectangle<float> (rect.getX(), hy - 1.0f, rect.getWidth(), 2.0f));
+            }
+
+            g.setColour (kCol_border);
+            g.drawRoundedRectangle (rect, 2.0f, 1.0f);
+        }
+    }
+
+    // ── LUFS hero callout dynamic values ──────────────────────────────────
+    const auto box = heroBoxBounds();
+    if (g.clipRegionIntersects (box.toNearestInt()))
+    {
+        const auto leftHalf  = juce::Rectangle<float> (box.getX(), box.getY(),
+                                                       box.getWidth() * 0.5f, box.getHeight());
+        const auto rightHalf = juce::Rectangle<float> (box.getCentreX(), box.getY(),
+                                                       box.getWidth() * 0.5f, box.getHeight());
+
+        auto drawHeroValue = [&] (juce::Rectangle<float> half, float valueDb)
+        {
+            const auto numRect = juce::Rectangle<int> ((int) half.getX() + 4, (int) half.getY() + 28,
+                                                       (int) half.getWidth() - 8, (int) half.getHeight() - 44);
+            if (! g.clipRegionIntersects (numRect))
+                return;
             const auto str = valueDb > -90.0f
                               ? juce::String (valueDb, 1)
                               : juce::String ("-inf");
             g.setColour (kCol_brandCream);
             g.setFont (monoFont (32.0f));
-            g.drawText (str,
-                        juce::Rectangle<int> ((int) half.getX() + 4, (int) half.getY() + 28,
-                                              (int) half.getWidth() - 8, (int) half.getHeight() - 44),
-                        juce::Justification::centred);
-
-            // Elapsed-since-reset clock, bottom-right (INTEGRATED only).
-            if (subRight.isNotEmpty())
-            {
-                g.setColour (kCol_dimText);
-                g.setFont (monoFont (10.5f));
-                g.drawText (subRight,
-                            juce::Rectangle<int> ((int) half.getX() + 12,
-                                                  (int) half.getBottom() - 18,
-                                                  (int) half.getWidth() - 24, 12),
-                            juce::Justification::centredRight);
-            }
+            g.drawText (str, numRect, juce::Justification::centred);
         };
 
-        const auto leftHalf  = juce::Rectangle<float> (box.getX(), box.getY(),
-                                                        box.getWidth() * 0.5f, box.getHeight());
-        const auto rightHalf = juce::Rectangle<float> (box.getCentreX(), box.getY(),
-                                                        box.getWidth() * 0.5f, box.getHeight());
+        drawHeroValue (leftHalf,  owner.currentLufs);
+        drawHeroValue (rightHalf, owner.currentIntegratedLufs);
 
-        // Elapsed-since-reset, MM:SS under an hour, H:MM:SS beyond —
-        // services run long.
-        juce::String elapsed;
-        if (currentIntegratedSecs >= 0)
+        if (owner.currentIntegratedSecs >= 0)
         {
-            const int s = currentIntegratedSecs;
-            elapsed = (s >= 3600)
-                ? juce::String::formatted ("%d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60)
-                : juce::String::formatted ("%d:%02d", s / 60, s % 60);
+            const auto clockRect = juce::Rectangle<int> ((int) rightHalf.getX() + 12,
+                                                         (int) rightHalf.getBottom() - 18,
+                                                         (int) rightHalf.getWidth() - 24, 12);
+            if (g.clipRegionIntersects (clockRect))
+            {
+                const int s = owner.currentIntegratedSecs;
+                const auto elapsed = (s >= 3600)
+                    ? juce::String::formatted ("%d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60)
+                    : juce::String::formatted ("%d:%02d", s / 60, s % 60);
+                g.setColour (kCol_dimText);
+                g.setFont (monoFont (10.5f));
+                g.drawText (elapsed, clockRect, juce::Justification::centredRight);
+            }
         }
-
-        drawHalf (leftHalf,  "SHORT TERM", juce::String(), kCol_brandSage,  currentLufs);
-        drawHalf (rightHalf, "INTEGRATED", elapsed,        kCol_brandCoral, currentIntegratedLufs);
     }
+}
 
-    // ── Right side: knob panel + Gain Activity panel ──────────────────────
-    const int knobAreaW = kWinW - kKnobAreaX - kKnobAreaR;
+// ─── GainActivityPanel (opaque child component, zero per-frame text calls) ──
 
-    // Helper: draw a banner header bar with teal background, accent
-    // stripe, and title text.
-    auto drawBanner = [&] (juce::Rectangle<float> header, const juce::String& title, juce::Colour accent)
+LivestreamLevelerEditor::GainActivityPanel::GainActivityPanel (LivestreamLevelerEditor& ownerIn)
+    : owner (ownerIn)
+{
+    setOpaque (true);
+    setInterceptsMouseClicks (false, false);
+}
+
+void LivestreamLevelerEditor::GainActivityPanel::ensureChrome (float scale)
+{
+    const int panelW = kWinW - kKnobAreaX - kKnobAreaR;
+    const int panelH = kWinH - kActivityBannerY - kKnobAreaB;
+    if (chromeImage.isValid() && laneHintsImage.isValid() && std::abs (scale - chromeScale) <= 0.01f)
+        return;
+
+    chromeScale   = scale;
+    const int pxW = std::max (1, juce::roundToInt ((float) panelW * scale));
+    const int pxH = std::max (1, juce::roundToInt ((float) panelH * scale));
+
+    chromeImage = juce::Image (juce::Image::RGB, pxW, pxH, false);
     {
-        juce::Path headerPath;
-        headerPath.addRoundedRectangle (header.getX(), header.getY(),
-                                        header.getWidth(), header.getHeight(),
-                                        3.0f, 3.0f, true, true, false, false);
-        g.setColour (kCol_brandTeal);
-        g.fillPath (headerPath);
+        juce::Graphics g (chromeImage);
+        g.addTransform (juce::AffineTransform::translation (-(float) kKnobAreaX, -(float) kActivityBannerY)
+                            .scaled ((float) pxW / (float) panelW,
+                                     (float) pxH / (float) panelH));
 
-        g.setColour (accent);
-        g.fillRect (juce::Rectangle<float> (header.getX() + 16.0f, header.getY() + 7.0f,
-                                            3.0f, header.getHeight() - 14.0f));
+        g.fillAll (kCol_nearBlack);
 
-        auto f = sansFont (19.36f, true);
-        f.setExtraKerningFactor (0.16f);
-        g.setColour (kCol_brandCream);
-        g.setFont (f);
-        g.drawText (title.toUpperCase(),
-                    juce::Rectangle<int> ((int) header.getX() + 28, (int) header.getY(),
-                                          (int) header.getWidth() - 28, (int) header.getHeight()),
-                    juce::Justification::centredLeft);
-    };
-
-    // ── Automatic Gain Control panel (the three knobs) ───────────────────
-    // Clip-guarded like the header — static chrome, out of the 60 Hz
-    // loop. Knob repaints (their own bounds) still intersect this rect,
-    // so the body keeps painting beneath them.
-    if (g.clipRegionIntersects (juce::Rectangle<int> (kKnobAreaX, kKnobAreaY,
-                                                      knobAreaW,
-                                                      kHeaderBarH + kKnobPanelBodyH)))
-    {
         const float left  = (float) kKnobAreaX;
-        const float w     = (float) knobAreaW;
-        const float bodyT = (float) (kKnobAreaY + kHeaderBarH);
-
-        const juce::Rectangle<float> body (left, bodyT, w, (float) kKnobPanelBodyH);
-        g.setColour (kCol_well);
-        g.fillRect (body);
-        g.setColour (kCol_brandCream.withAlpha (0.28f));
-        g.drawRect (body, 1.5f);
-
-        drawBanner (juce::Rectangle<float> (left, (float) kKnobAreaY, w, (float) kHeaderBarH),
-                    "Automatic Gain Control", kCol_brandCoral);
-    }
-
-    // ── Gain Activity panel — what the chain is doing, decomposed ────────
-    // Two lanes over the shared 8 s ring buffers:
-    //   Lane 1 — the leveling unit. AGC gain, signed: boost (sage)
-    //            grows up from the midline, cut (coral) grows down.
-    //            Vari Comp GR rides as a tan band stacked beneath the
-    //            AGC's cut curve at the same px/dB — the comp is the
-    //            AGC's fast inner loop (target-relative threshold,
-    //            auto-makeup), so it draws as a component of one
-    //            engine, not a separate stage. The lane's total
-    //            below-midline depth = the unit's combined cut.
-    //   Lane 2 — the True Peak limiter alone (coral, growing down
-    //            from a zero line). Brickwall hits are exceptions
-    //            worth isolating, not part of the engine's breathing.
-    {
-        const float left  = (float) kKnobAreaX;
-        const float w     = (float) knobAreaW;
+        const float w     = (float) panelW;
         const float bodyT = (float) kActivityBodyY;
         const float bodyB = (float) (kWinH - kKnobAreaB);
 
@@ -1906,57 +2021,9 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
         g.setColour (kCol_brandCream.withAlpha (0.28f));
         g.drawRect (body, 1.5f);
 
-        drawBanner (juce::Rectangle<float> (left, (float) kActivityBannerY, w, (float) kHeaderBarH),
-                    "Gain Activity", kCol_brandSage);
-
-        // Limiter ceiling — click for the −1…−6 dBTP menu. A boxed
-        // readout with a down arrow so the banner value reads as a
-        // control. Lives on the banner, off the three-knob row.
-        {
-            auto f = sansFont (11.5f, true);
-            f.setExtraKerningFactor (0.14f);
-            g.setFont (f);
-
-            const auto label = "CEILING " + juce::String (currentTruePeakDb, 1) + " dBTP";
-            const float textW = juce::GlyphArrangement::getStringWidth (f, label);
-            constexpr float kPadL     = 8.0f;
-            constexpr float kArrowGap = 6.0f;
-            constexpr float kArrowW   = 7.0f;
-            constexpr float kPadR     = 7.0f;
-            constexpr float kBoxH     = 18.0f;
-
-            const float boxW = textW + kPadL + kArrowGap + kArrowW + kPadR;
-            const float boxX = left + w - 10.0f - boxW;
-            const float boxY = (float) kActivityBannerY + ((float) kHeaderBarH - kBoxH) * 0.5f;
-            const auto box   = juce::Rectangle<float> (boxX, boxY, boxW, kBoxH);
-
-            // Full banner height so the click target isn't only the
-            // 18 px outline. The menu still anchors under the banner.
-            ceilingHitBounds = box.toNearestInt()
-                                   .withY (kActivityBannerY)
-                                   .withHeight (kHeaderBarH);
-
-            g.setColour (kCol_brandCream.withAlpha (0.10f));
-            g.fillRoundedRectangle (box, 3.0f);
-            g.setColour (kCol_brandCream.withAlpha (0.55f));
-            g.drawRoundedRectangle (box.reduced (0.5f), 3.0f, 1.0f);
-
-            g.setColour (kCol_brandCream.withAlpha (0.92f));
-            g.drawText (label,
-                        juce::Rectangle<int> ((int) std::round (boxX + kPadL),
-                                              (int) std::round (boxY),
-                                              (int) std::ceil (textW) + 2,
-                                              (int) kBoxH),
-                        juce::Justification::centredLeft, false);
-
-            const float ax = box.getRight() - kPadR - kArrowW * 0.5f;
-            const float ay = box.getCentreY() + 0.5f;
-            juce::Path arrow;
-            arrow.addTriangle (ax - 3.5f, ay - 2.0f,
-                               ax + 3.5f, ay - 2.0f,
-                               ax,        ay + 2.5f);
-            g.fillPath (arrow);
-        }
+        drawSectionBanner (g,
+                           juce::Rectangle<float> (left, (float) kActivityBannerY, w, (float) kHeaderBarH),
+                           "Gain Activity", kCol_brandSage);
 
         constexpr float kSparkInsetX = 24.0f;
         const float sLeft  = left + kSparkInsetX;
@@ -1972,261 +2039,338 @@ void LivestreamLevelerEditor::paint (juce::Graphics& g)
                         juce::Justification::centredLeft);
         };
 
-        // ── Lane 1: AGC + COMP (the leveling unit) ────────────────────
+        // Lane 1 static frame
+        drawLaneCaption ("AGC + COMP", bodyT + 6.0f);
+        const float sTop = bodyT + 22.0f;
+        const float sH   = 116.0f;
+        const float sMid = sTop + sH * 0.5f;
+        g.setColour (kCol_brandCream.withAlpha (0.10f));
+        g.fillRect (juce::Rectangle<float> (sLeft, sMid - 0.5f, sWidth, 1.0f));
+        g.setColour (kCol_brandCream.withAlpha (0.22f));
+        g.fillRect (juce::Rectangle<float> (sLeft, sTop, 1.0f, sH));
+        g.fillRect (juce::Rectangle<float> (sLeft + sWidth - 1.0f, sTop, 1.0f, sH));
+
+        // Lane 2 static frame
+        drawLaneCaption ("LIMITER", bodyT + 146.0f);
+        const float lTop = bodyT + 162.0f;
+        const float lH   = 50.0f;
+        g.setColour (kCol_brandCream.withAlpha (0.10f));
+        g.fillRect (juce::Rectangle<float> (sLeft, lTop - 0.5f, sWidth, 1.0f));
+        g.setColour (kCol_brandCream.withAlpha (0.22f));
+        g.fillRect (juce::Rectangle<float> (sLeft,                 lTop, 1.0f, lH));
+        g.fillRect (juce::Rectangle<float> (sLeft + sWidth - 1.0f, lTop, 1.0f, lH));
+    }
+
+    // Right-edge scale hints ("BOOST", "CUT", "0", "-12"), cached as a tiny
+    // transparent overlay blitted ON TOP of the live curves so Z-order is preserved.
+    {
+        constexpr float kSparkInsetX = 24.0f;
+        const float left   = (float) kKnobAreaX;
+        const float w      = (float) panelW;
+        const float bodyT  = (float) kActivityBodyY;
+        const float sLeft  = left + kSparkInsetX;
+        const float sWidth = w - 2.0f * kSparkInsetX;
+
+        const int hintOriginX = (int) (sLeft + sWidth - 38.0f);
+        const int hintOriginY = (int) bodyT + 20;
+        constexpr int hintW   = 38;
+        constexpr int hintH   = 196;
+
+        const int hPxW = std::max (1, juce::roundToInt ((float) hintW * scale));
+        const int hPxH = std::max (1, juce::roundToInt ((float) hintH * scale));
+        laneHintsImage = juce::Image (juce::Image::ARGB, hPxW, hPxH, true);
+
+        juce::Graphics g (laneHintsImage);
+        g.addTransform (juce::AffineTransform::translation (-(float) hintOriginX, -(float) hintOriginY)
+                            .scaled ((float) hPxW / (float) hintW,
+                                     (float) hPxH / (float) hintH));
+
+        g.setColour (kCol_brandCream.withAlpha (0.40f));
+        g.setFont (sansFontMedium (10.0f));
+
+        const auto labelArea = juce::Rectangle<int> ((int) (sLeft + sWidth - 36.0f),
+                                                     (int) (bodyT + 22.0f), 32, 116);
+        g.drawText ("BOOST", labelArea.withHeight (12), juce::Justification::topRight);
+        g.drawText ("CUT",   labelArea.withTrimmedTop (labelArea.getHeight() - 12),
+                    juce::Justification::bottomRight);
+
+        const auto hintArea = juce::Rectangle<int> ((int) (sLeft + sWidth - 36.0f),
+                                                    (int) (bodyT + 162.0f), 32, 50);
+        g.drawText ("0",   hintArea.withHeight (12), juce::Justification::topRight);
+        g.drawText ("-12", hintArea.withTrimmedTop (hintArea.getHeight() - 12),
+                    juce::Justification::bottomRight);
+    }
+}
+
+void LivestreamLevelerEditor::GainActivityPanel::ensureCeilingPill (float scale, float truePeakDb)
+{
+    if (ceilingPillImage.isValid()
+        && std::abs (scale - ceilingPillScale) <= 0.01f
+        && std::abs (truePeakDb - ceilingPillDb) <= 1.0e-4f)
+        return;
+
+    ceilingPillScale = scale;
+    ceilingPillDb    = truePeakDb;
+
+    const auto pill = computeCeilingPillLayout (truePeakDb);
+    const auto& box = pill.box;
+
+    ceilingPillDrawBounds = box.getSmallestIntegerContainer().expanded (2);
+    const int pPxW = std::max (1, juce::roundToInt ((float) ceilingPillDrawBounds.getWidth()  * scale));
+    const int pPxH = std::max (1, juce::roundToInt ((float) ceilingPillDrawBounds.getHeight() * scale));
+
+    ceilingPillImage = juce::Image (juce::Image::ARGB, pPxW, pPxH, true);
+    juce::Graphics g (ceilingPillImage);
+    g.addTransform (juce::AffineTransform::translation (-(float) ceilingPillDrawBounds.getX(),
+                                                        -(float) ceilingPillDrawBounds.getY())
+                        .scaled ((float) pPxW / (float) ceilingPillDrawBounds.getWidth(),
+                                 (float) pPxH / (float) ceilingPillDrawBounds.getHeight()));
+
+    g.setFont (pill.font);
+    g.setColour (kCol_brandCream.withAlpha (0.10f));
+    g.fillRoundedRectangle (box, 3.0f);
+    g.setColour (kCol_brandCream.withAlpha (0.55f));
+    g.drawRoundedRectangle (box.reduced (0.5f), 3.0f, 1.0f);
+
+    g.setColour (kCol_brandCream.withAlpha (0.92f));
+    g.drawText (pill.label,
+                juce::Rectangle<int> ((int) std::round (box.getX() + CeilingPillLayout::kPadL),
+                                      (int) std::round (box.getY()),
+                                      (int) std::ceil (pill.textW) + 2,
+                                      (int) CeilingPillLayout::kBoxH),
+                juce::Justification::centredLeft, false);
+
+    const float ax = box.getRight() - CeilingPillLayout::kPadR - CeilingPillLayout::kArrowW * 0.5f;
+    const float ay = box.getCentreY() + 0.5f;
+    juce::Path arrow;
+    arrow.addTriangle (ax - 3.5f, ay - 2.0f,
+                       ax + 3.5f, ay - 2.0f,
+                       ax,        ay + 2.5f);
+    g.fillPath (arrow);
+}
+
+void LivestreamLevelerEditor::GainActivityPanel::paint (juce::Graphics& g)
+{
+    const float scale = juce::jlimit (1.0f, 4.0f,
+                                      g.getInternalContext().getPhysicalPixelScaleFactor());
+    ensureChrome (scale);
+    ensureCeilingPill (scale, owner.currentTruePeakDb);
+
+    g.drawImage (chromeImage, getLocalBounds().toFloat(),
+                 juce::RectanglePlacement::stretchToFit);
+
+    g.setOrigin (-kKnobAreaX, -kActivityBannerY);
+
+    if (ceilingPillImage.isValid())
+        g.drawImage (ceilingPillImage, ceilingPillDrawBounds.toFloat(),
+                     juce::RectanglePlacement::stretchToFit);
+
+    const float left   = (float) kKnobAreaX;
+    const float w      = (float) (kWinW - kKnobAreaX - kKnobAreaR);
+    const float bodyT  = (float) kActivityBodyY;
+    constexpr float kSparkInsetX = 24.0f;
+    const float sLeft  = left + kSparkInsetX;
+    const float sWidth = w - 2.0f * kSparkInsetX;
+
+    // ── Lane 1: AGC + COMP (the leveling unit) ────────────────────────────
+    {
+        constexpr float kMaxBoostDb = 20.0f;
+        constexpr float kMaxCutDb   = 24.0f;
+
+        const float sTop  = bodyT + 22.0f;
+        const float sH    = 116.0f;
+        const float sMid  = sTop + sH * 0.5f;
+        const float sHalf = sH * 0.5f;
+
+        constexpr int kPts = kGrHistorySize + 1;
+        const float dx = sWidth / (float) (kGrHistorySize - 1);
+
+        auto rawAt = [&] (int i) -> float
         {
-            constexpr float kMaxBoostDb = 20.0f;   // ar*2.0 at ar=10
-            constexpr float kMaxCutDb   = 24.0f;   // ar*2.4 at ar=10
+            const int idx = (owner.grHistoryIdx + i) % kGrHistorySize;
+            return owner.grHistory[(size_t) idx];
+        };
+        auto compRawAt = [&] (int i) -> float
+        {
+            const int idx = (owner.grHistoryIdx + i) % kGrHistorySize;
+            return owner.compHistory[(size_t) idx];
+        };
 
-            drawLaneCaption ("AGC + COMP", bodyT + 6.0f);
+        std::array<float, kPts> agcS, compS;
+        float maxComp = 0.0f;
+        for (int i = 0; i < kGrHistorySize; ++i)
+        {
+            const int prev = std::max (0, i - 1);
+            const int next = std::min (kGrHistorySize - 1, i + 1);
+            agcS[(size_t) i]  = (rawAt (prev) + 2.0f * rawAt (i) + rawAt (next)) * 0.25f;
+            compS[(size_t) i] = (compRawAt (prev) + 2.0f * compRawAt (i)
+                                                  + compRawAt (next)) * 0.25f;
+            maxComp = std::max (maxComp, compS[(size_t) i]);
+        }
+        agcS[kGrHistorySize]  = owner.currentLvlGr;
+        compS[kGrHistorySize] = std::max (owner.currentCompGr, 0.0f);
+        maxComp = std::max (maxComp, compS[kGrHistorySize]);
 
-            const float sTop  = bodyT + 22.0f;
-            const float sH    = 116.0f;
-            const float sMid  = sTop + sH * 0.5f;
-            const float sHalf = sH * 0.5f;
+        std::array<juce::Point<float>, kPts> cutPts, boostPts, totPts;
+        for (int i = 0; i < kPts; ++i)
+        {
+            const float x      = sLeft + (float) i * dx;
+            const float cutH   = std::min (std::max (agcS[(size_t) i], 0.0f) / kMaxCutDb,
+                                           1.0f) * sHalf;
+            const float boostH = std::min (std::max (-agcS[(size_t) i], 0.0f) / kMaxBoostDb,
+                                           1.0f) * sHalf;
+            const float totH   = std::min (cutH + (compS[(size_t) i] / kMaxCutDb) * sHalf,
+                                           sHalf);
+            cutPts  [(size_t) i] = { x, sMid + cutH };
+            boostPts[(size_t) i] = { x, sMid - boostH };
+            totPts  [(size_t) i] = { x, sMid + totH };
+        }
 
-            g.setColour (kCol_brandCream.withAlpha (0.10f));
-            g.fillRect (juce::Rectangle<float> (sLeft, sMid - 0.5f, sWidth, 1.0f));
+        juce::Graphics::ScopedSaveState laneState (g);
+        g.reduceClipRegion (juce::Rectangle<int> ((int) sLeft, (int) sTop - 1,
+                                                  (int) sWidth, (int) sH + 2));
 
-            g.setColour (kCol_brandCream.withAlpha (0.22f));
-            g.fillRect (juce::Rectangle<float> (sLeft, sTop, 1.0f, sH));
-            g.fillRect (juce::Rectangle<float> (sLeft + sWidth - 1.0f, sTop, 1.0f, sH));
-
-            // Smooth fill — Catmull-Rom curves through every sample in
-            // grHistory plus one in-flight point holding the live values
-            // polled this tick. The whole trace slides left by
-            // grScrollPhase·dx between ring-buffer pushes (sub-pixel
-            // scroll) and the in-flight point eases in from beyond the
-            // right rail, so the lane moves continuously instead of
-            // hopping one sample column per data tick. The binomial
-            // [1, 2, 1] / 4 kernel stays underneath — the spline removes
-            // the segment facets, the kernel the sample-to-sample
-            // jitter.
-            constexpr int kPts = kGrHistorySize + 1;
-            const float dx   = sWidth / (float) (kGrHistorySize - 1);
-            const float xOff = grScrollPhase * dx;
-
-            auto rawAt = [&] (int i) -> float
+        // Floor-hold wash
+        {
+            auto washOn = [&] (int i) -> bool
             {
-                const int idx = (grHistoryIdx + i) % kGrHistorySize;
-                return grHistory[(size_t) idx];
+                if (i < kGrHistorySize)
+                {
+                    const int idx = (owner.grHistoryIdx + i) % kGrHistorySize;
+                    return owner.floorGateHistory[(size_t) idx] >= 0.5f;
+                }
+                return owner.currentFloorActivity >= 0.5f;
             };
-            auto compRawAt = [&] (int i) -> float
+
+            g.setColour (kCol_floorActive.withAlpha (0.16f));
+            int run0 = -1;
+            auto flushRun = [&] (int run1)
             {
-                const int idx = (grHistoryIdx + i) % kGrHistorySize;
-                return compHistory[(size_t) idx];
+                if (run0 < 0)
+                    return;
+                const float x0 = sLeft + (float) run0 * dx;
+                const float x1 = sLeft + (float) run1 * dx;
+                g.fillRect (juce::Rectangle<float> (
+                    x0, sTop, std::max (x1 - x0, 1.0f), sH));
+                run0 = -1;
             };
-
-            // Kernel-smoothed series, oldest → newest, live point last.
-            std::array<float, kPts> agcS, compS;
-            for (int i = 0; i < kGrHistorySize; ++i)
-            {
-                const int prev = std::max (0, i - 1);
-                const int next = std::min (kGrHistorySize - 1, i + 1);
-                agcS[(size_t) i]  = (rawAt (prev) + 2.0f * rawAt (i) + rawAt (next)) * 0.25f;
-                compS[(size_t) i] = (compRawAt (prev) + 2.0f * compRawAt (i)
-                                                      + compRawAt (next)) * 0.25f;
-            }
-            agcS[kGrHistorySize]  = currentLvlGr;
-            compS[kGrHistorySize] = std::max (currentCompGr, 0.0f);
-
-            std::array<juce::Point<float>, kPts> cutPts, boostPts, totPts;
             for (int i = 0; i < kPts; ++i)
             {
-                const float x      = sLeft + (float) i * dx - xOff;
-                const float cutH   = std::min (std::max (agcS[(size_t) i], 0.0f) / kMaxCutDb,
-                                               1.0f) * sHalf;
-                const float boostH = std::min (std::max (-agcS[(size_t) i], 0.0f) / kMaxBoostDb,
-                                               1.0f) * sHalf;
-                const float totH   = std::min (cutH + (compS[(size_t) i] / kMaxCutDb) * sHalf,
-                                               sHalf);
-                cutPts  [(size_t) i] = { x, sMid + cutH };
-                boostPts[(size_t) i] = { x, sMid - boostH };
-                totPts  [(size_t) i] = { x, sMid + totH };
-            }
-
-            // The scroll offset walks points past both rails — clip to
-            // the lane so the overhang never paints outside it.
-            juce::Graphics::ScopedSaveState laneState (g);
-            g.reduceClipRegion (juce::Rectangle<int> ((int) sLeft, (int) sTop - 1,
-                                                      (int) sWidth, (int) sH + 2));
-
-            // Floor-hold wash — one sage band behind the AGC curve while
-            // the gate is closed. Binary, like v1.0.6: on or off, not a
-            // duty-cycle barcode. Consecutive held samples merge into a
-            // single rect so sub-pixel scroll can't open 1 px gaps.
-            {
-                auto washOn = [&] (int i) -> bool
-                {
-                    if (i < kGrHistorySize)
-                    {
-                        const int idx = (grHistoryIdx + i) % kGrHistorySize;
-                        return floorGateHistory[(size_t) idx] >= 0.5f;
-                    }
-                    return currentFloorActivity >= 0.5f;
-                };
-
-                g.setColour (kCol_floorActive.withAlpha (0.16f));
-                int run0 = -1;
-                auto flushRun = [&] (int run1)
+                if (washOn (i))
                 {
                     if (run0 < 0)
-                        return;
-                    const float x0 = sLeft + (float) run0 * dx - xOff;
-                    const float x1 = sLeft + (float) run1 * dx - xOff;
-                    g.fillRect (juce::Rectangle<float> (
-                        x0, sTop, std::max (x1 - x0, 1.0f), sH));
-                    run0 = -1;
-                };
-                for (int i = 0; i < kPts; ++i)
-                {
-                    if (washOn (i))
-                    {
-                        if (run0 < 0)
-                            run0 = i;
-                    }
-                    else
-                    {
-                        flushRun (i);
-                    }
+                        run0 = i;
                 }
-                flushRun (kPts);
+                else
+                {
+                    flushRun (i);
+                }
             }
+            flushRun (kPts);
+        }
 
-            // Cut area (positive GR, below midline, coral).
+        {
+            juce::Path cutFill;
+            addCurveArea (cutFill, cutPts.data(), kPts, sMid, sMid, sMid + sHalf);
+            if (! cutFill.isEmpty())
             {
-                juce::Path cutFill;
-                addCurveArea (cutFill, cutPts.data(), kPts, sMid, sMid, sMid + sHalf);
                 g.setColour (kCol_brandCoral.withAlpha (0.32f));
                 g.fillPath (cutFill);
             }
+        }
 
-            // Boost area (negative GR, above midline, sage).
+        {
+            juce::Path boostFill;
+            addCurveArea (boostFill, boostPts.data(), kPts, sMid, sMid - sHalf, sMid);
+            if (! boostFill.isEmpty())
             {
-                juce::Path boostFill;
-                addCurveArea (boostFill, boostPts.data(), kPts, sMid, sMid - sHalf, sMid);
                 g.setColour (kCol_brandSage.withAlpha (0.32f));
                 g.fillPath (boostFill);
             }
+        }
 
-            // Saturated outline along each curve's outer edge — runs
-            // split where the sign flips, so zero stretches don't draw
-            // a line lying on the midline.
-            strokeCurveRuns (g, kCol_brandCoral, cutPts.data(), agcS.data(), kPts,
-                             [] (float v) { return v > 0.0f; },
-                             sMid, sMid + sHalf, 1.0f);
-            strokeCurveRuns (g, kCol_brandSage, boostPts.data(), agcS.data(), kPts,
-                             [] (float v) { return v < 0.0f; },
-                             sMid - sHalf, sMid, 1.0f);
+        strokeCurveRuns (g, kCol_brandCoral, cutPts.data(), agcS.data(), kPts,
+                         [] (float v) { return v > 0.0f; },
+                         sMid, sMid + sHalf, 1.0f);
+        strokeCurveRuns (g, kCol_brandSage, boostPts.data(), agcS.data(), kPts,
+                         [] (float v) { return v < 0.0f; },
+                         sMid - sHalf, sMid, 1.0f);
 
-            // Comp band — Vari Comp GR stacked beneath the AGC's cut
-            // curve at the same px/dB. Hangs straight off the midline
-            // while the AGC boosts (the comp can be cutting peaks at
-            // the same moment the AGC lifts the average — both are
-            // true, and they draw on their own sides). Typical comp
-            // GR is 1–3 dB, a deliberate sliver against the 24 dB cut
-            // scale: visible, attributable, subordinate. Band fill is
-            // the area between the AGC cut curve (top, forward) and
-            // the combined cut curve (bottom, walked back reversed) —
-            // zero-height wherever the comp is idle.
-            {
-                juce::Path compBand;
-                addSmoothCurve (compBand, cutPts.data(), kPts, true, sMid, sMid + sHalf);
+        if (maxComp > 0.02f)
+        {
+            juce::Path compBand;
+            compBand.preallocateSpace (3 * (2 * kPts + 2));
+            addSmoothCurve (compBand, cutPts.data(), kPts, true, sMid, sMid + sHalf);
 
-                std::array<juce::Point<float>, kPts> totRev;
-                for (int i = 0; i < kPts; ++i)
-                    totRev[(size_t) i] = totPts[(size_t) (kPts - 1 - i)];
-                addSmoothCurve (compBand, totRev.data(), kPts, false, sMid, sMid + sHalf);
+            std::array<juce::Point<float>, kPts> totRev;
+            for (int i = 0; i < kPts; ++i)
+                totRev[(size_t) i] = totPts[(size_t) (kPts - 1 - i)];
+            addSmoothCurve (compBand, totRev.data(), kPts, false, sMid, sMid + sHalf);
 
-                compBand.closeSubPath();
-                g.setColour (kCol_brandTan.withAlpha (0.45f));
-                g.fillPath (compBand);
-            }
+            compBand.closeSubPath();
+            g.setColour (kCol_brandTan.withAlpha (0.45f));
+            g.fillPath (compBand);
 
-            // Saturated tan edge along the combined cut curve wherever
-            // the comp is actually contributing — same outline grammar
-            // as the AGC's coral/sage edges.
             strokeCurveRuns (g, kCol_brandTan, totPts.data(), compS.data(), kPts,
                              [] (float v) { return v > 0.05f; },
                              sMid, sMid + sHalf, 1.0f);
-
-            // Subtle scale hints tucked at the right edge.
-            g.setColour (kCol_brandCream.withAlpha (0.40f));
-            g.setFont (sansFontMedium (10.0f));
-            const auto labelArea = juce::Rectangle<int> ((int) (sLeft + sWidth - 36),
-                                                          (int) sTop, 32, (int) sH);
-            g.drawText ("BOOST",  labelArea.withHeight (12),  juce::Justification::topRight);
-            g.drawText ("CUT",    labelArea.withTrimmedTop (labelArea.getHeight() - 12),
-                        juce::Justification::bottomRight);
         }
+    }
 
-        // ── Lane 2: LIMITER (GR, downward) ────────────────────────────
+    // ── Lane 2: LIMITER (GR, downward) ────────────────────────────────────
+    {
+        constexpr float kLaneCeilingDb = 12.0f;
+        const float lTop = bodyT + 162.0f;
+        const float lH   = 50.0f;
+
+        constexpr int kPts = kGrHistorySize + 1;
+        const float dx = sWidth / (float) (kGrHistorySize - 1);
+
+        std::array<float, kPts> limS;
+        float maxLim = 0.0f;
+        for (int i = 0; i < kGrHistorySize; ++i)
         {
-            constexpr float kLaneCeilingDb = 12.0f;   // matches the LIM column scale
+            const float v = owner.limHistory[(size_t) ((owner.grHistoryIdx + i) % kGrHistorySize)];
+            limS[(size_t) i] = v;
+            maxLim = std::max (maxLim, v);
+        }
+        limS[kGrHistorySize] = std::max (owner.currentLimGr, 0.0f);
+        maxLim = std::max (maxLim, limS[kGrHistorySize]);
 
-            drawLaneCaption ("LIMITER", bodyT + 146.0f);
-
-            const float lTop = bodyT + 162.0f;
-            const float lH   = 50.0f;
-
-            // Zero line across the top; end caps frame the lane so an
-            // empty stretch reads as "the meter, currently flat".
-            g.setColour (kCol_brandCream.withAlpha (0.10f));
-            g.fillRect (juce::Rectangle<float> (sLeft, lTop - 0.5f, sWidth, 1.0f));
-            g.setColour (kCol_brandCream.withAlpha (0.22f));
-            g.fillRect (juce::Rectangle<float> (sLeft,                  lTop, 1.0f, lH));
-            g.fillRect (juce::Rectangle<float> (sLeft + sWidth - 1.0f,  lTop, 1.0f, lH));
-
-            // Same smooth-curve grammar and sub-pixel scroll as the AGC
-            // lane (the 2-sample bucket columns left with the polyline
-            // renderer). Catmull-Rom passes through every sample, so a
-            // one-tick brickwall hit keeps its full height — nothing is
-            // lost to averaging, which is also why the limiter series
-            // skips the [1, 2, 1] kernel the AGC lane uses: halving a
-            // single-tick spike is exactly what this lane must not do.
-            // A busy lane here is still the cue to pull Input Trim or
-            // Target down; the saturated edge keeps brickwall work
-            // legible against the fill.
-            constexpr int kPts = kGrHistorySize + 1;
-            const float dx   = sWidth / (float) (kGrHistorySize - 1);
-            const float xOff = grScrollPhase * dx;
-
-            std::array<float, kPts> limS;
-            for (int i = 0; i < kGrHistorySize; ++i)
-                limS[(size_t) i] = limHistory[(size_t) ((grHistoryIdx + i) % kGrHistorySize)];
-            limS[kGrHistorySize] = std::max (currentLimGr, 0.0f);
-
+        if (maxLim > 0.02f)
+        {
             std::array<juce::Point<float>, kPts> limPts;
             for (int i = 0; i < kPts; ++i)
             {
                 const float h = std::min (limS[(size_t) i] / kLaneCeilingDb, 1.0f) * lH;
-                limPts[(size_t) i] = { sLeft + (float) i * dx - xOff, lTop + h };
+                limPts[(size_t) i] = { sLeft + (float) i * dx, lTop + h };
             }
 
             juce::Graphics::ScopedSaveState laneState (g);
             g.reduceClipRegion (juce::Rectangle<int> ((int) sLeft, (int) lTop - 1,
                                                       (int) sWidth, (int) lH + 2));
 
+            juce::Path limFill;
+            addCurveArea (limFill, limPts.data(), kPts, lTop, lTop, lTop + lH);
+            if (! limFill.isEmpty())
             {
-                juce::Path limFill;
-                addCurveArea (limFill, limPts.data(), kPts, lTop, lTop, lTop + lH);
                 g.setColour (kCol_brandCoral.withAlpha (0.40f));
                 g.fillPath (limFill);
             }
             strokeCurveRuns (g, kCol_brandCoral, limPts.data(), limS.data(), kPts,
                              [] (float v) { return v > 0.05f; },
                              lTop, lTop + lH, 1.2f);
-
-            // Scale hints — 0 at the zero line, −12 at the lane floor.
-            g.setColour (kCol_brandCream.withAlpha (0.40f));
-            g.setFont (sansFontMedium (10.0f));
-            const auto hintArea = juce::Rectangle<int> ((int) (sLeft + sWidth - 36),
-                                                        (int) lTop, 32, (int) lH);
-            g.drawText ("0",   hintArea.withHeight (12), juce::Justification::topRight);
-            g.drawText ("-12", hintArea.withTrimmedTop (hintArea.getHeight() - 12),
-                        juce::Justification::bottomRight);
         }
     }
 
+    if (laneHintsImage.isValid())
+    {
+        const int hintOriginX = (int) (sLeft + sWidth - 38.0f);
+        const int hintOriginY = (int) bodyT + 20;
+        g.drawImage (laneHintsImage,
+                     juce::Rectangle<float> ((float) hintOriginX, (float) hintOriginY, 38.0f, 196.0f),
+                     juce::RectanglePlacement::stretchToFit);
+    }
 }
 
 // Standalone I/O lock cover — painted by the child overlay component so it sits
@@ -2287,7 +2431,11 @@ void LivestreamLevelerEditor::syncOverlayState()
     const bool activateDismissable = ! proc.isTrialTampered()
         && (activateFromStartTrial
             || (proc.isTrialStarted() && ! proc.isDemoExpired() && userInvokedActivation));
+    const bool trialEnded = proc.isTrialStarted()
+                         && proc.isDemoExpired()
+                         && ! proc.isTrialTampered();
     overlay.setDismissable (mode == BetaOverlay::Mode::Activate && activateDismissable);
+    overlay.setTrialExpired (mode == BetaOverlay::Mode::Activate && trialEnded);
 
     if (mode != lastOverlayMode)
     {
@@ -2402,6 +2550,11 @@ void LivestreamLevelerEditor::resized()
     const int pillY = kKnobAreaY + (kHeaderBarH - kPillH) / 2;
     if (activatePillBtn != nullptr)
         activatePillBtn->setBounds (pillX, pillY, kPillW, kPillH);
+
+    meterPanel.setBounds (kMeterPanelX, kMeterPanelY,
+                          kMeterPanelW, kWinH - kMeterPanelY - kMeterPanelB);
+    gainActivityPanel.setBounds (kKnobAreaX, kActivityBannerY,
+                                 knobAreaW, kWinH - kActivityBannerY - kKnobAreaB);
 
     // Overlay (licensing gate) covers the whole window.
     overlay.setBounds (0, 0, getWidth(), getHeight());
@@ -2752,8 +2905,8 @@ void LivestreamLevelerEditor::setFloorSelected (bool selected)
     if (floorSelected == selected && ! selected)
         return;
     floorSelected = selected;
-    repaint (kMeterPanelX, kMeterPanelY,
-             kMeterPanelW, kWinH - kMeterPanelY - kMeterPanelB);
+    lastPaintedMeters.valid = false;
+    meterPanel.repaint();
 }
 
 void LivestreamLevelerEditor::setTargetSelected (bool selected)
@@ -2763,8 +2916,8 @@ void LivestreamLevelerEditor::setTargetSelected (bool selected)
     if (targetSelected == selected && ! selected)
         return;
     targetSelected = selected;
-    repaint (kMeterPanelX, kMeterPanelY,
-             kMeterPanelW, kWinH - kMeterPanelY - kMeterPanelB);
+    lastPaintedMeters.valid = false;
+    meterPanel.repaint();
 }
 
 void LivestreamLevelerEditor::nudgeMarkerByDb (const char* paramId, int deltaDb, Drag drag)
@@ -3067,14 +3220,9 @@ void LivestreamLevelerEditor::timerCallback()
     if (! isShowing() && learnTicksLeft <= 0)
         return;
 
-    // Two clocks in one timer. The timer runs at 60 Hz for display
-    // smoothness — ballistics, sub-pixel lane scroll, repaints — while
-    // everything calibrated against the original 30 Hz tick (ring-
-    // buffer pushes, Learn's counters, the beta clock, knob-ring
-    // property writes) runs on every other tick so its timing math is
-    // untouched.
-    meterDataTick = ! meterDataTick;
-    const bool dataTick = meterDataTick;
+    // 30 Hz clock matching the ring-buffer push rate and Learn / knob-ring
+    // calibrations directly.
+    constexpr bool dataTick = true;
 
     // Standalone I/O lock — reflect a removed pinned device as the red overlay.
     // deviceLock is only constructed in the standalone build; null when hosted.
@@ -3095,12 +3243,10 @@ void LivestreamLevelerEditor::timerCallback()
     const double nowMs = juce::Time::getMillisecondCounterHiRes();
     const float  dt    = (lastTickMs > 0.0)
         ? juce::jlimit (0.001f, 0.1f, (float) ((nowMs - lastTickMs) * 0.001))
-        : (1.0f / 60.0f);
+        : (1.0f / 30.0f);
     lastTickMs = nowMs;
 
-    // Re-check beta expiration about once a minute (data tick is
-    // 30 Hz). If the state flipped, syncOverlayState() will swap the
-    // overlay mode.
+    // Re-check beta expiration about once a minute (30 Hz).
     if (dataTick && ++betaCheckCounter >= 30 * 60)
     {
         betaCheckCounter = 0;
@@ -3110,9 +3256,7 @@ void LivestreamLevelerEditor::timerCallback()
         syncOverlayState();
 
     // Modified-since-preset-load flag — full-state value compare at 10 Hz.
-    // The snapshot only changes on preset actions, so this only flips when
-    // a knob, bypass, or host automation drifts off the loaded setup.
-    if (++presetDirtyCount >= 6)
+    if (++presetDirtyCount >= 3)
     {
         presetDirtyCount = 0;
         updatePresetModified();
@@ -3236,13 +3380,7 @@ void LivestreamLevelerEditor::timerCallback()
         floorGateHistory[(size_t) grHistoryIdx] = gateDuty;
         floorHangHistory[(size_t) grHistoryIdx] = 0.0f;
         grHistoryIdx = (grHistoryIdx + 1) % kGrHistorySize;
-        lastPushMs   = nowMs;
     }
-
-    // Sub-pixel scroll phase — how far between pushes this paint sits.
-    // The lanes slide left by phase·dx so the trace moves continuously
-    // instead of hopping one sample column per push.
-    grScrollPhase = (float) juce::jlimit (0.0, 1.0, (nowMs - lastPushMs) / 33.333);
 
     // Input Trim meter — mirrors the LUFS bar's TRGT and DBIAS lines onto
     // the knob's inner ring. Fill position is IN LUFS minus TRGT
@@ -3420,9 +3558,9 @@ void LivestreamLevelerEditor::timerCallback()
         speechFadeNorm += (target - speechFadeNorm) * (1.0f - std::exp (-dt / 0.15f));
     }
 
-    // Column numerals sample every 8th tick (~7.5 Hz) so the digits
+    // Column numerals sample every 4th tick (7.5 Hz @ 30 Hz) so the digits
     // don't strobe at the paint rate. The bars stay at full rate.
-    readoutDivider = (readoutDivider + 1) & 7;
+    readoutDivider = (readoutDivider + 1) & 3;
     if (readoutDivider == 0)
     {
         readoutAgcDb  = -dispLvlGr;
@@ -3431,40 +3569,137 @@ void LivestreamLevelerEditor::timerCallback()
         readoutPeakDb = peakHoldDb;
     }
 
-    // Cache the polled values for paint(). The old change-detection
-    // gate existed to decide a full-window repaint(); now the two live
-    // panels repaint every tick regardless — the lanes scroll and the
-    // ballistics move even while the polled values hold still — and
-    // nothing outside those panels is drawn from these members. The
-    // header repaints on its own one-second clock above; the knob
-    // panel's chrome and the knob rings repaint themselves on the
-    // data tick.
-    currentLufs       = l;
-    currentInputLufs  = li;
-    currentPeakDb     = pk;
-    currentLvlGr      = lvl;
-    currentBiasDb     = vb;
-    currentCompGr     = cmp;
-    currentLimGr      = lim;
-    currentTargetLufs = tg;
-    currentFloorLufs   = gt;
-    currentAgcBoostLimitDb    = mb;
-    currentAgcCutLimitDb     = mc;
-    currentTruePeakDb  = tp;
-    currentIntegratedLufs = il;
-    currentIntegratedSecs = ils;
-    // ~150 ms one-pole at the 30 Hz data tick.
+    currentLufs            = l;
+    currentInputLufs       = li;
+    currentPeakDb          = pk;
+    currentLvlGr           = lvl;
+    currentBiasDb          = vb;
+    currentCompGr          = cmp;
+    currentLimGr           = lim;
+    currentTargetLufs      = tg;
+    currentFloorLufs       = gt;
+    currentAgcBoostLimitDb = mb;
+    currentAgcCutLimitDb   = mc;
+    currentTruePeakDb      = tp;
+    currentIntegratedLufs  = il;
+    currentIntegratedSecs  = ils;
+    updateCeilingHitBounds (tp);
+
+    // ~150 ms one-pole at the 30 Hz clock.
     {
         const float activityTarget = juce::jlimit (0.0f, 1.0f, gateDuty);
         currentFloorActivity += 0.2f * (activityTarget - currentFloorActivity);
     }
 
-    // Meter panel (columns + hero callout), then the Gain Activity
-    // banner + body (the banner's CEILING readout included). paint()'s
-    // clip guards keep the header and knob-panel chrome out of these.
-    repaint (kMeterPanelX, kMeterPanelY,
-             kMeterPanelW, kWinH - kMeterPanelY - kMeterPanelB);
-    repaint (kKnobAreaX, kActivityBannerY,
-             kWinW - kKnobAreaX - kKnobAreaR,
-             kWinH - kActivityBannerY - kKnobAreaB);
+    // ── Idle-gated repaints for MeterPanel and GainActivityPanel ──────────
+    {
+        auto lufsDiffer = [] (float a, float b) noexcept
+        {
+            if (a <= -90.0f && b <= -90.0f) return false;
+            return std::abs (a - b) > 0.02f;
+        };
+        auto peakBarDiffer = [] (float a, float b) noexcept
+        {
+            const float ca = juce::jmax (kPeakBottom, a);
+            const float cb = juce::jmax (kPeakBottom, b);
+            return std::abs (ca - cb) > 0.02f;
+        };
+
+        const auto& prev = lastPaintedMeters;
+        const bool barsOrReadoutsChanged = ! prev.valid
+            || lufsDiffer (currentLufs,           prev.lufs)
+            || lufsDiffer (currentInputLufs,      prev.inputLufs)
+            || lufsDiffer (currentIntegratedLufs, prev.integratedLufs)
+            || peakBarDiffer (currentPeakDb,      prev.peakDb)
+            || peakBarDiffer (rmsSmoothDb,        prev.rmsSmoothDb)
+            || peakBarDiffer (peakHoldDb,         prev.peakHoldDb)
+            || std::abs (dispLvlGr            - prev.dispLvlGr)      > 0.015f
+            || std::abs (dispBiasDb           - prev.dispBiasDb)     > 0.015f
+            || std::abs (dispLimGr            - prev.dispLimGr)      > 0.015f
+            || std::abs (speechFadeNorm       - prev.speechFadeNorm) > 0.003f
+            || std::abs (currentFloorActivity - prev.floorActivity)  > 0.003f
+            || std::abs (readoutAgcDb         - prev.readoutAgcDb)   > 0.02f
+            || std::abs (readoutBiasDb        - prev.readoutBiasDb)  > 0.02f
+            || std::abs (readoutLimGr         - prev.readoutLimGr)   > 0.02f
+            || std::abs (readoutPeakDb        - prev.readoutPeakDb)  > 0.02f
+            || std::abs (currentTargetLufs    - prev.targetLufs)     > 0.01f
+            || std::abs (currentFloorLufs     - prev.floorLufs)      > 0.01f
+            || std::abs (currentAgcBoostLimitDb - prev.boostLimitDb) > 0.01f
+            || std::abs (currentAgcCutLimitDb   - prev.cutLimitDb)   > 0.01f
+            || std::abs (currentTruePeakDb      - prev.truePeakDb)   > 0.01f
+            || floorSelected  != prev.floorSel
+            || targetSelected != prev.targetSel;
+
+        const bool clockChanged = ! prev.valid || currentIntegratedSecs != prev.integratedSecs;
+
+        if (barsOrReadoutsChanged)
+        {
+            lastPaintedMeters.valid          = true;
+            lastPaintedMeters.lufs           = currentLufs;
+            lastPaintedMeters.inputLufs      = currentInputLufs;
+            lastPaintedMeters.peakDb         = currentPeakDb;
+            lastPaintedMeters.rmsSmoothDb    = rmsSmoothDb;
+            lastPaintedMeters.peakHoldDb     = peakHoldDb;
+            lastPaintedMeters.dispLvlGr      = dispLvlGr;
+            lastPaintedMeters.dispBiasDb     = dispBiasDb;
+            lastPaintedMeters.dispLimGr      = dispLimGr;
+            lastPaintedMeters.speechFadeNorm = speechFadeNorm;
+            lastPaintedMeters.floorActivity  = currentFloorActivity;
+            lastPaintedMeters.readoutAgcDb   = readoutAgcDb;
+            lastPaintedMeters.readoutBiasDb  = readoutBiasDb;
+            lastPaintedMeters.readoutLimGr   = readoutLimGr;
+            lastPaintedMeters.readoutPeakDb  = readoutPeakDb;
+            lastPaintedMeters.targetLufs     = currentTargetLufs;
+            lastPaintedMeters.floorLufs      = currentFloorLufs;
+            lastPaintedMeters.boostLimitDb   = currentAgcBoostLimitDb;
+            lastPaintedMeters.cutLimitDb     = currentAgcCutLimitDb;
+            lastPaintedMeters.truePeakDb     = currentTruePeakDb;
+            lastPaintedMeters.integratedLufs = currentIntegratedLufs;
+            lastPaintedMeters.integratedSecs = currentIntegratedSecs;
+            lastPaintedMeters.floorSel       = floorSelected;
+            lastPaintedMeters.targetSel      = targetSelected;
+
+            meterPanel.repaint();
+        }
+        else if (clockChanged)
+        {
+            // Only the 1 Hz elapsed clock ticked — update ONLY integratedSecs
+            // so slow sub-threshold drift on integratedLufs or other meters
+            // continues accumulating against its last actually-painted value.
+            lastPaintedMeters.integratedSecs = currentIntegratedSecs;
+
+            const auto rightHalf = integratedHalfBounds();
+            const juce::Rectangle<int> clockEditorRect ((int) rightHalf.getX() + 10,
+                                                        (int) rightHalf.getBottom() - 20,
+                                                        (int) rightHalf.getWidth() - 20, 16);
+            meterPanel.repaint (clockEditorRect.translated (-kMeterPanelX, -kMeterPanelY));
+        }
+    }
+
+    {
+        const float liveComp = std::max (currentCompGr, 0.0f);
+        const float liveLim  = std::max (currentLimGr,  0.0f);
+        const bool  liveWash = currentFloorActivity >= 0.5f;
+
+        bool historyFlat = true;
+        for (int i = 0; i < kGrHistorySize; ++i)
+        {
+            if (std::abs (grHistory[(size_t) i]   - currentLvlGr) > 0.002f
+             || std::abs (compHistory[(size_t) i] - liveComp)     > 0.002f
+             || std::abs (limHistory[(size_t) i]  - liveLim)      > 0.002f
+             || (floorGateHistory[(size_t) i] >= 0.5f) != liveWash)
+            {
+                historyFlat = false;
+                break;
+            }
+        }
+
+        const bool ceilingChanged = std::abs (currentTruePeakDb - lastPaintedActivityCeilingDb) > 1.0e-4f;
+        if (! historyFlat || ceilingChanged || ! gainActivitySettledPainted)
+        {
+            gainActivityPanel.repaint();
+            lastPaintedActivityCeilingDb = currentTruePeakDb;
+            gainActivitySettledPainted   = historyFlat;
+        }
+    }
 }

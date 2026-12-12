@@ -33,6 +33,11 @@ public:
     // StartTrial via "I have a license key" — Cancel returns to StartTrial.
     void setDismissable (bool b);
 
+    // In Mode::Activate (when mandatory / not dismissable), switches the
+    // copy and accent to explain that the 14-day trial has ended and offers
+    // a "Buy a license" link alongside Activate.
+    void setTrialExpired (bool b);
+
     void setExpirationDateText (const juce::String& dateStr);  // body line on Expired
 
     // Busy state for the async activation round-trip: disables the
@@ -75,11 +80,13 @@ private:
     juce::TextEditor   keyInput;
     juce::TextButton   submitBtn    { "Activate" };
     juce::TextButton   cancelBtn    { "Cancel" };
+    juce::TextButton   buyBtn       { "Buy a license" };
     juce::TextButton   startTrialBtn { "Start 14-day trial" };
     juce::TextButton   haveKeyBtn   { "I have a license key" };
     juce::Label        errorLabel;
-    bool               dismissable { false };
-    bool               busy        { false };
+    bool               dismissable  { false };
+    bool               trialExpired { false };
+    bool               busy         { false };
 
     void submit();
     void updateChildVisibility();

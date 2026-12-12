@@ -72,6 +72,19 @@ BetaOverlay::BetaOverlay()
     cancelBtn.onClick = [this] { if (onCancel) onCancel(); };
     addChildComponent (cancelBtn);
 
+    // Purchase link button — shown alongside Activate once the 14-day
+    // trial has ended, so returning demo users know why the gate is up
+    // and have a one-click path to buy a key.
+    buyBtn.setColour (juce::TextButton::buttonColourId,    juce::Colours::transparentBlack);
+    buyBtn.setColour (juce::TextButton::buttonOnColourId,  kCol_brandCream.withAlpha (0.08f));
+    buyBtn.setColour (juce::TextButton::textColourOffId,   kCol_midText);
+    buyBtn.setColour (juce::TextButton::textColourOnId,    kCol_brandCream);
+    buyBtn.onClick = []
+    {
+        juce::URL ("https://livestreamleveler.com").launchInDefaultBrowser();
+    };
+    addChildComponent (buyBtn);
+
     // Start-trial primary — coral fill to match brand CTAs.
     startTrialBtn.setColour (juce::TextButton::buttonColourId,    kCol_brandCoral.withAlpha (0.90f));
     startTrialBtn.setColour (juce::TextButton::buttonOnColourId,  kCol_brandCoral);
@@ -123,6 +136,15 @@ void BetaOverlay::setDismissable (bool b)
     repaint();
 }
 
+void BetaOverlay::setTrialExpired (bool b)
+{
+    if (trialExpired == b) return;
+    trialExpired = b;
+    updateChildVisibility();
+    resized();
+    repaint();
+}
+
 void BetaOverlay::setExpirationDateText (const juce::String& dateStr)
 {
     expirationText = dateStr;
@@ -133,10 +155,11 @@ void BetaOverlay::setExpirationDateText (const juce::String& dateStr)
 void BetaOverlay::setBusy (bool b)
 {
     busy = b;
-    keyInput    .setEnabled (! b);
-    submitBtn   .setEnabled (! b);
+    keyInput     .setEnabled (! b);
+    submitBtn    .setEnabled (! b);
+    buyBtn       .setEnabled (! b);
     startTrialBtn.setEnabled (! b);
-    haveKeyBtn  .setEnabled (! b);
+    haveKeyBtn   .setEnabled (! b);
     if (b)
     {
         errorLabel.setText ("Contacting activation server\u2026",
@@ -161,6 +184,7 @@ void BetaOverlay::updateChildVisibility()
     keyInput     .setVisible (activating);
     submitBtn    .setVisible (activating);
     cancelBtn    .setVisible (activating && dismissable);
+    buyBtn       .setVisible (activating && ! dismissable && trialExpired);
     startTrialBtn.setVisible (starting);
     haveKeyBtn   .setVisible (starting);
     if (! activating)
@@ -199,14 +223,19 @@ void BetaOverlay::paint (juce::Graphics& g)
     // understands the plugin is there, just gated.
     g.fillAll (kCol_nearBlack.withAlpha (0.92f));
 
-    const auto card   = cardBounds().toFloat();
-    const auto accent = mode == Mode::Expired ? kCol_brandCoral : kCol_brandSage;
+    const auto card = cardBounds().toFloat();
+    const bool showTrialEnded = (mode == Mode::Activate && trialExpired && ! dismissable);
+    const auto accent = (mode == Mode::Expired || showTrialEnded)
+        ? kCol_brandCoral
+        : kCol_brandSage;
 
     juce::String headline;
     if (mode == Mode::Expired)
         headline = "BETA EXPIRED";
     else if (mode == Mode::StartTrial)
         headline = "START YOUR 14-DAY TRIAL";
+    else if (showTrialEnded)
+        headline = "YOUR 14-DAY TRIAL HAS ENDED";
     else
     {
        #if STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS
@@ -275,18 +304,27 @@ void BetaOverlay::paint (juce::Graphics& g)
     {
         g.setColour (kCol_midText);
         g.setFont (juce::Font (juce::FontOptions (14.0f)));
-       #if STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS
-        g.drawText ("Enter the tester key from your beta invite.",
-       #else
-        g.drawText ("Enter the license key from your purchase email.",
-       #endif
-                    card.withTrimmedTop (74.0f).withHeight (22.0f).toNearestInt(),
-                    juce::Justification::centred);
+        if (showTrialEnded)
+        {
+            g.drawFittedText (
+                "Enter a license key below, or purchase one at livestreamleveler.com.",
+                card.withTrimmedTop (72.0f).withHeight (28.0f).reduced (32.0f, 0.0f).toNearestInt(),
+                juce::Justification::centred, 2);
+        }
+        else
+        {
+           #if STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS
+            g.drawText ("Enter the tester key from your beta invite.",
+           #else
+            g.drawText ("Enter the license key from your purchase email.",
+           #endif
+                        card.withTrimmedTop (74.0f).withHeight (22.0f).toNearestInt(),
+                        juce::Justification::centred);
+        }
 
         // Only accurate once the overlay is mandatory (trial expired /
-        // not started → Activate). A user who opens it early via the
-        // pill (dismissable, trial still running) is still hearing the
-        // processed chain.
+        // tampered). A user who opens it early via the pill (dismissable,
+        // trial still running) is still hearing the processed chain.
         if (! dismissable)
         {
             g.setColour (kCol_dimText);
@@ -308,6 +346,7 @@ void BetaOverlay::resized()
     constexpr int inputW = 480;
     constexpr int inputH = 92;   // ~6 lines at 13px font — accommodates a wrapped MKCL- key
     constexpr int btnW   = 120;
+    constexpr int buyW   = 136;
     constexpr int btnH   = 32;
     constexpr int startW = 200;
     constexpr int keyW   = 200;
@@ -336,9 +375,18 @@ void BetaOverlay::resized()
         cancelBtn.setBounds (leftX,              btnY, btnW, btnH);
         submitBtn.setBounds (leftX + btnW + gap, btnY, btnW, btnH);
     }
+    else if (trialExpired)
+    {
+        // Two buttons centred as a pair: [Buy a license] [Activate], 12px gap.
+        constexpr int gap = 12;
+        const int pairW = buyW + gap + btnW;
+        const int leftX = card.getCentreX() - pairW / 2;
+        buyBtn   .setBounds (leftX,              btnY, buyW, btnH);
+        submitBtn.setBounds (leftX + buyW + gap, btnY, btnW, btnH);
+    }
     else
     {
-        // Single Activate button centred (mandatory mode).
+        // Single Activate button centred (mandatory tampered/beta mode).
         const int btnX = card.getCentreX() - btnW / 2;
         submitBtn.setBounds (btnX, btnY, btnW, btnH);
     }

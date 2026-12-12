@@ -40,9 +40,51 @@ private:
     void promptSaveUserPreset();
     void updatePresetModified();
 
+    void ensureEditorChrome (float scale);
+    void updateCeilingHitBounds (float truePeakDb);
+
     LivestreamLevelerProcessor& proc;
     std::unique_ptr<juce::LookAndFeel> brandLnF;
     juce::Image logoImage;
+    juce::Image editorChromeImage;
+    float       editorChromeScale { 0.0f };
+
+    // Live panels extracted as opaque, non-hit-testing child components so
+    // meter/activity repaints don't coalesce across the knob panel or invoke
+    // parent chrome redraws, while mouse/tooltip events still route directly
+    // to LivestreamLevelerEditor in editor coordinates.
+    struct MeterPanel final : juce::Component
+    {
+        explicit MeterPanel (LivestreamLevelerEditor& ownerIn);
+        void paint (juce::Graphics&) override;
+
+    private:
+        void ensureChrome (float scale);
+        LivestreamLevelerEditor& owner;
+        juce::Image chromeImage;
+        float       chromeScale { 0.0f };
+    };
+
+    struct GainActivityPanel final : juce::Component
+    {
+        explicit GainActivityPanel (LivestreamLevelerEditor& ownerIn);
+        void paint (juce::Graphics&) override;
+
+    private:
+        void ensureChrome (float scale);
+        void ensureCeilingPill (float scale, float truePeakDb);
+        LivestreamLevelerEditor& owner;
+        juce::Image chromeImage;
+        juce::Image laneHintsImage;
+        float       chromeScale { 0.0f };
+        juce::Image ceilingPillImage;
+        float       ceilingPillScale { 0.0f };
+        float       ceilingPillDb    { -999.0f };
+        juce::Rectangle<int> ceilingPillDrawBounds;
+    };
+
+    MeterPanel        meterPanel        { *this };
+    GainActivityPanel gainActivityPanel { *this };
 
     // Standalone only: pins the operator's chosen audio I/O so a hot-plug
     // can't silently reroute the leveler onto the system default device.
@@ -76,7 +118,22 @@ private:
     // TooltipWindow is the single popup that paints them. Owning it on
     // the editor keeps tooltips scoped to this plugin window so they
     // don't leak across DAWs that host multiple plugin editors at once.
-    juce::TooltipWindow tooltipWindow { this, 600 };
+    // Subclassed to auto-dismiss after ~8 s of stationary hover so a
+    // parked cursor on an unattended rack machine doesn't leave a tooltip
+    // open indefinitely.
+    struct AutoHideTooltipWindow final : juce::TooltipWindow
+    {
+        AutoHideTooltipWindow (juce::Component* parent, int delayMs)
+            : juce::TooltipWindow (parent, delayMs) {}
+        juce::String getTipFor (juce::Component&) override;
+
+    private:
+        juce::Point<float> anchorScreenPos {};
+        juce::String       lastRawTip;
+        juce::uint32       hoverStartMs { 0 };
+        bool               timedOut     { false };
+    };
+    AutoHideTooltipWindow tooltipWindow { this, 600 };
 
     // Show Mode — pill in the header that disables knob/button interaction
     // while engaged so an operator can't bump a setting mid-show.
@@ -151,6 +208,7 @@ private:
     // ring last saw.
     float currentDialogBiasLu{7.0f};
     float currentTruePeakDb  {-1.0f};  // limiter ceiling; click CEILING for the menu
+    float cachedCeilingHitDb {-999.0f};
     juce::Rectangle<int> ceilingHitBounds;
     // 0..1 smoothed gate-closed duty for the FLOOR marker and the LUFS-bar
     // tint. Smoothed over ~150 ms because those two are condition
@@ -222,18 +280,11 @@ private:
     std::array<float, kGrHistorySize> floorHangHistory {};
     int grHistoryIdx {0};
 
-    // ── 60 Hz display clock over 30 Hz data ──────────────────────────
-    // The timer runs at 60 Hz for display smoothness (ballistics,
-    // sub-pixel lane scroll, repaints); everything calibrated against
-    // the original 30 Hz tick — ring-buffer pushes, Learn's counters,
-    // the beta clock, knob-ring property writes — runs on every other
-    // tick via meterDataTick so its timing math is untouched.
-    // lastTickMs gives real-dt for the ballistics; lastPushMs anchors
-    // the lanes' scroll phase.
-    bool   meterDataTick  { false };
-    double lastTickMs     { 0.0 };
-    double lastPushMs     { 0.0 };
-    float  grScrollPhase  { 0.0f };   // 0..1 between pushes — lanes slide left by phase·dx
+    // ── 30 Hz display + data clock ───────────────────────────────────
+    // Runs at 30 Hz matching the meter data / history-buffer push rate
+    // (halving CoreGraphics backing-store commits vs. 60 Hz). lastTickMs
+    // provides real wall-clock dt for display ballistics.
+    double lastTickMs { 0.0 };
 
     // Display ballistics — short EMAs over the polled values, display-
     // only, same idea as rmsSmoothDb. The meter bars read these; the
@@ -250,14 +301,48 @@ private:
     // glides back to TRGT while it fades.
     float speechFadeNorm { 0.0f };
 
-    // Column readouts sampled every 8th tick (~7.5 Hz) so the numerals
-    // don't strobe at the paint rate; the bars stay at full rate.
-    // Divider starts at 7 so the first tick populates the snapshots.
-    int   readoutDivider { 7 };
+    // Column readouts sampled every 4th tick (7.5 Hz @ 30 Hz) so the
+    // numerals don't strobe at the paint rate; the bars stay at full rate.
+    // Divider starts at 3 so the first tick populates the snapshots.
+    int   readoutDivider { 3 };
     float readoutAgcDb   { 0.0f };     // display sign: + = boost
     float readoutBiasDb  { 0.0f };
     float readoutLimGr   { 0.0f };
     float readoutPeakDb  { -24.0f };
+
+    // Idle-repaint gating snapshots: skip MeterPanel / GainActivityPanel
+    // repaints when audio is silent and display ballistics + ring buffers
+    // have settled.
+    struct PaintedMeterState
+    {
+        bool  valid          { false };
+        float lufs           { -100.0f };
+        float inputLufs      { -100.0f };
+        float peakDb         { -100.0f };
+        float rmsSmoothDb    { -24.0f };
+        float peakHoldDb     { -24.0f };
+        float dispLvlGr      { 0.0f };
+        float dispBiasDb     { 0.0f };
+        float dispLimGr      { 0.0f };
+        float speechFadeNorm { 0.0f };
+        float floorActivity  { 0.0f };
+        float readoutAgcDb   { 0.0f };
+        float readoutBiasDb  { 0.0f };
+        float readoutLimGr   { 0.0f };
+        float readoutPeakDb  { -24.0f };
+        float targetLufs     { -16.0f };
+        float floorLufs      { -40.0f };
+        float boostLimitDb   { 12.0f };
+        float cutLimitDb     { -24.0f };
+        float truePeakDb     { -1.0f };
+        float integratedLufs { -100.0f };
+        int   integratedSecs { -1 };
+        bool  floorSel       { false };
+        bool  targetSel      { false };
+    };
+    PaintedMeterState lastPaintedMeters;
+    bool              gainActivitySettledPainted   { false };
+    float             lastPaintedActivityCeilingDb { -999.0f };
 
     // TRGT / FLOOR marker drag on the LUFS bar. Both labels sit in the
     // gutter right of the bar. Click either to select it, then arrow

@@ -140,7 +140,7 @@ namespace
         //    timers, OscBridge coexistence, and LookAndFeel teardown).
         if (instance.hasEditor())
         {
-            std::unique_ptr<juce::AudioProcessorEditor> editor (instance.createEditorIfNeeded());
+            std::unique_ptr<juce::AudioProcessorEditor> editor (instance.createEditorAndMakeActive());
             CHECK (editor != nullptr);
             if (editor != nullptr)
             {
@@ -203,7 +203,7 @@ int main (int argc, char* argv[])
     }
 
     juce::AudioPluginFormatManager formatManager;
-    formatManager.addDefaultFormats();
+    juce::addDefaultFormatsToManager (formatManager);
 
     auto vst3Instance = loadPluginFromPath (formatManager, vst3Path);
     CHECK (vst3Instance != nullptr);
