@@ -179,7 +179,7 @@ Use it during a live show to prevent accidental bumps. Click again to release. S
 
 ## Open source & licensing
 
-Livestream Leveler is open source (MIT source / AGPLv3 binaries with JUCE 8) and runs **fully unlocked out of the box** — no license key, no 14-day trial, no account, and no internet connection required. If it saves you time on Sunday mornings or live broadcasts, optional donations and feedback are always welcome at [producedbymkc.com](https://producedbymkc.com).
+Livestream Leveler is open source (GNU AGPLv3) and runs **fully unlocked out of the box** — no license key, no 14-day trial, no account, and no internet connection required. If it saves you time on Sunday mornings or live broadcasts, optional donations and feedback are always welcome at [producedbymkc.com](https://producedbymkc.com).
 
 ---
 
@@ -228,7 +228,7 @@ Values are plain floats (int accepted inbound) in real units, not normalized.
 | Host-mappable parameters | Input Trim, Target LUFS, Floor, Voice Offset, Ceiling (−1 to −6 dBTP) |
 | Latency | A few milliseconds (limiter lookahead + oversampling), reported to the host and compensated automatically |
 | System requirements | macOS 10.15+ (Apple Silicon & Intel, universal) · Windows 10+ (x64) |
-| License | Open source (MIT source / AGPLv3 binaries with JUCE 8), unlocked — no activation, trial, or internet required |
+| License | Open source (GNU AGPLv3), unlocked — no activation, trial, or internet required |
 
 ---
 

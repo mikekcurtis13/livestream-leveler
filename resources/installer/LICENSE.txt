@@ -1,106 +1,28 @@
-LIVESTREAM LEVELER - END-USER LICENSE AGREEMENT
+LIVESTREAM LEVELER - OPEN SOURCE LICENSE (GNU AGPLv3)
 
-Copyright (c) 2026 Movement Brands LLC (d/b/a Produced by mkc).
-All rights reserved.
+Copyright (c) 2026 Michael Curtis (Produced by mkc).
 
-IMPORTANT - READ CAREFULLY: This End-User License Agreement ("Agreement") is a
-legal contract between you (either an individual or a single entity,
-"Licensee") and Movement Brands LLC, doing business as Produced by mkc
-("Licensor"), for the Livestream Leveler audio plugin, standalone application,
-and accompanying documentation (collectively, the "Software"). By installing,
-copying, activating, or using the Software, you agree to be bound by the terms
-of this Agreement.
+Livestream Leveler is free, open-source software licensed under the GNU Affero
+General Public License, Version 3 (AGPLv3). It runs fully unlocked out of the
+box with no license key, trial limit, or internet connection required.
 
-1. GRANT OF LICENSE
-   a. Paid License: Subject to purchase of a valid license key ("MKCL-" key)
-      and compliance with this Agreement, Licensor grants Licensee a
-      non-exclusive, non-transferable, non-sublicensable license to install,
-      activate, and use the Software on up to the number of computers
-      ("seats") stated at the time of purchase.
-   b. Trial Evaluation: If you have not purchased a license key, you may
-      evaluate the Software free of charge for a single fourteen (14) calendar
-      day trial period per machine. After the trial expires, audio processing
-      reverts to clean passthrough until a valid license key is activated.
-   c. Updates: A paid license includes all future updates and versions of
-      Livestream Leveler at no additional charge, for as long as Licensor
-      continues to publish them. Updates are governed by this Agreement unless
-      they come with a different agreement.
+You may use, study, modify, and redistribute this software under the terms of
+the GNU AGPLv3. If you distribute modified versions or run a modified version
+as a network service, you must make the corresponding source code available
+under the GNU AGPLv3.
 
-2. ACTIVATION, SEATS, AND PRIVACY
-   The Software uses cryptographic license keys and per-machine activation
-   tokens to verify seat entitlements. A brief internet connection is required
-   to activate or deactivate a seat. You may move an active seat to a
-   replacement computer by deactivating the existing machine inside the
-   Software header before activating the new machine.
+Full license text:
+  https://www.gnu.org/licenses/agpl-3.0.en.html
 
-   Activation and deactivation send your license key and a machine identifier
-   to Licensor's license server. The Software does not send audio, recordings,
-   or usage data, and it does not need an internet connection to process
-   audio.
+Source code & support:
+  https://github.com/mikekcurtis13/livestream-leveler
+  https://producedbymkc.com
+  michael@producedbymkc.com
 
-3. RESTRICTIONS
-   You may not, and may not permit any third party to:
-   a. Sell, rent, lease, lend, transfer, sublicense, redistribute, or publicly
-      host copies of the Software or any license key or activation token;
-   b. Share a license key across unaffiliated organizations or beyond the
-      purchased seat limit;
-   c. Modify, circumvent, tamper with, or remove the licensing, activation, or
-      trial-expiration mechanisms of the Software;
-   d. Remove or alter any copyright, trademark, or attribution notices included
-      in the Software.
-
-4. OWNERSHIP
-   The Software is licensed, not sold. Licensor retains all right, title, and
-   interest in and to the Software, including all copyrights, trade secrets,
-   trademarks, and other intellectual property rights, subject only to the
-   third-party open-source components acknowledged in the Third-Party Notices
-   below.
-
-5. REFUNDS
-   Refunds are governed by the refund policy shown at checkout when you
-   purchased your license.
-
-6. TERMINATION
-   This Agreement is effective until terminated. Your rights under this
-   Agreement terminate automatically without notice if you fail to comply with
-   any of its terms. Upon termination, you must cease all use of the Software
-   and destroy all copies in your possession.
-
-7. DISCLAIMER OF WARRANTIES
-   TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, THE SOFTWARE IS PROVIDED
-   "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING WITHOUT
-   LIMITATION THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
-   PURPOSE, AND NONINFRINGEMENT. THE ENTIRE RISK AS TO THE QUALITY AND
-   PERFORMANCE OF THE SOFTWARE IS WITH YOU.
-
-8. LIMITATION OF LIABILITY
-   TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, IN NO EVENT SHALL
-   LICENSOR OR ITS SUPPLIERS BE LIABLE FOR ANY SPECIAL, INCIDENTAL, INDIRECT,
-   OR CONSEQUENTIAL DAMAGES WHATSOEVER (INCLUDING, WITHOUT LIMITATION, DAMAGES
-   FOR LOSS OF BUSINESS PROFITS, STREAM OR EVENT INTERRUPTION, LOSS OF
-   INFORMATION, OR ANY OTHER PECUNIARY LOSS) ARISING OUT OF THE USE OF OR
-   INABILITY TO USE THE SOFTWARE, EVEN IF LICENSOR HAS BEEN ADVISED OF THE
-   POSSIBILITY OF SUCH DAMAGES. IN ALL CASES, LICENSOR'S TOTAL CUMULATIVE
-   LIABILITY SHALL NOT EXCEED THE AMOUNT ACTUALLY PAID BY LICENSEE FOR THE
-   SOFTWARE.
-
-9. GOVERNING LAW
-   This Agreement is governed by the laws of the State of Arkansas, without
-   regard to its conflict-of-law rules. Any dispute arising from this
-   Agreement shall be brought in the state or federal courts located in
-   Benton County, Arkansas, and both parties consent to that jurisdiction.
-
-10. GENERAL
-   If any provision of this Agreement is held unenforceable, that provision
-   shall be enforced to the maximum extent permissible and the remaining
-   provisions shall remain in full effect. This Agreement is the entire
-   agreement between the parties regarding the Software and supersedes any
-   prior understanding.
-
-11. CONTACT
-   Questions regarding licensing or support may be directed to:
-   michael@producedbymkc.com
-   https://producedbymkc.com
+THIS PROGRAM IS DISTRIBUTED IN THE HOPE THAT IT WILL BE USEFUL, BUT WITHOUT
+ANY WARRANTY; WITHOUT EVEN THE IMPLIED WARRANTY OF MERCHANTABILITY OR FITNESS
+FOR A PARTICULAR PURPOSE. SEE THE GNU AFFERO GENERAL PUBLIC LICENSE FOR MORE
+DETAILS.
 
 ===============================================================================
 THIRD-PARTY NOTICES
