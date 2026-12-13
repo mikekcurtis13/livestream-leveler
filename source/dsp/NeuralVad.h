@@ -67,7 +67,8 @@ public:
         numFftBins = fftSize / 2 + 1;
         constexpr double kTrainedHopSec = 1024.0 / 48000.0;
         const double hopSec = (double) (fftSize / 2) / sr;
-        rateSupported = std::abs (hopSec - kTrainedHopSec) / kTrainedHopSec <= 0.15;
+        rateSupported = (sr >= 16000.0)
+                        && (std::abs (hopSec - kTrainedHopSec) / kTrainedHopSec <= 0.15);
         emaBaseCoef = (float) std::exp (-hopSec / 3.0);
 
         // Scale bin power relative to the 2048-pt FFT at 48 kHz so higher-rate
@@ -186,9 +187,36 @@ public:
     }
 
 private:
-    static constexpr std::array<int, kNumBlocks> kRingLens { 4, 7, 13, 25, 49 };
-    static constexpr std::array<int, kNumBlocks> kRingOffsets { 0, 4, 11, 24, 49 };
-    static constexpr int kTotalRingSlots = 98;
+    static constexpr std::array<int, kNumBlocks> kRingLens = []() constexpr noexcept
+    {
+        std::array<int, kNumBlocks> lens {};
+        for (int b = 0; b < kNumBlocks; ++b)
+            lens[(size_t) b] = (kKernelSize - 1) * NeuralVadWeights::kDilations[b] + 1;
+        return lens;
+    }();
+
+    static constexpr std::array<int, kNumBlocks> kRingOffsets = []() constexpr noexcept
+    {
+        std::array<int, kNumBlocks> offs {};
+        int acc = 0;
+        for (int b = 0; b < kNumBlocks; ++b)
+        {
+            offs[(size_t) b] = acc;
+            acc += (kKernelSize - 1) * NeuralVadWeights::kDilations[b] + 1;
+        }
+        return offs;
+    }();
+
+    static constexpr int kTotalRingSlots = []() constexpr noexcept
+    {
+        int acc = 0;
+        for (int b = 0; b < kNumBlocks; ++b)
+            acc += (kKernelSize - 1) * NeuralVadWeights::kDilations[b] + 1;
+        return acc;
+    }();
+
+    static_assert (kKernelSize >= 1 && kTotalRingSlots > 0,
+                   "NeuralVad ring buffer layout must be valid for exported weights");
 
     static double hzToMel (double hz) noexcept
     {

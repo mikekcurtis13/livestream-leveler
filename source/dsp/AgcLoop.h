@@ -783,9 +783,14 @@ private:
                 {
                     nnSingingEnv  = smoothToward (nnSingingEnv,  nnSingingCoef,  0.0f);
                     nnApplauseEnv = smoothToward (nnApplauseEnv, nnApplauseCoef, 0.0f);
+                    if (nnSingingEnv  < 1.0e-6f) nnSingingEnv  = 0.0f;
+                    if (nnApplauseEnv < 1.0e-6f) nnApplauseEnv = 0.0f;
                 }
                 if (gatedRunSamples >= nnSpeechSlowDecayDelaySamps)
+                {
                     nnSpeechSlowEnv = smoothToward (nnSpeechSlowEnv, nnSpeechSlowRelCoef, 0.0f);
+                    if (nnSpeechSlowEnv < 1.0e-6f) nnSpeechSlowEnv = 0.0f;
+                }
             }
             if (gatedRunSamples >= (int) (sr * 5.0) && musicAnchorWeight > 0.0f)
                 musicAnchorWeight = smoothTowardOM (
@@ -1711,17 +1716,12 @@ private:
             ? nnSpeechSlowEnv * (1.0f - 0.55f * nnSingingEnv)
               * musicGate * centerWeight * harmGate * articGate
             : modNorm * musicGate * centerWeight * harmGate * gapGate;
-        // Sung-voice path: held vowels sit under modEngage (Mosaic 14:28
-        // mod ≈ 0.33 vs 0.35) and the gap veto after music, so spokenScore
-        // stays dark and Voice Bias cannot sandbag. Requires a dry-voice
-        // mix (speechFrac 0.85+) so a vocal-forward down chorus (~0.82)
-        // does not light. Also require vocal-phrase modulation (modAvg
-        // above sustained ensemble legato), voiced/unvoiced flatness
-        // alternation (contrastGate), and the same 0.50 centerWeight
-        // floor as spokenScore so mid-band orchestral / wind / string
-        // ensembles (e.g. Pomp and Circumstance — no <80 Hz kick, no
-        // >5 kHz cymbals, dense 500–4k harmonics that open flatGate)
-        // cannot false-trigger Voice Offset in either stereo or mono.
+        // Sung-voice path (scalar fallback ONLY — disabled when extNeuralValid
+        // is true, because NeuralVad PhysicsHybrid intentionally rejects sung
+        // verses from Voice Bias; pinned by Mosaic 14:28 sungVerse.avgBiasDb < 1.5).
+        // Under scalar fallback, held vowels sit under modEngage so spokenScore
+        // stays dark; requiring dry speechFrac (0.85+), vocal-phrase modulation,
+        // contrastGate, and centerWeight guards against orchestral false triggers.
         const float voiceBand   = normalise01 (speechFracCls, 0.85f, 0.89f);
         const float sungModGate = normalise01 (modAvg, 0.25f, 0.31f);
         const float sungVoiceScore = extNeuralValid

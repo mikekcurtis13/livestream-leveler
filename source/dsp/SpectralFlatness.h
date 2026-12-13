@@ -167,6 +167,16 @@ public:
     float getContrast() const noexcept { return contrast; }
     NeuralVad::Probs getNeuralProbs() const noexcept { return neuralVad.getLastProbs(); }
 
+    // Samples remaining until the next analysis hop completes. Used by
+    // PluginProcessor to step flatness + AgcLoop in hop-bounded spans so
+    // newly completed predictions never apply retroactively to earlier samples
+    // in a host buffer and multi-hop buffers never drop intermediate hops.
+    int samplesUntilNextHop() const noexcept
+    {
+        const int hop = std::max (1, fftSize / 2);
+        return std::max (1, hop - hopCount);
+    }
+
 private:
     void computeFrame() noexcept
     {

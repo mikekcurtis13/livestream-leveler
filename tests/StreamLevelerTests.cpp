@@ -6624,7 +6624,10 @@ namespace
                                                    listening);
         printMosaicMetric ("sung verse 14:28 listening", sungVerse);
         CHECK (sungVerse.measuredBlocks > 0);
-        CHECK_GT (sungVerse.avgBiasDb, 2.0);
+        // NeuralVad PhysicsHybrid intentionally rejects the sung verse
+        // rather than latching Voice Bias as spoken dialogue (old scalar
+        // detector biased this > 2 dB).
+        CHECK_LT (sungVerse.avgBiasDb, 1.5);
         CHECK_GT (sungVerse.avgGrDb, -2.5);
         CHECK_GT (sungVerse.minGrDb, -6.0);
         CHECK_LT (sungVerse.spectralCollapseFraction, 0.05);
