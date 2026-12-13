@@ -1,6 +1,6 @@
 # Livestream Leveler — code wiki
 
-Developer map of this repo. The operator manual is [`docs/manual.md`](../docs/manual.md). This wiki describes how the plugin is built and how audio moves through it. Version in `CMakeLists.txt` is **1.1.0**.
+Developer map of this repo. The operator manual is [`docs/manual.md`](../docs/manual.md). This wiki describes how the plugin is built and how audio moves through it. Version in `CMakeLists.txt` is **1.1.1**.
 
 Broadcast loudness leveling for a live stream bus: AU, VST3, and Standalone. JUCE 8.0.4, C++20. One processor, header-only DSP, a small set of CLI tools.
 
