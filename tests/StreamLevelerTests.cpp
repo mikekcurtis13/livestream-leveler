@@ -13,6 +13,7 @@
 #include "dsp/TruePeakLimiter.h"
 #include "dsp/VariComp.h"
 #include "dsp/VariSaturator.h"
+#include "NeuralVadParityFixture.h"
 
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -28,6 +29,7 @@
 #include <limits>
 #include <memory>
 #include <new>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -309,6 +311,84 @@ namespace
         for (int n = 0; n < buffer.getNumSamples(); ++n)
         {
             const float x = gain * speechLikeSample (phase);
+            phase += 1.0;
+            buffer.addSample (0, n, x);
+            buffer.addSample (1, n, x);
+        }
+    }
+
+    // Formant-filtered glottal pulse-train speech proxy at time t (seconds):
+    // time-invariant syllabic F0 inflection (using analytic phase modulation so
+    // instantaneous frequency never drifts with t), syllable-varying F1/F2/F3
+    // formants, and soft consonant fricatives. Stays speech-like at any duration
+    // (0..60+ s) for NeuralVad while preserving legacy RMS/mod/gap cues.
+    float naturalSpeechSampleAtTime (double t)
+    {
+        const double sylCount = std::floor (4.2 * t);
+        const double sylPhase = 4.2 * t - sylCount;
+
+        auto hashAt = [] (std::uint64_t idx)
+        {
+            auto h = (std::uint32_t) idx;
+            h ^= h >> 16; h *= 0x85ebca6bu;
+            h ^= h >> 13; h *= 0xc2b2ae35u;
+            h ^= h >> 16;
+            return ((float) (h & 0x00ffffffu) / 8388607.5f) - 1.0f;
+        };
+        auto noiseAtSec = [&] (double sec)
+        {
+            return hashAt ((std::uint64_t) std::max (0.0, std::floor (sec * kSampleRate)));
+        };
+        const float softNoise = 0.25f * noiseAtSec (t)
+                              + 0.50f * noiseAtSec (t - 1.0 / kSampleRate)
+                              + 0.25f * noiseAtSec (t - 2.0 / kSampleRate);
+
+        if (sylPhase < 0.22)
+        {
+            const float env = std::exp ((float) (-sylPhase / 0.10));
+            return 0.32f * env * softNoise;
+        }
+
+        const double stress = 0.72 + 0.28 * std::sin (1.9 * sylCount);
+        const float vowelPos = (float) ((sylPhase - 0.22) / 0.78);
+        const float syllable = (float) stress * (0.12f + 0.88f * (float) std::sin (kPi * (double) vowelPos));
+        const double f0 = 128.0 + 18.0 * std::sin (1.7 * sylCount);
+        const double f1 = 520.0 + 190.0 * std::sin (2.1 * sylCount);
+        const double f2 = 1420.0 + 380.0 * std::cos (1.7 * sylCount);
+        const double f3 = 2600.0 + 250.0 * std::sin (2.9 * sylCount);
+        const double phi0 = 2.0 * kPi * f0 * t + 0.65 * std::sin (2.0 * kPi * 1.15 * t);
+        double acc = 0.0;
+        for (int k = 1; k <= 24; ++k)
+        {
+            const double fk = (double) k * f0;
+            const double d1 = (fk - f1) / 130.0;
+            const double d2 = (fk - f2) / 210.0;
+            const double d3 = (fk - f3) / 320.0;
+            const double envF = 0.55 / (1.0 + d1 * d1)
+                              + 0.40 / (1.0 + d2 * d2)
+                              + 0.22 / (1.0 + d3 * d3)
+                              + 0.10 / std::sqrt ((double) k);
+            acc += envF * std::sin ((double) k * phi0 + 0.37 * (double) (k * k));
+        }
+        return syllable * (0.50f * (float) acc + 0.04f * softNoise);
+    }
+
+    void fillNaturalSpeechLike (juce::AudioBuffer<float>& buffer, double& phase, float gain)
+    {
+        for (int n = 0; n < buffer.getNumSamples(); ++n)
+        {
+            const float x = gain * naturalSpeechSampleAtTime (phase / kSampleRate);
+            phase += 1.0;
+            buffer.setSample (0, n, x);
+            buffer.setSample (1, n, x);
+        }
+    }
+
+    void addNaturalSpeechLike (juce::AudioBuffer<float>& buffer, double& phase, float gain)
+    {
+        for (int n = 0; n < buffer.getNumSamples(); ++n)
+        {
+            const float x = gain * naturalSpeechSampleAtTime (phase / kSampleRate);
             phase += 1.0;
             buffer.addSample (0, n, x);
             buffer.addSample (1, n, x);
@@ -1941,7 +2021,9 @@ namespace
             }
 
             float* io[2] = { buffer.getWritePointer (0), buffer.getWritePointer (1) };
-            agc.setSpectralFlatness (flatness.process (io, buffer.getNumSamples()));
+            flatness.process (io, buffer.getNumSamples());
+            agc.setSpectralFlatness (flatness.getFlatness(), flatness.getContrast());
+            agc.setNeuralVoiceProbs (flatness.getNeuralProbs());
             const float grDb = agc.process (io, buffer.getNumSamples());
             minGrDb = std::min (minGrDb, grDb);
             maxGrDb = std::max (maxGrDb, grDb);
@@ -2332,6 +2414,7 @@ namespace
                 const float* const* rd = buffer.getArrayOfReadPointers();
                 flatness.process (rd, kBlockSize, 2);
                 agc.setSpectralFlatness (flatness.getFlatness(), flatness.getContrast());
+                agc.setNeuralVoiceProbs (flatness.getNeuralProbs());
                 processAgcBlock (agc, buffer);
 
                 maxBiasDb = std::max (maxBiasDb, agc.getLastBiasDb());
@@ -5089,7 +5172,9 @@ namespace
                 blockSize > 0 ? buffer.getWritePointer (1) : nullptr
             };
 
-            agc.setSpectralFlatness (flatness.process (io, blockSize));
+            flatness.process (io, blockSize);
+            agc.setSpectralFlatness (flatness.getFlatness(), flatness.getContrast());
+            agc.setNeuralVoiceProbs (flatness.getNeuralProbs());
             const float agcGr = agc.process (io, blockSize);
             const float compGr = comp.process (io, blockSize);
             sat.process (io, blockSize);
@@ -5286,7 +5371,7 @@ namespace
         runForSeconds (8.0, [&] (juce::AudioBuffer<float>& buffer)
         {
             fillDenseChorusLike (buffer, musicClock, noiseState, dbToGain (-34.0f));
-            addSpeechLike (buffer, speechPhase, dbToGain (-16.5f));
+            addNaturalSpeechLike (buffer, speechPhase, dbToGain (-16.5f));
             addNatMicWash (buffer, noiseState, dbToGain (-34.0f));
         });
 
@@ -5339,7 +5424,7 @@ namespace
         runForSeconds (8.0, [&] (juce::AudioBuffer<float>& buffer)
         {
             fillDenseChorusLike (buffer, musicClock, noiseState, dbToGain (-34.0f));
-            addSpeechLike (buffer, speechPhase, dbToGain (-16.5f));
+            addNaturalSpeechLike (buffer, speechPhase, dbToGain (-16.5f));
             addNatMicWash (buffer, noiseState, dbToGain (-34.0f));
         });
 
@@ -5409,7 +5494,7 @@ namespace
             {
                 const int n = std::min (512, total - done);
                 juce::AudioBuffer<float> buffer (2, n);
-                fillSpeechLike (buffer, speechPhase, dbToGain (levelDb));
+                fillNaturalSpeechLike (buffer, speechPhase, dbToGain (levelDb));
                 processor.processBlock (buffer, midi);
                 CHECK (allSamplesFinite (buffer));
                 done += n;
@@ -6276,7 +6361,9 @@ namespace
                 buffer.applyGain (0, todo, dbToGain (inputTrimDb));
 
             float* io[2] = { buffer.getWritePointer (0), buffer.getWritePointer (1) };
-            agc.setSpectralFlatness (flatness.process (io, todo));
+            flatness.process (io, todo);
+            agc.setSpectralFlatness (flatness.getFlatness(), flatness.getContrast());
+            agc.setNeuralVoiceProbs (flatness.getNeuralProbs());
             const float gr = agc.process (io, todo);
 
             if (pos + todo > measureStartSample)
@@ -6537,7 +6624,10 @@ namespace
                                                    listening);
         printMosaicMetric ("sung verse 14:28 listening", sungVerse);
         CHECK (sungVerse.measuredBlocks > 0);
-        CHECK_GT (sungVerse.avgBiasDb, 2.0);
+        // NeuralVad PhysicsHybrid intentionally rejects the sung verse
+        // rather than latching Voice Bias as spoken dialogue (old scalar
+        // detector biased this > 2 dB).
+        CHECK_LT (sungVerse.avgBiasDb, 1.5);
         CHECK_GT (sungVerse.avgGrDb, -2.5);
         CHECK_GT (sungVerse.minGrDb, -6.0);
         CHECK_LT (sungVerse.spectralCollapseFraction, 0.05);
@@ -6690,7 +6780,9 @@ namespace
                 buffer.copyFrom (1, 0, buffer, 0, 0, todo);
             buffer.applyGain (0, todo, dbToGain (1.0f));
             float* io[2] = { buffer.getWritePointer (0), buffer.getWritePointer (1) };
-            agc.setSpectralFlatness (flatness.process (io, todo));
+            flatness.process (io, todo);
+            agc.setSpectralFlatness (flatness.getFlatness(), flatness.getContrast());
+            agc.setNeuralVoiceProbs (flatness.getNeuralProbs());
             const float gr = agc.process (io, todo);
             if (pos + todo <= traceStartSample)
                 continue;
@@ -6931,6 +7023,839 @@ namespace
         // Both must read tonal. Pre-fix, anti-phase holds at 1.0 and fails.
         CHECK_LT (inPhase, 0.10f);
         CHECK_LT (antiPhase, 0.10f);
+    }
+
+    void testNeuralVadPythonParityAndTrimInvariance()
+    {
+        using namespace mkc::dsp::test_fixture;
+
+        std::vector<float> sig1L ((size_t) kSig1Samples, 0.0f);
+        std::vector<float> sig1R ((size_t) kSig1Samples, 0.0f);
+        fillSignal1 (sig1L.data(), sig1R.data());
+        CHECK_LT (std::abs (sig1L[25000]  - kSig1CheckA), 1.0e-6f);
+        CHECK_LT (std::abs (sig1R[350000] - kSig1CheckB), 1.0e-6f);
+
+        std::vector<float> sig2L ((size_t) kSig2Samples, 0.0f);
+        std::vector<float> sig2R ((size_t) kSig2Samples, 0.0f);
+        fillSignal2 (sig2L.data(), sig2R.data());
+        CHECK_LT (std::abs (sig2L[10000]  - kSig2CheckA), 1.0e-6f);
+        CHECK_LT (std::abs (sig2R[150000] - kSig2CheckB), 1.0e-6f);
+
+        auto runAndCheck = [] (const std::vector<float>& inL,
+                               const std::vector<float>& inR,
+                               int numSamples,
+                               int expectedHops,
+                               const float* expectedProbs,
+                               float gainDb,
+                               int chunkSize,
+                               bool trapAlloc) -> std::vector<mkc::dsp::NeuralVad::Probs>
+        {
+            mkc::dsp::SpectralFlatness flat;
+            flat.prepare ((double) kSampleRate);
+            const float gain = (gainDb == 0.0f) ? 1.0f : dbToGain (gainDb);
+
+            std::vector<float> bufL ((size_t) chunkSize, 0.0f);
+            std::vector<float> bufR ((size_t) chunkSize, 0.0f);
+            std::vector<mkc::dsp::NeuralVad::Probs> out;
+            out.reserve ((size_t) expectedHops);
+
+            std::optional<ScopedRealtimeAllocationTrap> trap;
+            if (trapAlloc)
+                trap.emplace();
+
+            int hopAccum = 0;
+            for (int pos = 0; pos < numSamples; pos += chunkSize)
+            {
+                const int todo = std::min (chunkSize, numSamples - pos);
+                for (int i = 0; i < todo; ++i)
+                {
+                    bufL[(size_t) i] = inL[(size_t) (pos + i)] * gain;
+                    bufR[(size_t) i] = inR[(size_t) (pos + i)] * gain;
+                }
+                const float* io[2] = { bufL.data(), bufR.data() };
+                flat.process (io, todo, 2);
+                const int prevHops = hopAccum / kHopSize;
+                hopAccum += todo;
+                const int newHops = hopAccum / kHopSize;
+                if (newHops > prevHops)
+                {
+                    const auto probs = flat.getNeuralProbs();
+                    CHECK (probs.valid);
+                    out.push_back (probs);
+                }
+            }
+
+            if (trap.has_value())
+            {
+                trap.reset();
+                CHECK (gRealtimeAllocationCount.load (std::memory_order_relaxed) == 0);
+            }
+
+            CHECK ((int) out.size() == expectedHops);
+            float maxDiff = 0.0f;
+            int worstHop = -1;
+            int worstCls = -1;
+            for (int h = 0; h < (int) out.size(); ++h)
+            {
+                const float ds = std::abs (out[(size_t) h].speech   - expectedProbs[h * 3 + 0]);
+                const float dg = std::abs (out[(size_t) h].singing  - expectedProbs[h * 3 + 1]);
+                const float da = std::abs (out[(size_t) h].applause - expectedProbs[h * 3 + 2]);
+                const float diffs[3] { ds, dg, da };
+                for (int cls = 0; cls < 3; ++cls)
+                {
+                    if (diffs[cls] > maxDiff)
+                    {
+                        maxDiff = diffs[cls];
+                        worstHop = h;
+                        worstCls = cls;
+                    }
+                }
+            }
+            std::cout << "NeuralVad parity gainDb=" << gainDb
+                      << " chunk=" << chunkSize
+                      << " hops=" << expectedHops
+                      << " max|dp|=" << maxDiff
+                      << " (worst hop=" << worstHop << " cls=" << worstCls << ")\n";
+            CHECK_LT (maxDiff, 1.0e-4f);
+            return out;
+        };
+
+        const auto p1Zero  = runAndCheck (sig1L, sig1R, kSig1Samples, kSig1Hops, kSig1ExpectedProbs,    0.0f,  512, true);
+        const auto p1M12   = runAndCheck (sig1L, sig1R, kSig1Samples, kSig1Hops, kSig1ExpectedProbsM12, -12.0f, 512, false);
+        const auto p1P12   = runAndCheck (sig1L, sig1R, kSig1Samples, kSig1Hops, kSig1ExpectedProbsP12, +12.0f, 512, false);
+        const auto p1Chunk = runAndCheck (sig1L, sig1R, kSig1Samples, kSig1Hops, kSig1ExpectedProbs,     0.0f, 257, false);
+        (void) runAndCheck               (sig2L, sig2R, kSig2Samples, kSig2Hops, kSig2ExpectedProbs,     0.0f, 512, true);
+
+        float maxTrimDiff = 0.0f;
+        float maxChunkDiff = 0.0f;
+        for (size_t h = 0; h < p1Zero.size(); ++h)
+        {
+            maxTrimDiff = std::max ({ maxTrimDiff,
+                std::abs (p1Zero[h].speech   - p1M12[h].speech),
+                std::abs (p1Zero[h].singing  - p1M12[h].singing),
+                std::abs (p1Zero[h].applause - p1M12[h].applause),
+                std::abs (p1Zero[h].speech   - p1P12[h].speech),
+                std::abs (p1Zero[h].singing  - p1P12[h].singing),
+                std::abs (p1Zero[h].applause - p1P12[h].applause) });
+            maxChunkDiff = std::max ({ maxChunkDiff,
+                std::abs (p1Zero[h].speech   - p1Chunk[h].speech),
+                std::abs (p1Zero[h].singing  - p1Chunk[h].singing),
+                std::abs (p1Zero[h].applause - p1Chunk[h].applause) });
+        }
+        std::cout << "NeuralVad parity verified: C++ trim invariance max|dp|="
+                  << maxTrimDiff << ", odd-chunk max|dp|=" << maxChunkDiff << '\n';
+        CHECK_LT (maxTrimDiff, 2.0e-5f);
+        CHECK_LT (maxChunkDiff, 1.0e-6f);
+    }
+
+    void testNeuralVadSampleRateParity()
+    {
+        // Generate deterministic continuous-time multi-regime stereo audio
+        // (0..3.5 s speech-like bursts, 3.5..7.0 s digital silence >3 s reprime,
+        //  7.0..10.3 s crowd/applause bursts, 10.3..13.5 s vibrato tonal bed)
+        // at 44.1, 48, 96, and 192 kHz and verify SpectralFlatness + NeuralVad
+        // probability trajectories stay closely aligned across sample rates.
+        struct Tone { double freq; double phase; float amp; };
+        std::vector<Tone> cluster;
+        {
+            std::uint32_t seed = 0x51a7f00du;
+            auto next = [&]
+            {
+                seed = seed * 1664525u + 1013904223u;
+                return (double) (seed >> 8) / 16777216.0;
+            };
+            for (int i = 0; i < 48; ++i)
+            {
+                const double f = 150.0 * std::pow (16000.0 / 150.0, (i + 0.5) / 48.0);
+                cluster.push_back ({ f, 2.0 * kPi * next(),
+                                     0.35f / std::sqrt ((float) (f / 150.0)) });
+            }
+        }
+
+        auto clusterSample = [&] (double t, double fMin, double fMax)
+        {
+            double acc = 0.0;
+            for (const auto& tone : cluster)
+                if (tone.freq >= fMin && tone.freq <= fMax)
+                    acc += tone.amp * std::sin (2.0 * kPi * tone.freq * t + tone.phase);
+            return (float) acc;
+        };
+
+        auto sampleStereo = [&] (double t, float& outL, float& outR)
+        {
+            if (t < 3.5)
+            {
+                const double sylPhase = std::fmod (4.2 * t, 1.0);
+                float s = 0.0f;
+                if (sylPhase < 0.22)
+                {
+                    const float env = std::exp ((float) (-sylPhase / 0.10));
+                    s = 0.55f * env * clusterSample (t, 1500.0, 16000.0);
+                }
+                else
+                {
+                    const float vowelPos = (float) ((sylPhase - 0.22) / 0.78);
+                    const float syllable = 0.15f + 0.85f * (float) std::sin (kPi * (double) vowelPos);
+                    const float carrier = (float) (
+                        0.45 * std::sin (2.0 * kPi *  700.0 * t)
+                      + 0.30 * std::sin (2.0 * kPi * 1350.0 * t)
+                      + 0.18 * std::sin (2.0 * kPi * 2700.0 * t)
+                      + 0.07 * std::sin (2.0 * kPi * 5200.0 * t));
+                    s = syllable * (carrier + 0.06f * clusterSample (t, 150.0, 16000.0));
+                }
+                const float g = dbToGain (-20.0f);
+                outL = g * s;
+                outR = g * s;
+            }
+            else if (t < 7.0)
+            {
+                outL = 0.0f;
+                outR = 0.0f;
+            }
+            else if (t < 10.3)
+            {
+                auto hashAt = [] (std::int64_t idx, std::uint64_t salt)
+                {
+                    auto h = (std::uint32_t) ((std::uint64_t) std::max<std::int64_t> (0, idx) + salt);
+                    h ^= h >> 16; h *= 0x85ebca6bu;
+                    h ^= h >> 13; h *= 0xc2b2ae35u;
+                    h ^= h >> 16;
+                    return ((float) (h & 0x00ffffffu) / 8388607.5f) - 1.0f;
+                };
+                // Smooth linear-interpolated 48 kHz pseudo-noise keeps continuous
+                // spectrum identically matched across 44.1 / 48 / 96 / 192 kHz.
+                auto smoothNoise = [&] (double sec, std::uint64_t salt)
+                {
+                    const double x = std::max (0.0, sec) * 48000.0;
+                    const auto i0 = (std::int64_t) std::floor (x);
+                    const float frac = (float) (x - (double) i0);
+                    return (1.0f - frac) * hashAt (i0, salt) + frac * hashAt (i0 + 1, salt);
+                };
+                auto midBandCrowdNoise = [&] (double sec, std::uint64_t salt)
+                {
+                    double f = 0.0, s = 0.0;
+                    for (int k = 0; k < 14; ++k) f += smoothNoise (sec - (double) k / 48000.0, salt);
+                    for (int k = 0; k < 64; ++k) s += smoothNoise (sec - (double) k / 48000.0, salt);
+                    return (float) (f / 14.0 - s / 64.0);
+                };
+                double envL = 0.25, envR = 0.25;
+                for (int k = 0; k < 5; ++k)
+                {
+                    const double pL = std::fmod (t + 0.007 * (double) k, 1.0 / (14.0 + 3.1 * (double) k));
+                    const double pR = std::fmod (t + 0.013 * (double) k, 1.0 / (14.0 + 2.7 * (double) k));
+                    if (pL < 0.015) envL += 0.45 * std::exp (-pL / 0.004);
+                    if (pR < 0.015) envR += 0.45 * std::exp (-pR / 0.004);
+                }
+                const float g = dbToGain (-12.0f);
+                outL = g * (float) envL * midBandCrowdNoise (t, 0x10000u);
+                outR = g * (float) envR * midBandCrowdNoise (t, 0x90000000u);
+            }
+            else
+            {
+                const double phi = 2.0 * kPi * 261.63
+                                 * (t - (0.012 / (2.0 * kPi * 5.2)) * std::cos (2.0 * kPi * 5.2 * t));
+                const float harm = (float) (
+                    0.55 * std::sin (phi)
+                  + 0.28 * std::sin (2.0 * phi)
+                  + 0.12 * std::sin (3.0 * phi));
+                const float chord = (float) (
+                    0.22 * std::sin (2.0 * kPi * 329.63 * t)
+                  + 0.18 * std::sin (2.0 * kPi * 392.00 * t));
+                outL = dbToGain (-18.0f) * (harm + chord);
+                outR = dbToGain (-18.0f) * (0.85f * harm - chord);
+            }
+        };
+
+        constexpr double kDuration = 13.5;
+        struct HopOut { double tSec; float sp; float sg; float ap; float flat; float cont; };
+
+        auto runHopsAt = [&] (double sampleRate)
+        {
+            mkc::dsp::SpectralFlatness flat;
+            flat.prepare (sampleRate);
+            const int hopSamples = (sampleRate >= 192000.0) ? 4096
+                                 : (sampleRate >= 96000.0)  ? 2048
+                                 : 1024;
+            juce::AudioBuffer<float> buf (2, hopSamples);
+            std::vector<HopOut> hops;
+            std::int64_t sampleIdx = 0;
+            const auto total = (std::int64_t) (sampleRate * kDuration);
+            while (sampleIdx + hopSamples <= total)
+            {
+                for (int n = 0; n < hopSamples; ++n)
+                {
+                    const double t = (double) (sampleIdx + n) / sampleRate;
+                    float l = 0.0f, r = 0.0f;
+                    sampleStereo (t, l, r);
+                    buf.setSample (0, n, l);
+                    buf.setSample (1, n, r);
+                }
+                const float* io[2] = { buf.getReadPointer (0), buf.getReadPointer (1) };
+                flat.process (io, hopSamples, 2);
+                sampleIdx += hopSamples;
+                const auto p = flat.getNeuralProbs();
+                hops.push_back ({ (double) sampleIdx / sampleRate, p.speech, p.singing, p.applause,
+                                  flat.getFlatness(), flat.getContrast() });
+            }
+            return hops;
+        };
+
+        const auto ref = runHopsAt (48000.0);
+        for (const double sr : { 96000.0, 192000.0 })
+        {
+            const auto cur = runHopsAt (sr);
+            const size_t nHops = std::min (ref.size(), cur.size());
+            CHECK_GT ((int) nHops, 600);
+            double sumDs = 0.0, sumDg = 0.0, sumDa = 0.0;
+            float maxDs = 0.0f, maxDg = 0.0f, maxDa = 0.0f;
+            for (size_t h = 0; h < nHops; ++h)
+            {
+                const float ds = std::abs (cur[h].sp - ref[h].sp);
+                const float dg = std::abs (cur[h].sg - ref[h].sg);
+                const float da = std::abs (cur[h].ap - ref[h].ap);
+                maxDs = std::max (maxDs, ds); sumDs += ds;
+                maxDg = std::max (maxDg, dg); sumDg += dg;
+                maxDa = std::max (maxDa, da); sumDa += da;
+            }
+            const double meanDs = sumDs / (double) nHops;
+            const double meanDg = sumDg / (double) nHops;
+            const double meanDa = sumDa / (double) nHops;
+            std::cout << "NeuralVad exact-hop rate parity @ " << sr << " Hz vs 48k:"
+                      << " mean|dSp|=" << meanDs << " (max " << maxDs << ")"
+                      << " mean|dSg|=" << meanDg << " (max " << maxDg << ")"
+                      << " mean|dAp|=" << meanDa << " (max " << maxDa << ")\n";
+            CHECK_LT (meanDs, 0.01);
+            CHECK_LT (meanDg, 0.01);
+            CHECK_LT (meanDa, 0.01);
+            CHECK_LT (maxDs, 0.08f);
+            CHECK_LT (maxDg, 0.05f);
+            CHECK_LT (maxDa, 0.05f);
+        }
+
+        // 44.1 kHz has 23.22 ms hops (8.8% slower cadence than 48 kHz's 21.33 ms);
+        // verify segment-level class fidelity across speech / silence / non-speech / claps.
+        {
+            const auto cur44 = runHopsAt (44100.0);
+            auto meanIn = [] (const std::vector<HopOut>& v, double t0, double t1)
+            {
+                double sp = 0.0, sg = 0.0, ap = 0.0;
+                int n = 0;
+                for (const auto& h : v)
+                {
+                    if (h.tSec >= t0 && h.tSec <= t1)
+                    {
+                        sp += h.sp; sg += h.sg; ap += h.ap; ++n;
+                    }
+                }
+                return std::array<double, 3> { sp / std::max (1, n), sg / std::max (1, n), ap / std::max (1, n) };
+            };
+            const auto rSp = meanIn (ref, 0.5, 3.4);
+            const auto cSp = meanIn (cur44, 0.5, 3.4);
+            const auto rSi = meanIn (ref, 4.5, 6.9);
+            const auto cSi = meanIn (cur44, 4.5, 6.9);
+            const auto rAp = meanIn (ref, 7.6, 10.2);
+            const auto cAp = meanIn (cur44, 7.6, 10.2);
+            const auto rSg = meanIn (ref, 10.8, 13.4);
+            const auto cSg = meanIn (cur44, 10.8, 13.4);
+            std::cout << "NeuralVad 44.1k vs 48k segment means:"
+                      << " speech=(" << cSp[0] << " vs " << rSp[0] << ")"
+                      << " sil=(" << cSi[0] << " vs " << rSi[0] << ")"
+                      << " clap=(" << cAp[2] << " vs " << rAp[2] << ")"
+                      << " tone=(" << cSg[0] << "," << cSg[1] << " vs " << rSg[0] << "," << rSg[1] << ")\n";
+            CHECK_GT (cSp[0], 0.85);
+            CHECK_LT (std::abs (cSp[0] - rSp[0]), 0.08);
+            CHECK_LT (cSi[0], 0.05);
+            CHECK_LT (std::abs (cSi[0] - rSi[0]), 0.03);
+            CHECK_GT (cAp[2], 0.80);
+            CHECK_LT (std::abs (cAp[2] - rAp[2]), 0.13);
+            CHECK_LT (cSg[0], 0.10);
+            CHECK_LT (std::abs (cSg[0] - rSg[0]), 0.05);
+        }
+
+        // End-to-end SpectralFlatness + NeuralVad + AgcLoop trajectory parity
+        // across 44.1 / 48 / 96 / 192 kHz on continuous-time deterministic audio.
+        {
+            constexpr double kEndToEndSec = 13.5;
+            constexpr double kTickSec     = 0.1;
+            auto runAgcAt = [&] (double sampleRate)
+            {
+                mkc::dsp::SpectralFlatness flat;
+                mkc::dsp::AgcLoop agc;
+                flat.prepare (sampleRate);
+                agc.prepare (sampleRate, 2);
+                auto p = defaultAgcParams();
+                p.targetLufs = -14.0f;
+                p.depth      = 0.8f;
+                p.dialogBias = 5.0f;
+                p.gateLufs   = -55.0f;
+                agc.setParams (p);
+
+                juce::AudioBuffer<float> buf (2, kBlockSize);
+                std::vector<float> grTicks;
+                std::int64_t sampleIdx = 0;
+                int nextTick = 1;
+                const auto total = (std::int64_t) (sampleRate * kEndToEndSec);
+                while (sampleIdx < total)
+                {
+                    for (int n = 0; n < kBlockSize; ++n)
+                    {
+                        const double t = (double) (sampleIdx + n) / sampleRate;
+                        float l = 0.0f, r = 0.0f;
+                        sampleStereo (t, l, r);
+                        buf.setSample (0, n, l);
+                        buf.setSample (1, n, r);
+                    }
+                    float* io[2] = { buf.getWritePointer (0), buf.getWritePointer (1) };
+                    flat.process (io, kBlockSize, 2);
+                    agc.setSpectralFlatness (flat.getFlatness(), flat.getContrast());
+                    agc.setNeuralVoiceProbs (flat.getNeuralProbs());
+                    const float gr = agc.process (io, kBlockSize);
+                    sampleIdx += kBlockSize;
+                    const double tEnd = (double) sampleIdx / sampleRate;
+                    while (tEnd >= (double) nextTick * kTickSec)
+                    {
+                        grTicks.push_back (gr);
+                        ++nextTick;
+                    }
+                }
+                return grTicks;
+            };
+
+            const auto agcRef = runAgcAt (48000.0);
+            float refMin = agcRef.front(), refMax = agcRef.front();
+            for (float g : agcRef) { refMin = std::min (refMin, g); refMax = std::max (refMax, g); }
+            CHECK_GT (refMax - refMin, 2.0f);
+
+            for (const double sr : { 44100.0, 96000.0, 192000.0 })
+            {
+                const auto cur = runAgcAt (sr);
+                const size_t n = std::min (agcRef.size(), cur.size());
+                CHECK_GT ((int) n, 100);
+                float maxDiff = 0.0f;
+                double sumDiff = 0.0;
+                for (size_t i = 0; i < n; ++i)
+                {
+                    const float d = std::abs (cur[i] - agcRef[i]);
+                    maxDiff = std::max (maxDiff, d);
+                    sumDiff += d;
+                }
+                const double meanDiff = sumDiff / (double) n;
+                std::cout << "NeuralVad + AgcLoop trajectory @ " << sr << " Hz vs 48k:"
+                          << " max=" << maxDiff << " dB, mean=" << meanDiff << " dB\n";
+                CHECK_LT (maxDiff, 0.75f);
+                CHECK_LT (meanDiff, 0.20);
+            }
+        }
+    }
+
+    void testNeuralVadSilencePauseFreeze()
+    {
+        // Verify 3 / 10 / 30 s digital silence after confident speech does NOT
+        // inflate p_speech, preserves speech rearm <= 0.5 s on < 20 s pauses,
+        // and allows sustained non-speech tonal audio to release residual bias
+        // promptly after short pauses rather than staying pinned.
+        auto runPauseCase = [&] (double pauseSec, bool resumeSpeech)
+        {
+            mkc::dsp::SpectralFlatness flat;
+            mkc::dsp::AgcLoop agc;
+            flat.prepare (kSampleRate);
+            agc.prepare (kSampleRate, 2);
+            auto p = defaultAgcParams();
+            p.targetLufs = -14.0f;
+            p.dialogBias = 5.0f;
+            p.gateLufs   = -45.0f;
+            agc.setParams (p);
+
+            juce::AudioBuffer<float> buf (2, kBlockSize);
+            std::int64_t sIdx = 0;
+            double hornPhi = 0.0;
+            static constexpr double kNotes[4] { 261.63, 293.66, 329.63, 246.94 };
+
+            auto pushBlock = [&] (int mode)
+            {
+                for (int n = 0; n < kBlockSize; ++n)
+                {
+                    const double t = (double) (sIdx + n) / kSampleRate;
+                    float l = 0.0f, r = 0.0f;
+                    if (mode == 0)
+                    {
+                        l = r = dbToGain (-16.5f) * naturalSpeechSampleAtTime (t);
+                    }
+                    else if (mode == 2)
+                    {
+                        const int noteIdx = ((int) (t / 0.65)) & 3;
+                        const double vib  = 1.0 + 0.012 * std::sin (2.0 * kPi * 5.2 * t);
+                        const double f0   = kNotes[noteIdx] * vib;
+                        hornPhi += 2.0 * kPi * f0 / kSampleRate;
+                        if (hornPhi > 2.0 * kPi)
+                            hornPhi -= 2.0 * kPi;
+                        const float env = 0.25f + 0.75f * std::abs ((float) std::sin (kPi * 2.5 * t));
+                        const float h = (float) (
+                            0.55 * std::sin (hornPhi)
+                          + 0.35 * std::sin (2.0 * hornPhi)
+                          + 0.22 * std::sin (3.0 * hornPhi)
+                          + 0.12 * std::sin (4.0 * hornPhi));
+                        const float g = dbToGain (-18.0f) * env;
+                        l = g * h;
+                        r = g * 0.78f * h;
+                    }
+                    buf.setSample (0, n, l);
+                    buf.setSample (1, n, r);
+                }
+                float* io[2] = { buf.getWritePointer (0), buf.getWritePointer (1) };
+                flat.process (io, kBlockSize, 2);
+                agc.setSpectralFlatness (flat.getFlatness(), flat.getContrast());
+                agc.setNeuralVoiceProbs (flat.getNeuralProbs());
+                agc.process (io, kBlockSize);
+                sIdx += kBlockSize;
+            };
+
+            const int headBlocks = (int) (10.0 * kSampleRate / kBlockSize);
+            for (int b = 0; b < headBlocks; ++b)
+                pushBlock (0);
+            CHECK (agc.getDiagnostics().dialogSectionActive);
+            CHECK_GT (agc.getLastBiasDb(), 4.0f);
+
+            float maxPauseSpeechProb = 0.0f;
+            const int silBlocks = (int) (pauseSec * kSampleRate / kBlockSize);
+            for (int b = 0; b < silBlocks; ++b)
+            {
+                pushBlock (1);
+                if (b > (int) (0.25 * kSampleRate / kBlockSize))
+                    maxPauseSpeechProb = std::max (maxPauseSpeechProb, flat.getNeuralProbs().speech);
+            }
+            CHECK_LT (maxPauseSpeechProb, 0.25f);
+
+            const int halfSecBlocks = (int) (0.5 * kSampleRate / kBlockSize);
+            const int resBlocks     = (int) (12.0 * kSampleRate / kBlockSize);
+            float biasAt05s = 0.0f;
+            float maxResSpeechProb = 0.0f;
+            for (int b = 0; b < resBlocks; ++b)
+            {
+                pushBlock (resumeSpeech ? 0 : 2);
+                if (b >= (int) (1.0 * kSampleRate / kBlockSize))
+                    maxResSpeechProb = std::max (maxResSpeechProb, flat.getNeuralProbs().speech);
+                if (b + 1 == halfSecBlocks)
+                    biasAt05s = agc.getLastBiasDb();
+            }
+
+            if (resumeSpeech)
+            {
+                if (pauseSec < 18.0)
+                    CHECK_GT (biasAt05s, 4.0f);
+                CHECK (agc.getDiagnostics().dialogSectionActive);
+                CHECK_GT (agc.getLastBiasDb(), 4.5f);
+            }
+            else
+            {
+                CHECK_LT (maxResSpeechProb, 0.30f);
+                CHECK_LT (agc.getLastBiasDb(), 0.75f);
+            }
+        };
+
+        for (const double silSec : { 3.0, 10.0, 30.0 })
+        {
+            runPauseCase (silSec, true);
+            runPauseCase (silSec, false);
+        }
+    }
+
+    void testNeuralVadArticulatedHornAntiStrobe()
+    {
+        // Articulated 2-6 Hz vibrato horn/sax bursts pass spectral speech-band
+        // energy and amplitude modulation in legacy detectors; confirm the
+        // full SpectralFlatness + NeuralVad + AgcLoop pipeline refuses to
+        // strobe dialogSectionActive or elevate Voice Bias.
+        mkc::dsp::SpectralFlatness flat;
+        mkc::dsp::AgcLoop agc;
+        flat.prepare (kSampleRate);
+        agc.prepare (kSampleRate, 2);
+
+        auto p = defaultAgcParams();
+        p.targetLufs = -14.0f;
+        p.dialogBias = 7.0f;
+        p.gateLufs   = -55.0f;
+        agc.setParams (p);
+
+        juce::AudioBuffer<float> buf (2, kBlockSize);
+        const int totalBlocks = (int) (18.0 * kSampleRate / kBlockSize);
+        static constexpr double kMelody[6] { 220.0, 246.94, 293.66, 329.63, 392.0, 349.23 };
+
+        float maxBiasDb = 0.0f;
+        bool sawDialogSection = false;
+        int gatedCount = 0;
+        std::int64_t sIdx = 0;
+        double hornPhi = 0.0;
+        double envPhi  = 0.0;
+
+        for (int b = 0; b < totalBlocks; ++b)
+        {
+            const float rate = ((b / 100) % 3 == 0) ? 2.5f : (((b / 100) % 3 == 1) ? 4.2f : 5.8f);
+            for (int n = 0; n < kBlockSize; ++n)
+            {
+                const double t = (double) (sIdx + n) / kSampleRate;
+                const int phrase = ((int) (t / 0.55)) % 6;
+                const double vib = 1.0 + 0.015 * std::sin (2.0 * kPi * 5.4 * t);
+                const double f0  = kMelody[phrase] * vib;
+                hornPhi += 2.0 * kPi * f0 / kSampleRate;
+                if (hornPhi > 2.0 * kPi)
+                    hornPhi -= 2.0 * kPi;
+                envPhi += kPi * (double) rate / kSampleRate;
+                if (envPhi > kPi)
+                    envPhi -= kPi;
+                const float env = 0.15f + 0.85f * (float) std::sin (envPhi);
+                const float h = (float) (
+                    0.50 * std::sin (hornPhi)
+                  + 0.32 * std::sin (2.0 * hornPhi)
+                  + 0.22 * std::sin (3.0 * hornPhi)
+                  + 0.14 * std::sin (4.0 * hornPhi)
+                  + 0.08 * std::sin (5.0 * hornPhi));
+                const float g = dbToGain (-18.0f) * env;
+                buf.setSample (0, n, g * h);
+                buf.setSample (1, n, g * 0.72f * h);
+            }
+            float* io[2] = { buf.getWritePointer (0), buf.getWritePointer (1) };
+            flat.process (io, kBlockSize, 2);
+            agc.setSpectralFlatness (flat.getFlatness(), flat.getContrast());
+            agc.setNeuralVoiceProbs (flat.getNeuralProbs());
+            agc.process (io, kBlockSize);
+            sIdx += kBlockSize;
+
+            const auto diag = agc.getDiagnostics();
+            maxBiasDb = std::max (maxBiasDb, agc.getLastBiasDb());
+            sawDialogSection = sawDialogSection || diag.dialogSectionActive;
+            if (diag.gateActive)
+                ++gatedCount;
+        }
+
+        CHECK_LT ((double) gatedCount / (double) totalBlocks, 0.25);
+        CHECK (! sawDialogSection);
+        CHECK_LT (maxBiasDb, 0.75f);
+    }
+
+    void testNeuralVadValidFalseFallbackMidStream()
+    {
+        // Toggling setNeuralVoiceProbs(..., false) mid-stream returns cleanly
+        // to the legacy scalar law and ignores any supplied p_speech values.
+        mkc::dsp::AgcLoop agcTest, agcScalar;
+        agcTest.prepare (kSampleRate, 2);
+        agcScalar.prepare (kSampleRate, 2);
+
+        auto p = defaultAgcParams();
+        p.targetLufs = -14.0f;
+        p.dialogBias = 5.0f;
+        p.gateLufs   = -55.0f;
+        agcTest.setParams (p);
+        agcScalar.setParams (p);
+
+        juce::AudioBuffer<float> bufTest (2, kBlockSize), bufScalar (2, kBlockSize);
+        double speechPhase = 0.0, sinePhase = 0.0;
+
+        auto pushBoth = [&] (bool speech, bool sendNeural, float pSp)
+        {
+            if (speech)
+            {
+                double spCopy = speechPhase;
+                fillSpeechLike (bufTest, speechPhase, dbToGain (-18.0f));
+                fillSpeechLike (bufScalar, spCopy, dbToGain (-18.0f));
+                agcTest.setSpectralFlatness (0.15f, 0.03f);
+                agcScalar.setSpectralFlatness (0.15f, 0.03f);
+            }
+            else
+            {
+                double snCopy = sinePhase;
+                fillSine (bufTest, sinePhase, 440.0, dbToGain (-18.0f));
+                fillSine (bufScalar, snCopy, 440.0, dbToGain (-18.0f));
+                agcTest.setSpectralFlatness (0.01f, 0.002f);
+                agcScalar.setSpectralFlatness (0.01f, 0.002f);
+            }
+            agcTest.setNeuralVoiceProbs (pSp, 0.01f, 0.01f, sendNeural);
+            processAgcBlock (agcTest, bufTest);
+            processAgcBlock (agcScalar, bufScalar);
+        };
+
+        // Warm both instances on clear speech with neural probs active on agcTest.
+        const int warmBlocks = (int) (6.0 * kSampleRate / kBlockSize);
+        for (int b = 0; b < warmBlocks; ++b)
+            pushBoth (true, true, 0.96f);
+        CHECK (agcTest.getDiagnostics().dialogSectionActive);
+        CHECK_GT (agcTest.getLastBiasDb(), 4.0f);
+
+        // Toggle valid=false mid-stream even while passing p_speech = 0.99f:
+        // sustained low-mod tone must trigger legacy scalar release and exit
+        // dialogSectionActive identically to pure scalar agcScalar.
+        const int exitBlocks = (int) (24.0 * kSampleRate / kBlockSize);
+        for (int b = 0; b < exitBlocks; ++b)
+            pushBoth (false, false, 0.99f);
+
+        CHECK (! agcTest.getDiagnostics().dialogSectionActive);
+        CHECK_LT (agcTest.getLastBiasDb(), 0.25f);
+        CHECK_LT (std::abs (agcTest.getLastBiasDb() - agcScalar.getLastBiasDb()), 0.05f);
+
+        // With valid=false preserved, sustained tonal signal with bogus p_speech=0.99
+        // must never re-engage dialogSectionActive.
+        for (int b = 0; b < warmBlocks; ++b)
+            pushBoth (false, false, 0.99f);
+        CHECK (! agcTest.getDiagnostics().dialogSectionActive);
+        CHECK_LT (agcTest.getLastBiasDb(), 0.10f);
+    }
+
+    void testNeuralVadUltrasonicFallbackAt384kHz()
+    {
+        // At 352.8 / 384 kHz, SpectralFlatness caps FFT at 2^13 (halving hopSec
+        // to ~10.7 ms); NeuralVad must disable inference (valid == false) while
+        // AgcLoop seamlessly runs via scalar fallback.
+        for (const double sr : { 352800.0, 384000.0 })
+        {
+            mkc::dsp::NeuralVad vad;
+            vad.prepare (sr, 8192);
+            CHECK (! vad.isRateSupported());
+            std::vector<float> dummyPow (4097, 1.0f);
+            const auto out = vad.processFrame (dummyPow.data(), (int) dummyPow.size(),
+                                               1.0f, 0.15f, 0.03f, true, true);
+            CHECK (! out.valid);
+            CHECK (juce::exactlyEqual (out.speech, 0.0f));
+            CHECK (juce::exactlyEqual (out.singing, 0.0f));
+            CHECK (juce::exactlyEqual (out.applause, 0.0f));
+        }
+
+        // End-to-end 384 kHz SpectralFlatness + AgcLoop speech engage via scalar path.
+        constexpr double kSr384 = 384000.0;
+        mkc::dsp::SpectralFlatness flat;
+        mkc::dsp::AgcLoop agc;
+        flat.prepare (kSr384);
+        agc.prepare (kSr384, 2);
+        auto p = defaultAgcParams();
+        p.targetLufs = -14.0f;
+        p.dialogBias = 5.0f;
+        p.gateLufs   = -55.0f;
+        agc.setParams (p);
+
+        const int block384 = 4096;
+        juce::AudioBuffer<float> buf (2, block384);
+        const int nBlocks = (int) (8.0 * kSr384 / block384);
+        std::int64_t sIdx = 0;
+        for (int b = 0; b < nBlocks; ++b)
+        {
+            for (int n = 0; n < block384; ++n)
+            {
+                const double t = (double) (sIdx + n) / kSr384;
+                const float x = dbToGain (-18.0f) * naturalSpeechSampleAtTime (t);
+                buf.setSample (0, n, x);
+                buf.setSample (1, n, x);
+            }
+            float* io[2] = { buf.getWritePointer (0), buf.getWritePointer (1) };
+            flat.process (io, block384, 2);
+            const auto np = flat.getNeuralProbs();
+            CHECK (! np.valid);
+            agc.setSpectralFlatness (flat.getFlatness(), flat.getContrast());
+            agc.setNeuralVoiceProbs (np);
+            agc.process (io, block384);
+            sIdx += block384;
+        }
+        CHECK (agc.getDiagnostics().dialogSectionActive);
+        CHECK_GT (agc.getLastBiasDb(), 4.0f);
+    }
+
+    void testNeuralVadNanDefenseAndPrayerPauseProtection()
+    {
+        // Part A: NaN/Inf inputs passed to NeuralVad::processFrame() must never
+        // propagate NaNs into probabilities or poison subsequent inference.
+        {
+            mkc::dsp::NeuralVad vadClean, vadNan;
+            vadClean.prepare (kSampleRate, 2048);
+            vadNan.prepare (kSampleRate, 2048);
+
+            const float nanVal = std::numeric_limits<float>::quiet_NaN();
+            const float infVal = std::numeric_limits<float>::infinity();
+            std::vector<float> validBins ((size_t) (vadClean.getMaxMelBin() + 1), 1.0e-4f);
+            std::vector<float> badBins = validBins;
+            badBins[10] = nanVal;
+            badBins[25] = infVal;
+            badBins[40] = -infVal;
+
+            for (int h = 0; h < 6; ++h)
+            {
+                const bool re = (h == 0);
+                vadClean.processFrame (validBins.data(), (int) validBins.size(), 1.0f, 0.15f, 0.03f, true, re);
+                vadNan.processFrame   (validBins.data(), (int) validBins.size(), 1.0f, 0.15f, 0.03f, true, re);
+            }
+
+            // Inject corrupted frames (power NaN/Inf and scalar feature NaN/Inf).
+            for (int h = 0; h < 4; ++h)
+            {
+                const auto p = vadNan.processFrame (badBins.data(), (int) badBins.size(),
+                                                    nanVal, infVal, -infVal, true, false);
+                CHECK (p.valid);
+                CHECK (std::isfinite (p.speech) && p.speech >= 0.0f && p.speech <= 1.0f);
+                CHECK (std::isfinite (p.singing) && p.singing >= 0.0f && p.singing <= 1.0f);
+                CHECK (std::isfinite (p.applause) && p.applause >= 0.0f && p.applause <= 1.0f);
+            }
+
+            // Subsequent clean frames past the 2 s receptive field converge identically.
+            mkc::dsp::NeuralVad::Probs pClean {}, pRecovered {};
+            for (int h = 0; h < 120; ++h)
+            {
+                pClean     = vadClean.processFrame (validBins.data(), (int) validBins.size(), 1.0f, 0.15f, 0.03f, true, false);
+                pRecovered = vadNan.processFrame   (validBins.data(), (int) validBins.size(), 1.0f, 0.15f, 0.03f, true, false);
+            }
+            CHECK (std::isfinite (pRecovered.speech));
+            CHECK_LT (std::abs (pRecovered.speech - pClean.speech), 1.0e-4f);
+        }
+
+        // Part B: Sub-2.2 s gated breath pause during live prayer followed by
+        // pad-only breath hole (harmGate open, nnSinging low) must not trigger
+        // fastNonSpeechRel or 0.75 s instrumentOnset drop.
+        {
+            mkc::dsp::AgcLoop agc;
+            agc.prepare (kSampleRate, 2);
+            auto p = defaultAgcParams();
+            p.targetLufs = -14.0f;
+            p.dialogBias = 5.0f;
+            p.gateLufs   = -45.0f;
+            agc.setParams (p);
+
+            juce::AudioBuffer<float> buf (2, kBlockSize);
+            double speechPhase = 0.0, padPhase = 0.0;
+
+            const int talkBlocks = (int) (8.0 * kSampleRate / kBlockSize);
+            for (int b = 0; b < talkBlocks; ++b)
+            {
+                fillSpeechLike (buf, speechPhase, dbToGain (-20.0f));
+                agc.setSpectralFlatness (0.15f, 0.03f);
+                agc.setNeuralVoiceProbs (0.95f, 0.04f, 0.01f, true);
+                processAgcBlock (agc, buf);
+            }
+            CHECK (agc.getDiagnostics().dialogSectionActive);
+            CHECK_GT (agc.getLastBiasDb(), 4.5f);
+
+            // 1.5 s (< 2.2 s delay) quiet gated breath pause: nnSpeechSlowEnv stays latched.
+            const int quietBlocks = (int) (1.5 * kSampleRate / kBlockSize);
+            for (int b = 0; b < quietBlocks; ++b)
+            {
+                buf.clear();
+                agc.setSpectralFlatness (0.15f, 0.03f);
+                agc.setNeuralVoiceProbs (0.0f, 0.0f, 0.0f, true);
+                processAgcBlock (agc, buf);
+            }
+            CHECK (agc.getDiagnostics().gateActive);
+            CHECK (agc.getDiagnostics().dialogSectionActive);
+            CHECK_GT (agc.getLastBiasDb(), 4.5f);
+
+            // Brief 1.2 s above-floor (-28 LUFS > -33 kPostSpeechBandOnsetLufs) pad/room
+            // breath gap where harmGate remains open (>= 0.45) and nnSingingEnv is low (< 0.35):
+            // instrumentOnset (0.75 s exit) must NOT dump dialogSectionActive.
+            const int padHoleBlocks = (int) (1.2 * kSampleRate / kBlockSize);
+            for (int b = 0; b < padHoleBlocks; ++b)
+            {
+                fillSine (buf, padPhase, 660.0, dbToGain (-28.0f));
+                agc.setSpectralFlatness (0.15f, 0.03f);
+                agc.setNeuralVoiceProbs (0.10f, 0.05f, 0.01f, true);
+                processAgcBlock (agc, buf);
+            }
+            CHECK (agc.getDiagnostics().dialogSectionActive);
+            CHECK_GT (agc.getLastBiasDb(), 3.0f);
+        }
     }
 
     void testRealtimeProcessBlockZeroAllocations()
@@ -7332,6 +8257,13 @@ int main()
     testAgcNoiseFloorDoesNotCrawlUp();
     testAgcSlowLufsAccumulatorsHoldDoublePrecision();
     testSpectralFlatnessAntiPhaseStillSeesTone();
+    testNeuralVadPythonParityAndTrimInvariance();
+    testNeuralVadSampleRateParity();
+    testNeuralVadSilencePauseFreeze();
+    testNeuralVadArticulatedHornAntiStrobe();
+    testNeuralVadValidFalseFallbackMidStream();
+    testNeuralVadUltrasonicFallbackAt384kHz();
+    testNeuralVadNanDefenseAndPrayerPauseProtection();
     testAgcSectionGapFreezesGainRide();
     testAgcSectionGapFreezeStillAllowsCuts();
     testAgcMixedModeLeftoverBoostComesDownAfterClaps();

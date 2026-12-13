@@ -1,24 +1,20 @@
-"""Commercial-safe public dataset downloader & speaker/source-disjoint multi-label audio mixer.
+"""Commercial-safe public + proprietary-owned corpus builder & multi-label mixer.
 
-Stores all downloaded raw audio and generated train/val feature caches OUTSIDE the
-git repository under:
+Stores all downloaded raw audio, sliced owned stems, and generated train/val feature
+caches OUTSIDE the git repository under:
   /Users/michaelcurtis/.gemini/antigravity/brain/81ec3e5e-8a73-49f3-997c-464152f7d578/scratch/neural_vad_data/
 
-STRICT COMMERCIAL-SAFE CORPUS POLICY (Phase 2b):
-  Zero CC-BY-NC, Zero CC-BY-SA / ShareAlike, Zero Sampling+, Zero copyrighted excerpts.
-  Every clip in manifest_v4.json carries a verified commercial-safe license URL:
-    1. Speech:
-       - ltuncay/chime-librispeech (CC-BY-4.0, https://openslr.org/12/) — speaker-disjoint splits
-       - ltuncay/chime-fsd50k speech & whisper (per-clip verified CC0 / CC-BY-3.0, 44.1 kHz) — official dev/eval
-    2. Singing (pure unaccompanied):
-       - ltuncay/chime-vocalset (CC-BY-4.0, 44.1 kHz, 20 singers) — official singer-disjoint split
-       - ltuncay/chime-fsd50k singing (per-clip verified CC0 / CC-BY-3.0, Music/Inst tags excluded)
-    3. Instruments & Hard Negatives:
-       - ltuncay/chime-guitarset (CC-BY-4.0, 44.1 kHz, 6 players) — performer-disjoint (00-03 vs 04-05)
-       - dronefreak/TinySOL (CC-BY-4.0, 44.1 kHz, Sax/Brass/Flute/Strings) — fold-disjoint (0-3 vs 4)
-       - ltuncay/chime-fsd50k instruments (per-clip verified CC0 / CC-BY-3.0: Guitar, Brass, Wind, Bowed, Organ, Piano, Drums)
-    4. Applause & PA Nat-Mic / Room / Paper Applause Negatives:
-       - ltuncay/chime-fsd50k applause + non-clapping ambient/paper/room negatives (per-clip verified CC0 / CC-BY-3.0)
+STRICT CORPUS & VALIDATION POLICY (Phase 3b, manifest_v5.json):
+  1. Zero CC-BY-NC, Zero CC-BY-SA / ShareAlike, Zero Sampling+, Zero copyrighted public excerpts:
+     - ltuncay/chime-librispeech (CC-BY-4.0, https://openslr.org/12/) — speaker-disjoint splits
+     - ltuncay/chime-fsd50k (per-clip verified CC0 / CC-BY-3.0, 44.1 kHz) — official dev/eval
+     - ltuncay/chime-vocalset (CC-BY-4.0, 44.1 kHz, 20 singers) — official singer-disjoint split
+     - ltuncay/chime-guitarset (CC-BY-4.0, 44.1 kHz, 6 players) — performer-disjoint (00-03 vs 04-05)
+     - dronefreak/TinySOL (CC-BY-4.0, 44.1 kHz, Sax/Brass/Flute/Strings) — fold-disjoint (0-3 vs 4)
+  2. Proprietary copyright-owned studio stems (split="train" ONLY — validation stays 100% public &
+     speaker/source-disjoint; zero leakage into val or held-out eval captures):
+     - Ghosts (dry unprocessed mic vocals: Kevin v3, Harmony Vox 2.1, Harmony Vox 2.2)
+     - Storm Tamer (wet post-EQ/comp/reverb vocals: LV Elle, LV Taylor + 17 worship instrument stems)
 
 Supplemented with 48 kHz programmatic synthesis for chorused worship pads, Hammond organ,
 concert piano, band grooves, solo flute, plucked/wah guitar negatives, consonant-articulated
@@ -48,8 +44,47 @@ DATA_ROOT = Path(
     "81ec3e5e-8a73-49f3-997c-464152f7d578/scratch/neural_vad_data"
 )
 RAW_DIR = DATA_ROOT / "raw"
+OWNED_DIR = RAW_DIR / "owned_stems"
 MIX_DIR = DATA_ROOT / "mixtures"
 CKPT_DIR = DATA_ROOT / "checkpoints"
+
+GHOSTS_DIR = Path("/Users/michaelcurtis/Local Audio Projects/Good Endeavor_Local/Ghosts/Assets/Tuned, Not Timed")
+STORM_TAMER_DIR = Path(
+    "/Users/michaelcurtis/Library/CloudStorage/"
+    "GoogleDrive-michael@producedbymkc.com/My Drive/04 Archives/Project Archive/"
+    "Storm Tamer_GPC Studio/Deliverables/Storm Tamer_Stems"
+)
+
+GHOSTS_VOCAL_SPECS = [
+    ("kevin_v3", "Kevin v3_Tune_Pre Time.wav", "owned_dry_lead"),
+    ("harm_2_1", "Harmony Vox 2.1_Tune_Pre Time.wav", "owned_dry_harm"),
+    ("harm_2_2", "Harmony Vox 2.2_Tune_Pre Time.wav", "owned_dry_harm"),
+]
+
+STORM_TAMER_VOCAL_SPECS = [
+    ("lv_elle", "LV Elle_Storm Tamer.wav", "owned_wet_lead"),
+    ("lv_taylor", "LV Taylor_Storm Tamer.wav", "owned_wet_harm"),
+]
+
+STORM_TAMER_INST_SPECS = [
+    ("sy_pads", "SY Pads_Storm Tamer.wav", "owned_pad"),
+    ("sy_plucks", "SY Plucks_Storm Tamer.wav", "owned_pad"),
+    ("ky_nord", "KY Nord Piano_Storm Tamer.wav", "owned_piano"),
+    ("ky_verby", "KY Verby Octave Piano_Storm Tamer.wav", "owned_piano"),
+    ("ky_delay", "KY Delay Backbeat Piano_Storm Tamer.wav", "owned_piano"),
+    ("el_palm", "EL Palm Mute V2_Storm Tamer.wav", "owned_egtr"),
+    ("el_swells_v1", "EL Swells V1+Tape Swim BR_Storm Tamer.wav", "owned_egtr"),
+    ("el_swells_v2", "EL Swells V2_Storm Tamer.wav", "owned_egtr"),
+    ("el_spacey", "EL Spacey V1_Storm Tamer.wav", "owned_egtr"),
+    ("el_bridge", "EL 8ths Picky Bridge_Storm Tamer.wav", "owned_egtr"),
+    ("el_e1", "EL e1 Lead_Storm Tamer.wav", "owned_egtr"),
+    ("el_e2", "EL e2 10ths_Storm Tamer.wav", "owned_egtr"),
+    ("dr_drums", "DR Drums_Storm Tamer.wav", "owned_rhythm"),
+    ("ba_j_bass", "BA J Bass_Storm Tamer.wav", "owned_rhythm"),
+    ("ba_arp_bass", "BA Arp 80's Bass_Storm Tamer.wav", "owned_rhythm"),
+    ("pr_shakers", "PR Shakers_Storm Tamer.wav", "owned_rhythm"),
+    ("pr_tambo", "PR Tambo_Storm Tamer.wav", "owned_rhythm"),
+]
 
 COMMERCIAL_LICENSES = {
     "http://creativecommons.org/publicdomain/zero/1.0/",
@@ -124,8 +159,8 @@ def _parallel_download(jobs: list[tuple[str, Path, tuple[int, int] | None]], max
     return ok
 
 
-def download_public_corpus(force: bool = False) -> dict[str, Any]:
-    """Download compact, strictly commercial-safe (CC0/CC-BY), disjoint public audio into RAW_DIR."""
+def _ensure_public_v4_manifest(force: bool = False) -> dict[str, Any]:
+    """Download/load compact commercial-safe (CC0/CC-BY), disjoint public audio manifest_v4.json."""
     RAW_DIR.mkdir(parents=True, exist_ok=True)
     manifest_path = RAW_DIR / "manifest_v4.json"
     if manifest_path.exists() and not force:
@@ -442,6 +477,296 @@ def download_public_corpus(force: bool = False) -> dict[str, Any]:
     manifest["items"] = [it for it in items if Path(it["path"]).exists() and Path(it["path"]).stat().st_size > 1000]
     manifest_path.write_text(json.dumps(manifest, indent=2))
     return manifest
+
+
+def _read_stereo_48k(wav_path: Path) -> np.ndarray:
+    x, sr = sf.read(str(wav_path), dtype="float32", always_2d=True)
+    if x.shape[1] == 1:
+        x = np.column_stack([x[:, 0], x[:, 0]])
+    elif x.shape[1] > 2:
+        x = x[:, :2]
+    if sr != SAMPLE_RATE:
+        g = math.gcd(int(sr), SAMPLE_RATE)
+        up, dn = SAMPLE_RATE // g, int(sr) // g
+        l = signal.resample_poly(x[:, 0], up, dn).astype(np.float32)
+        r = signal.resample_poly(x[:, 1], up, dn).astype(np.float32)
+        x = np.column_stack([l, r])
+    return np.ascontiguousarray(x, dtype=np.float32)
+
+
+def _active_win_db(x_st: np.ndarray, win_sec: float = 0.25) -> np.ndarray:
+    nw = max(1, int(round(win_sec * SAMPLE_RATE)))
+    n_wins = len(x_st) // nw
+    if n_wins == 0:
+        return np.zeros((0,), dtype=np.float32)
+    trimmed = x_st[: n_wins * nw].reshape(n_wins, nw, 2)
+    rms_lr = np.sqrt(np.mean(trimmed.astype(np.float64) ** 2, axis=1) + 1e-18)
+    max_rms = np.max(rms_lr, axis=1)
+    return (20.0 * np.log10(np.maximum(max_rms, 1e-9))).astype(np.float32)
+
+
+def _compute_stem_thr_db(win_db: np.ndarray, mode: str) -> float:
+    valid = win_db[win_db > -85.0]
+    if len(valid) < 4:
+        return 0.0  # signal empty track
+    ref_db = float(np.percentile(valid, 95))
+    if mode == "dry_vocal":
+        return max(-52.0, ref_db - 15.0)
+    if mode == "wet_vocal":
+        return max(-56.0, ref_db - 16.0)
+    return max(-72.0, ref_db - 18.0)
+
+
+def _find_active_spans(
+    win_db: np.ndarray,
+    thr_db: float,
+    total_samples: int,
+    win_sec: float = 0.25,
+    max_gap_wins: int = 2,
+    min_len_s: float = 2.8,
+    max_len_s: float = 10.0,
+    target_split_s: float = 7.5,
+) -> list[tuple[int, int]]:
+    if thr_db >= -1.0 or len(win_db) == 0:
+        return []
+    mask = (win_db >= thr_db).copy()
+    # Bridge brief pauses between adjacent active windows
+    n_w = len(mask)
+    i = 0
+    while i < n_w:
+        if mask[i]:
+            j = i + 1
+            while j < n_w and not mask[j] and (j - i - 1) <= max_gap_wins:
+                j += 1
+            if j < n_w and mask[j] and (j - i - 1) > 0:
+                mask[i:j] = True
+            i = j
+        else:
+            i += 1
+
+    spans: list[tuple[int, int]] = []
+    nw = int(round(win_sec * SAMPLE_RATE))
+    pad_samp = int(0.12 * SAMPLE_RATE)
+    i = 0
+    while i < n_w:
+        if not mask[i]:
+            i += 1
+            continue
+        j = i
+        while j < n_w and mask[j]:
+            j += 1
+        act_frac = float(np.mean(win_db[i:j] >= thr_db))
+        dur_s = (j - i) * win_sec
+        if dur_s >= min_len_s and act_frac >= 0.45:
+            s0 = max(0, i * nw - pad_samp)
+            s1 = min(total_samples, j * nw + pad_samp)
+            chunk_dur = (s1 - s0) / SAMPLE_RATE
+            if chunk_dur > max_len_s:
+                k = max(2, int(math.ceil(chunk_dur / target_split_s)))
+                step = (s1 - s0) // k
+                for p_idx in range(k):
+                    c0 = s0 + p_idx * step
+                    c1 = s1 if p_idx == k - 1 else s0 + (p_idx + 1) * step
+                    w0 = c0 // nw
+                    w1 = max(w0 + 1, c1 // nw)
+                    if (c1 - c0) / SAMPLE_RATE >= min_len_s and float(np.mean(win_db[w0:w1] >= thr_db)) >= 0.40:
+                        spans.append((c0, c1))
+            else:
+                spans.append((s0, s1))
+        i = j
+    return spans
+
+
+def _write_stereo_slice(arr: np.ndarray, out_wav: Path) -> None:
+    out_wav.parent.mkdir(parents=True, exist_ok=True)
+    y = arr.copy()
+    fade = min(int(0.010 * SAMPLE_RATE), len(y) // 4)
+    if fade > 0:
+        ramp = np.linspace(0.0, 1.0, fade, dtype=np.float32)[:, None]
+        y[:fade] *= ramp
+        y[-fade:] *= ramp[::-1]
+    sf.write(str(out_wav), np.clip(y, -0.999, 0.999), SAMPLE_RATE, subtype="PCM_16")
+
+
+def ingest_owned_stems(force: bool = False) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Slice active regions & aligned song blocks from Michael's owned studio stems (split='train' ONLY)."""
+    owned_meta_path = OWNED_DIR / "owned_manifest.json"
+    if owned_meta_path.exists() and not force:
+        cached = json.loads(owned_meta_path.read_text())
+        cached_items = cached.get("items", [])
+        if cached_items and all(Path(it["path"]).exists() for it in cached_items):
+            return cached_items, cached.get("summary", {})
+
+    if not GHOSTS_DIR.exists() and not STORM_TAMER_DIR.exists():
+        print("[dataset] Owned stem directories absent; falling back to public corpus only.", flush=True)
+        return [], {"present": False}
+
+    OWNED_DIR.mkdir(parents=True, exist_ok=True)
+    items: list[dict[str, Any]] = []
+    solo_counts: dict[str, int] = {}
+    sync_counts: dict[str, int] = {"ghosts": 0, "storm_tamer": 0}
+    win_sec = 0.25
+    nw = int(round(win_sec * SAMPLE_RATE))
+
+    def process_song(
+        song_name: str,
+        src_dir: Path,
+        specs: list[tuple[str, str, str, str, int]],
+        sync_step_s: float,
+        sync_win_s: float,
+    ) -> None:
+        if not src_dir.exists():
+            print(f"[dataset] Skipping missing owned dir: {src_dir}", flush=True)
+            return
+        loaded: dict[str, tuple[np.ndarray, np.ndarray, float, str, str]] = {}
+        min_len = 1 << 60
+        for stem_key, fname, cls_name, mode, max_gap_w in specs:
+            src_wav = src_dir / fname
+            if not src_wav.exists():
+                print(f"[dataset] Missing stem {src_wav}, skipping.", flush=True)
+                continue
+            x = _read_stereo_48k(src_wav)
+            wdb = _active_win_db(x, win_sec=win_sec)
+            thr = _compute_stem_thr_db(wdb, mode)
+            loaded[stem_key] = (x, wdb, thr, cls_name, mode)
+            min_len = min(min_len, len(x))
+
+            # 1. Solo contiguous active slices (3-10 s)
+            spans = _find_active_spans(wdb, thr, len(x), win_sec=win_sec, max_gap_wins=max_gap_w)
+            for idx, (s0, s1) in enumerate(spans):
+                seg = x[s0:s1]
+                if _rms(seg) < 3e-5:
+                    continue
+                out_wav = OWNED_DIR / song_name / "solo" / f"{stem_key}_{idx:03d}.wav"
+                _write_stereo_slice(seg, out_wav)
+                solo_counts[cls_name] = solo_counts.get(cls_name, 0) + 1
+                items.append(
+                    {
+                        "path": str(out_wav),
+                        "cls": cls_name,
+                        "kind": "solo",
+                        "song": song_name,
+                        "stem_key": stem_key,
+                        "dry_or_wet": "dry" if mode == "dry_vocal" else "wet",
+                        "keep_stereo": True,
+                        "split": "train",
+                        "group": f"owned:{song_name}:{stem_key}",
+                        "license": "Proprietary-Owned",
+                        "license_url": "proprietary-owned",
+                        "provenance_url": f"local://{song_name}/{fname}",
+                        "meta": fname,
+                    }
+                )
+
+        if not loaded:
+            return
+
+        # 2. Time-aligned 12.0 s timeline blocks (preserve musical lockstep & harmony timing)
+        block_len = int(round(sync_win_s * SAMPLE_RATE))
+        step_samp = int(round(sync_step_s * SAMPLE_RATE))
+        n_wins_blk = block_len // nw
+        starts = list(range(0, max(1, min_len - block_len + 1), step_samp))
+        if min_len >= block_len and (not starts or starts[-1] + block_len < min_len - SAMPLE_RATE):
+            starts.append(min_len - block_len)
+
+        for b_idx, s0 in enumerate(starts):
+            s1 = s0 + block_len
+            w0 = s0 // nw
+            w1 = w0 + n_wins_blk
+            active_in_blk: dict[str, tuple[np.ndarray, str, str]] = {}
+            for stem_key, (x, wdb, thr, cls_name, mode) in loaded.items():
+                if thr >= -1.0 or w1 > len(wdb):
+                    continue
+                act_frac = float(np.mean(wdb[w0:w1] >= thr))
+                min_frac = 0.16 if "vocal" in mode else 0.22
+                if act_frac >= min_frac and _rms(x[s0:s1]) >= 3e-5:
+                    active_in_blk[stem_key] = (x[s0:s1], cls_name, mode)
+
+            if song_name == "ghosts":
+                if "kevin_v3" not in active_in_blk:
+                    continue
+                # Ensure lead has substantial singing in block
+                _, wdb_k, thr_k, _, _ = loaded["kevin_v3"]
+                if float(np.mean(wdb_k[w0:w1] >= thr_k)) < 0.40:
+                    continue
+                if len(active_in_blk) < 2:
+                    continue
+            else:
+                # Storm Tamer: keep blocks that have at least one active instrument stem
+                inst_act = [k for k in active_in_blk if k not in ("lv_elle", "lv_taylor")]
+                if not inst_act:
+                    continue
+
+            sync_counts[song_name] = sync_counts.get(song_name, 0) + 1
+            for stem_key, (seg, cls_name, mode) in active_in_blk.items():
+                out_wav = OWNED_DIR / song_name / "sync" / f"blk_{b_idx:02d}_{stem_key}.wav"
+                _write_stereo_slice(seg, out_wav)
+                items.append(
+                    {
+                        "path": str(out_wav),
+                        "cls": cls_name,
+                        "kind": "sync",
+                        "song": song_name,
+                        "block_id": b_idx,
+                        "stem_key": stem_key,
+                        "dry_or_wet": "dry" if mode == "dry_vocal" else "wet",
+                        "keep_stereo": True,
+                        "split": "train",
+                        "group": f"owned:{song_name}:blk{b_idx:02d}",
+                        "license": "Proprietary-Owned",
+                        "license_url": "proprietary-owned",
+                        "provenance_url": f"local://{song_name}/blk_{b_idx:02d}",
+                        "meta": f"{song_name}_blk_{b_idx:02d}_{stem_key}",
+                    }
+                )
+
+    print("[dataset] Slicing Michael's owned studio stems (split='train' ONLY)...", flush=True)
+    ghosts_specs = [(k, f, c, "dry_vocal", 2) for k, f, c in GHOSTS_VOCAL_SPECS]
+    process_song("ghosts", GHOSTS_DIR, ghosts_specs, sync_step_s=8.0, sync_win_s=12.0)
+
+    st_specs = [(k, f, c, "wet_vocal", 2) for k, f, c in STORM_TAMER_VOCAL_SPECS] + [
+        (k, f, c, "instrument", 3) for k, f, c in STORM_TAMER_INST_SPECS
+    ]
+    process_song("storm_tamer", STORM_TAMER_DIR, st_specs, sync_step_s=12.0, sync_win_s=12.0)
+
+    summary = {
+        "present": bool(items),
+        "license": "Proprietary-Owned (100% copyright-owned by Michael Curtis; train split ONLY)",
+        "ghosts_dir": str(GHOSTS_DIR),
+        "storm_tamer_dir": str(STORM_TAMER_DIR),
+        "solo_slices": solo_counts,
+        "sync_12s_blocks": sync_counts,
+        "total_items": len(items),
+    }
+    owned_meta_path.write_text(json.dumps({"summary": summary, "items": items}, indent=2))
+    print(f"[dataset] Owned stems ingested: {json.dumps(summary)}", flush=True)
+    return items, summary
+
+
+def download_public_corpus(force: bool = False, include_owned: bool = True) -> dict[str, Any]:
+    """Load/download commercial-safe public corpus and attach optional owned stems -> manifest_v5.json."""
+    v4 = _download_v4_or_load(force=force)
+    manifest_v5_path = RAW_DIR / "manifest_v5.json"
+    if not include_owned:
+        return v4
+
+    owned_items, owned_summary = ingest_owned_stems(force=force)
+    manifest = {
+        "version": 5,
+        "commercial_only": True,
+        "owned_stems_included": bool(owned_items),
+        "sources": {
+            **v4["sources"],
+            "owned_stems": owned_summary,
+        },
+        "items": list(v4["items"]) + owned_items,
+    }
+    manifest_v5_path.write_text(json.dumps(manifest, indent=2))
+    return manifest
+
+
+def _download_v4_or_load(force: bool = False) -> dict[str, Any]:
+    return _ensure_public_v4_manifest(force=force)
 
 
 # ---------------------------------------------------------------------------
@@ -898,12 +1223,41 @@ class AudioPool:
     def __init__(self, manifest: dict[str, Any], split: str) -> None:
         self.split = split
         self.by_cls: dict[str, list[np.ndarray]] = {}
+        self.owned_solo: dict[str, list[np.ndarray]] = {}
+        self.owned_by_stem: dict[str, list[np.ndarray]] = {}
+        self.owned_sync: dict[str, dict[int, dict[str, np.ndarray]]] = {}
+
         for it in manifest["items"]:
             if it["split"] != split:
                 continue
             p = Path(it["path"])
             if not p.exists():
                 continue
+            if it["cls"].startswith("owned_"):
+                x, sr = sf.read(str(p), dtype="float32", always_2d=True)
+                if x.shape[1] == 1:
+                    x = np.column_stack([x[:, 0], x[:, 0]])
+                elif x.shape[1] > 2:
+                    x = x[:, :2]
+                if sr != SAMPLE_RATE:
+                    g = math.gcd(int(sr), SAMPLE_RATE)
+                    x = np.column_stack(
+                        [
+                            signal.resample_poly(x[:, 0], SAMPLE_RATE // g, int(sr) // g).astype(np.float32),
+                            signal.resample_poly(x[:, 1], SAMPLE_RATE // g, int(sr) // g).astype(np.float32),
+                        ]
+                    )
+                if it.get("kind") == "sync":
+                    song = str(it["song"])
+                    blk = int(it["block_id"])
+                    sk = str(it["stem_key"])
+                    self.owned_sync.setdefault(song, {}).setdefault(blk, {})[sk] = np.ascontiguousarray(x, dtype=np.float32)
+                else:
+                    arr = np.ascontiguousarray(x, dtype=np.float32)
+                    self.owned_solo.setdefault(it["cls"], []).append(arr)
+                    self.owned_by_stem.setdefault(str(it.get("stem_key", it["cls"])), []).append(arr)
+                continue
+
             x, sr = sf.read(str(p), dtype="float32")
             if x.ndim > 1:
                 x = np.mean(x, axis=1)
@@ -917,6 +1271,169 @@ class AudioPool:
                     x = x[max(0, nz[0] - 480) : min(len(x), nz[-1] + 960)]
             if len(x) >= SAMPLE_RATE // 4:
                 self.by_cls.setdefault(it["cls"], []).append(x.astype(np.float32))
+
+    def has_owned(self) -> bool:
+        return bool(self.owned_solo or self.owned_sync)
+
+    def sample_owned_stereo(
+        self,
+        keys: list[str],
+        n_samples: int,
+        rng: np.random.Generator,
+        use_stem_keys: bool = False,
+        min_gap_s: float = 0.05,
+        max_gap_s: float = 0.50,
+    ) -> np.ndarray:
+        """Concatenate stereo owned clips into (n_samples, 2) preserving true stereo width."""
+        bank = self.owned_by_stem if use_stem_keys else self.owned_solo
+        pool: list[np.ndarray] = []
+        for k in keys:
+            pool.extend(bank.get(k, []))
+        out = np.zeros((n_samples, 2), dtype=np.float32)
+        if not pool:
+            return out
+        pos = 0
+        while pos < n_samples - SAMPLE_RATE // 4:
+            clip = pool[int(rng.integers(0, len(pool)))]
+            clip = _set_rms_db(clip, rng.uniform(-23.0, -17.0))
+            if len(clip) > n_samples - pos:
+                st = int(rng.integers(0, len(clip) - (n_samples - pos))) if len(clip) > n_samples - pos + 4800 else 0
+                seg = clip[st : st + (n_samples - pos)]
+            else:
+                seg = clip
+            fade = min(480, len(seg) // 4)
+            if fade > 0:
+                seg = seg.copy()
+                ramp = np.linspace(0.0, 1.0, fade, dtype=np.float32)[:, None]
+                seg[:fade] *= ramp
+                seg[-fade:] *= ramp[::-1]
+            out[pos : pos + len(seg)] += seg
+            pos += len(seg) + int(rng.uniform(min_gap_s, max_gap_s) * SAMPLE_RATE)
+        return out
+
+    def sample_ghosts_vocals(self, n_samples: int, rng: np.random.Generator) -> tuple[np.ndarray, bool]:
+        """Mix dry Ghosts mic vocals (solo lead or stacked 2-3 part harmony). Returns (stereo, is_dry_variant)."""
+        sync_blks = self.owned_sync.get("ghosts", {})
+        stacked = bool(sync_blks) and (rng.random() < 0.55)
+        if stacked:
+            blk_ids = sorted(sync_blks.keys())
+            blk = sync_blks[blk_ids[int(rng.integers(0, len(blk_ids)))]]
+            lead = blk["kevin_v3"]
+            mix = _set_rms_db(lead[:n_samples], -19.0)
+            if len(mix) < n_samples:
+                mix = np.pad(mix, ((0, n_samples - len(mix)), (0, 0)))
+            h_keys = [k for k in ("harm_2_1", "harm_2_2") if k in blk]
+            for h_idx, hk in enumerate(h_keys):
+                if h_idx == 1 and rng.random() < 0.25:
+                    continue
+                h_seg = _set_rms_db(blk[hk][:n_samples], rng.uniform(-27.0, -21.5))
+                if len(h_seg) < n_samples:
+                    h_seg = np.pad(h_seg, ((0, n_samples - len(h_seg)), (0, 0)))
+                pan_l = rng.uniform(0.75, 1.05) if h_idx == 0 else rng.uniform(0.55, 0.85)
+                pan_r = rng.uniform(0.55, 0.85) if h_idx == 0 else rng.uniform(0.75, 1.05)
+                h_seg[:, 0] *= pan_l
+                h_seg[:, 1] *= pan_r
+                mix += h_seg
+        else:
+            pick = ["kevin_v3"] if (rng.random() < 0.72 or not self.owned_by_stem.get("harm_2_1")) else ["harm_2_1", "harm_2_2"]
+            mix = self.sample_owned_stereo(pick, n_samples, rng, use_stem_keys=True, min_gap_s=0.10, max_gap_s=0.65)
+            mix = _set_rms_db(mix, -19.0)
+
+        dry_variant = bool(rng.random() < 0.30)
+        return mix, dry_variant
+
+    def sample_storm_tamer_vocals(self, n_samples: int, rng: np.random.Generator) -> np.ndarray:
+        """Mix wet Storm Tamer post-EQ/comp/reverb vocals (solo or aligned duet; NO extra reverb)."""
+        sync_st = self.owned_sync.get("storm_tamer", {})
+        duet_blks = [
+            b for b, st in sync_st.items() if ("lv_elle" in st and "lv_taylor" in st)
+        ]
+        if duet_blks and rng.random() < 0.45:
+            blk = sync_st[duet_blks[int(rng.integers(0, len(duet_blks)))]]
+            elle = _set_rms_db(blk["lv_elle"][:n_samples], -19.0)
+            tay = _set_rms_db(blk["lv_taylor"][:n_samples], rng.uniform(-24.5, -19.5))
+            mix = elle + tay
+            if len(mix) < n_samples:
+                mix = np.pad(mix, ((0, n_samples - len(mix)), (0, 0)))
+            return mix
+        pick = ["lv_elle"] if (rng.random() < 0.68 or not self.owned_by_stem.get("lv_taylor")) else ["lv_taylor"]
+        return _set_rms_db(
+            self.sample_owned_stereo(pick, n_samples, rng, use_stem_keys=True, min_gap_s=0.08, max_gap_s=0.55),
+            -19.0,
+        )
+
+    def sample_storm_tamer_bed(self, n_samples: int, rng: np.random.Generator, recipe: str) -> np.ndarray:
+        """Build real stereo worship bed/submix from Storm Tamer stems (NO double-reverb)."""
+        sync_st = self.owned_sync.get("storm_tamer", {})
+        recipe_sets = {
+            "pads": {"req": {"sy_pads", "sy_plucks"}, "opt": {"sy_pads", "sy_plucks", "el_swells_v1", "el_swells_v2"}},
+            "piano": {"req": {"ky_nord", "ky_verby", "ky_delay"}, "opt": {"ky_nord", "ky_verby", "ky_delay"}},
+            "piano_pads": {
+                "req": {"ky_nord", "ky_verby", "ky_delay"},
+                "opt": {"ky_nord", "ky_verby", "ky_delay", "sy_pads", "sy_plucks", "el_swells_v2"},
+            },
+            "egtr": {
+                "req": {"el_palm", "el_swells_v1", "el_swells_v2", "el_spacey", "el_bridge", "el_e1", "el_e2"},
+                "opt": {"el_palm", "el_swells_v1", "el_swells_v2", "el_spacey", "el_bridge", "el_e1", "el_e2"},
+            },
+            "keys_swells": {
+                "req": {"sy_pads", "ky_nord", "ky_verby"},
+                "opt": {"sy_pads", "sy_plucks", "ky_nord", "ky_verby", "ky_delay", "el_swells_v1", "el_swells_v2", "el_spacey"},
+            },
+            "band_rhythm": {
+                "req": {"dr_drums", "ba_j_bass", "ba_arp_bass"},
+                "opt": {"dr_drums", "ba_j_bass", "ba_arp_bass", "pr_shakers", "pr_tambo", "el_palm", "el_e1", "ky_nord"},
+            },
+            "full_band": {
+                "req": {"dr_drums", "ky_nord", "sy_pads"},
+                "opt": {k for k, _, _ in STORM_TAMER_INST_SPECS},
+            },
+        }
+        spec = recipe_sets.get(recipe, recipe_sets["full_band"])
+        req_keys = spec["req"]
+        opt_keys = spec["opt"]
+
+        # Prefer blocks that match core stems AND include pads/piano when requested
+        if recipe == "piano_pads":
+            cand = [
+                b for b, st in sync_st.items()
+                if any(k in st for k in ("ky_nord", "ky_verby", "ky_delay")) and any(k in st for k in ("sy_pads", "sy_plucks"))
+            ]
+        else:
+            cand = [b for b, st in sync_st.items() if any(k in st for k in req_keys)]
+
+        if cand:
+            blk = sync_st[cand[int(rng.integers(0, len(cand)))]]
+            mix = np.zeros((n_samples, 2), dtype=np.float32)
+            used = 0
+            avail = sorted(k for k in opt_keys if k in blk)
+            must_have = [k for k in avail if k in req_keys]
+            keep_k = must_have[int(rng.integers(0, len(must_have)))] if must_have else None
+            # Balance stems evenly half the time so sparse/quiet layers (plucks, verby, swells, tambo) are audible
+            rebalance = rng.random() < 0.55
+            for sk in avail:
+                if sk != keep_k and rng.random() < 0.25:
+                    continue
+                seg = blk[sk][:n_samples]
+                if rebalance:
+                    seg = _set_rms_db(seg, rng.uniform(-27.0, -19.0))
+                else:
+                    seg = seg * float(10.0 ** (rng.uniform(-3.0, 3.0) / 20.0))
+                mix[: len(seg)] += seg
+                used += 1
+            if used > 0 and _rms(mix) > 1e-6:
+                return _set_rms_db(mix, -19.0)
+
+        cls_fallback = {
+            "pads": ["owned_pad"],
+            "piano": ["owned_piano"],
+            "piano_pads": ["owned_piano", "owned_pad"],
+            "egtr": ["owned_egtr"],
+            "keys_swells": ["owned_piano", "owned_pad", "owned_egtr"],
+            "band_rhythm": ["owned_rhythm", "owned_egtr"],
+            "full_band": ["owned_piano", "owned_pad", "owned_rhythm"],
+        }.get(recipe, ["owned_piano", "owned_pad"])
+        return _set_rms_db(self.sample_owned_stereo(cls_fallback, n_samples, rng), -19.0)
 
     def sample_concat(
         self,
@@ -1054,34 +1571,47 @@ def generate_mixture_scene(
     music_stem = np.zeros((n_samples, 2), dtype=np.float32)
 
     p = float(rng.random())
+    has_owned = pool.has_owned()
 
-    def make_music_bed(bed_kind: str | None = None) -> np.ndarray:
+    def make_music_bed(bed_kind: str | None = None) -> tuple[np.ndarray, bool]:
         if bed_kind is None:
             bed_kind = str(rng.choice(["pad", "chorus_pad", "organ", "piano", "guitar", "band"]))
+        if has_owned:
+            if bed_kind in ("pad", "chorus_pad") and rng.random() < 0.45:
+                rec = "pads" if rng.random() < 0.60 else "piano_pads"
+                return pool.sample_storm_tamer_bed(n_samples, rng, rec), True
+            if bed_kind == "piano" and rng.random() < 0.48:
+                rec = "piano" if rng.random() < 0.55 else "piano_pads"
+                return pool.sample_storm_tamer_bed(n_samples, rng, rec), True
+            if bed_kind == "guitar" and rng.random() < 0.35:
+                return pool.sample_storm_tamer_bed(n_samples, rng, "egtr"), True
+            if bed_kind == "band" and rng.random() < 0.50:
+                rec = str(rng.choice(["full_band", "band_rhythm", "keys_swells", "piano_pads"]))
+                return pool.sample_storm_tamer_bed(n_samples, rng, rec), True
         if bed_kind == "pad":
-            return _synth_pad_or_organ(n_samples, rng, is_organ=False, chorused_worship=False)
+            return _synth_pad_or_organ(n_samples, rng, is_organ=False, chorused_worship=False), False
         if bed_kind == "chorus_pad":
-            return _synth_pad_or_organ(n_samples, rng, is_organ=False, chorused_worship=True)
+            return _synth_pad_or_organ(n_samples, rng, is_organ=False, chorused_worship=True), False
         if bed_kind == "organ":
             if pool.by_cls.get("inst_organ") and rng.random() < 0.55:
                 org = pool.sample_concat(["inst_organ"], n_samples, rng, min_gap_s=0.02, max_gap_s=0.2)
-                return _schroeder_reverb(org, rng, rt60_s=1.0, wet=0.25)
-            return _synth_pad_or_organ(n_samples, rng, is_organ=True)
+                return _schroeder_reverb(org, rng, rt60_s=1.0, wet=0.25), False
+            return _synth_pad_or_organ(n_samples, rng, is_organ=True), False
         if bed_kind == "piano":
             if pool.by_cls.get("inst_piano") and rng.random() < 0.65:
                 pn = pool.sample_concat(["inst_piano"], n_samples, rng, min_gap_s=0.05, max_gap_s=0.35)
-                return _schroeder_reverb(pn, rng, rt60_s=0.8, wet=0.2)
-            return _synth_piano_sequence(n_samples, rng)
+                return _schroeder_reverb(pn, rng, rt60_s=0.8, wet=0.2), False
+            return _synth_piano_sequence(n_samples, rng), False
         if bed_kind == "guitar":
             if pool.by_cls.get("inst_guitar") and rng.random() < 0.55:
                 g = pool.sample_concat(["inst_guitar"], n_samples, rng, min_gap_s=0.05, max_gap_s=0.35)
-                return _schroeder_reverb(g, rng, rt60_s=0.6, wet=0.2)
-            return _synth_plucked_guitar_sequence(n_samples, rng, with_wah=(rng.random() < 0.25))
+                return _schroeder_reverb(g, rng, rt60_s=0.6, wet=0.2), False
+            return _synth_plucked_guitar_sequence(n_samples, rng, with_wah=(rng.random() < 0.25)), False
         if pool.by_cls.get("inst_drums") and rng.random() < 0.50:
             dr = pool.sample_concat(["inst_drums"], n_samples, rng, min_gap_s=0.02, max_gap_s=0.2)
             pad = _set_rms_db(_synth_pad_or_organ(n_samples, rng, chorused_worship=True), -22.0)
-            return _set_rms_db(_pan_stereo(dr, width=0.25, rng=rng), -19.0) + pad
-        return _synth_band_groove(n_samples, rng)
+            return _set_rms_db(_pan_stereo(dr, width=0.25, rng=rng), -19.0) + pad, False
+        return _synth_band_groove(n_samples, rng), False
 
     if p < 0.12:
         # 1. Dry / reverberant / transition / PA nat-mic speech [1, 0, 0]
@@ -1090,7 +1620,8 @@ def generate_mixture_scene(
         if rng.random() < 0.28:
             cut = int(rng.uniform(4.5, 8.0) * SAMPLE_RATE)
             sp[cut:] = 0.0
-            bed = _set_rms_db(make_music_bed(), rng.uniform(-24.0, -15.0))
+            bed_raw, _ = make_music_bed()
+            bed = _set_rms_db(bed_raw, rng.uniform(-24.0, -15.0))
             music_stem[cut:] = bed[cut:]
             scenario = "speech_to_music"
         sp_st = _schroeder_reverb(sp, rng, rt60_s=rng.uniform(0.25, 1.2), wet=rng.uniform(0.0, 0.35))
@@ -1113,16 +1644,18 @@ def generate_mixture_scene(
         speech_stem = _apply_foh_chain(_set_rms_db(sp_st, rng.uniform(-25.0, -18.0)), rng, telephone=is_tele)
         if rng.random() < 0.40:
             snr = rng.uniform(-6.0, 6.0)
-            music_stem = _set_rms_db(make_music_bed("chorus_pad"), -22.0 - snr)
+            bed_raw, _ = make_music_bed("chorus_pad")
+            music_stem = _set_rms_db(bed_raw, -22.0 - snr)
 
     elif p < 0.38:
-        # 3. Speech over Pads / Music / Walk-on Beds (tightened -12 to +6 dB SNR!) [1, 0, 0]
+        # 3. Speech over Pads / Music / Walk-on Beds (-12 to +6 dB SNR) [1, 0, 0]
         scenario = "speech_over_bed"
         sp = pool.sample_concat(["speech", "speech", "speech_whisper"], n_samples, rng, min_gap_s=0.15, max_gap_s=1.3)
         sp_st = _schroeder_reverb(sp, rng, rt60_s=rng.uniform(0.3, 1.1), wet=rng.uniform(0.05, 0.25))
         sp_st = _apply_foh_chain(_set_rms_db(sp_st, -20.0), rng, telephone=(rng.random() < 0.15), sibilant_boost=(rng.random() < 0.25))
         snr_db = float(rng.uniform(-12.0, 6.0))
-        bed = _set_rms_db(make_music_bed(), -20.0 - snr_db)
+        bed_raw, _ = make_music_bed()
+        bed = _set_rms_db(bed_raw, -20.0 - snr_db)
         if rng.random() < 0.25:
             sp_m = np.mean(sp_st, axis=1)
             bd_m = np.mean(bed, axis=1)
@@ -1135,29 +1668,61 @@ def generate_mixture_scene(
         music_stem = bed
 
     elif p < 0.61:
-        # 4. Singing (Solo, Choir, Articulated Singing), dry or over Beds [0, 1, 0]
-        r_sg = float(rng.random())
-        if r_sg < 0.35:
-            scenario = "choir"
-            sg = pool.build_choir(n_samples, rng, n_voices=int(rng.integers(3, 6)))
-        elif r_sg < 0.65:
-            scenario = "singing"
-            sg_mono = pool.sample_concat(["singing"], n_samples, rng, min_gap_s=0.08, max_gap_s=0.7)
-            sg = _schroeder_reverb(sg_mono, rng, rt60_s=rng.uniform(0.4, 1.4), wet=rng.uniform(0.1, 0.4))
+        # 4. Singing (Public VocalSet/FSD, Articulated, Owned Dry Ghosts + Wet Storm Tamer) [0, 1, 0]
+        if has_owned and rng.random() < 0.48:
+            if rng.random() < 0.50:
+                scenario = "singing_owned_dry"
+                sg, is_dry = pool.sample_ghosts_vocals(n_samples, rng)
+                if is_dry:
+                    sg = _set_rms_db(sg, -19.0)
+                    if rng.random() < 0.5:
+                        sos = signal.butter(2, rng.uniform(70.0, 120.0) / (SAMPLE_RATE * 0.5), "high", output="sos")
+                        sg = np.column_stack(
+                            [signal.sosfilt(sos, sg[:, 0]), signal.sosfilt(sos, sg[:, 1])]
+                        ).astype(np.float32)
+                else:
+                    sg_rev = _schroeder_reverb(np.mean(sg, axis=1), rng, rt60_s=rng.uniform(0.45, 1.3), wet=rng.uniform(0.15, 0.35))
+                    sg = _apply_foh_chain(_set_rms_db(0.5 * sg + 0.5 * sg_rev, -19.0), rng)
+            else:
+                scenario = "singing_owned_wet"
+                # Wet post-EQ/comp/reverb vocals: NO extra reverb or FOH EQ!
+                sg = _set_rms_db(pool.sample_storm_tamer_vocals(n_samples, rng), -19.0)
+                if rng.random() < 0.20:
+                    m = np.mean(sg, axis=1)
+                    sg = np.column_stack([m, m])
+            if rng.random() < 0.78:
+                snr_db = float(rng.uniform(-10.0, 8.0))
+                if rng.random() < 0.65:
+                    rec = str(rng.choice(["piano_pads", "keys_swells", "full_band", "pads"]))
+                    bed_raw = pool.sample_storm_tamer_bed(n_samples, rng, rec)
+                else:
+                    bed_raw, _ = make_music_bed()
+                music_stem = _set_rms_db(bed_raw, -19.0 - snr_db)
+                scenario += "_over_bed"
         else:
-            scenario = "singing_articulated"
-            sg = _synth_articulated_singing(n_samples, rng)
-            if rng.random() < 0.35:
-                sg_real = _schroeder_reverb(
-                    pool.sample_concat(["singing"], n_samples, rng, min_gap_s=0.08, max_gap_s=0.7),
-                    rng, rt60_s=0.9, wet=0.25,
-                )
-                sg = _set_rms_db(sg, -19.0) + _set_rms_db(sg_real, -25.0)
-        sg = _apply_foh_chain(_set_rms_db(sg, -19.0), rng)
-        if rng.random() < 0.70:
-            snr_db = float(rng.uniform(-12.0, 8.0))
-            music_stem = _set_rms_db(make_music_bed(), -19.0 - snr_db)
-            scenario += "_over_bed"
+            r_sg = float(rng.random())
+            if r_sg < 0.35:
+                scenario = "choir"
+                sg = pool.build_choir(n_samples, rng, n_voices=int(rng.integers(3, 6)))
+            elif r_sg < 0.65:
+                scenario = "singing"
+                sg_mono = pool.sample_concat(["singing"], n_samples, rng, min_gap_s=0.08, max_gap_s=0.7)
+                sg = _schroeder_reverb(sg_mono, rng, rt60_s=rng.uniform(0.4, 1.4), wet=rng.uniform(0.1, 0.4))
+            else:
+                scenario = "singing_articulated"
+                sg = _synth_articulated_singing(n_samples, rng)
+                if rng.random() < 0.35:
+                    sg_real = _schroeder_reverb(
+                        pool.sample_concat(["singing"], n_samples, rng, min_gap_s=0.08, max_gap_s=0.7),
+                        rng, rt60_s=0.9, wet=0.25,
+                    )
+                    sg = _set_rms_db(sg, -19.0) + _set_rms_db(sg_real, -25.0)
+            sg = _apply_foh_chain(_set_rms_db(sg, -19.0), rng)
+            if rng.random() < 0.70:
+                snr_db = float(rng.uniform(-12.0, 8.0))
+                bed_raw, _ = make_music_bed()
+                music_stem = _set_rms_db(bed_raw, -19.0 - snr_db)
+                scenario += "_over_bed"
         sing_stem = sg
         if rng.random() < 0.06:
             sp = pool.sample_concat(["speech"], n_samples, rng, min_gap_s=0.5, max_gap_s=2.0)
@@ -1165,9 +1730,11 @@ def generate_mixture_scene(
             scenario += "+speech"
 
     elif p < 0.90:
-        # 5. Pure Instrumental / Chorused Pads / Nat-Mic Noise Hard Negatives [0, 0, 0]
+        # 5. Pure Instrumental / Chorused Pads / Worship Stems / Nat-Mic Noise Hard Negatives [0, 0, 0]
         r = float(rng.random())
-        if r < 0.26:
+        skip_foh_reverb = False
+        r_sax, r_gtr, r_flt, r_pno = (0.24, 0.46, 0.60, 0.74) if has_owned else (0.26, 0.50, 0.65, 0.76)
+        if r < r_sax:
             # Saxophone & Brass solo / quintet (longer sustained/legato + vibrato + TinySOL!)
             scenario = "inst_sax_brass_quintet"
             rsx = float(rng.random())
@@ -1179,19 +1746,23 @@ def generate_mixture_scene(
                     n_samples, rng, ["inst_sax", "inst_brass"], voices=v_cnt, articulated=(rng.random() < 0.45)
                 )
             if rng.random() < 0.40:
-                pad = _set_rms_db(make_music_bed(str(rng.choice(["chorus_pad", "piano", "band"]))), -26.0)
+                pad_raw, _ = make_music_bed(str(rng.choice(["chorus_pad", "piano", "band"])))
+                pad = _set_rms_db(pad_raw, -26.0)
                 music_stem = _set_rms_db(music_stem, -19.0) + pad
-        elif r < 0.50:
+        elif r < r_gtr:
             # Plucked / acoustic / electric / wah guitar hard negatives
             scenario = "inst_guitar"
             rg = float(rng.random())
-            if rg < 0.45:
-                music_stem = make_music_bed("guitar")
-            elif rg < 0.70:
+            if has_owned and rg < 0.28:
+                music_stem = pool.sample_storm_tamer_bed(n_samples, rng, "egtr")
+                skip_foh_reverb = True
+            elif rg < (0.55 if has_owned else 0.45):
+                music_stem, skip_foh_reverb = make_music_bed("guitar")
+            elif rg < (0.78 if has_owned else 0.70):
                 music_stem = _synth_plucked_guitar_sequence(n_samples, rng, with_wah=False)
             else:
                 music_stem = _synth_plucked_guitar_sequence(n_samples, rng, with_wah=True)
-        elif r < 0.65:
+        elif r < r_flt:
             # Flute / Winds / Bowed Strings
             scenario = "inst_flute_winds"
             if rng.random() < 0.40:
@@ -1200,29 +1771,43 @@ def generate_mixture_scene(
                 music_stem = pool.build_tinysol_ensemble(
                     n_samples, rng, ["inst_flute", "inst_wind", "inst_bowed"], voices=int(rng.integers(1, 4)), articulated=(rng.random() < 0.6)
                 )
-        elif r < 0.76:
-            # Piano / Keys / Organ
+        elif r < r_pno:
+            # Piano / Keys / Organ (incl. Storm Tamer Nord/Verby/Delay Piano with NO double-reverb)
             scenario = "inst_piano"
-            if pool.by_cls.get("inst_piano") and rng.random() < 0.65:
-                music_stem = make_music_bed("piano")
+            if has_owned and rng.random() < 0.45:
+                rec = "piano" if rng.random() < 0.65 else "piano_pads"
+                music_stem = pool.sample_storm_tamer_bed(n_samples, rng, rec)
+                skip_foh_reverb = True
+            elif pool.by_cls.get("inst_piano") and rng.random() < 0.65:
+                music_stem, skip_foh_reverb = make_music_bed("piano")
             elif rng.random() < 0.7:
                 music_stem = _synth_piano_sequence(n_samples, rng)
             else:
-                music_stem = make_music_bed("organ")
+                music_stem, skip_foh_reverb = make_music_bed("organ")
         elif r < 0.90:
-            # Chorused Worship Pads + Piano / Full Band / Organ (anti-singing hard negatives!)
+            # Worship Pads / Keys+Swells / Full Worship Band (anti-singing & anti-speech hard negatives!)
             scenario = "inst_band_or_pad"
-            music_stem = make_music_bed(str(rng.choice(["chorus_pad", "chorus_pad", "band", "pad", "organ"])))
-            if rng.random() < 0.35:
-                # Light piano chords over warm chorused worship pad
-                pn = _set_rms_db(_synth_piano_sequence(n_samples, rng), -24.0)
-                music_stem = _set_rms_db(music_stem, -19.0) + pn
+            if has_owned and rng.random() < 0.55:
+                rec = str(rng.choice(["pads", "pads", "piano_pads", "keys_swells", "band_rhythm", "full_band"]))
+                music_stem = pool.sample_storm_tamer_bed(n_samples, rng, rec)
+                skip_foh_reverb = True
+            else:
+                music_stem, skip_foh_reverb = make_music_bed(str(rng.choice(["chorus_pad", "chorus_pad", "band", "pad", "organ"])))
+                if rng.random() < 0.35:
+                    pn = _set_rms_db(_synth_piano_sequence(n_samples, rng), -24.0)
+                    music_stem = _set_rms_db(music_stem, -19.0) + pn
         else:
             # PA Nat-Mic / Paper / Room / Broadband Noise negatives (applause = 0!)
             scenario = "ambient_nonvoice"
             amb = pool.sample_concat(["amb_nat_noise"], n_samples, rng, min_gap_s=0.02, max_gap_s=0.25)
             music_stem = _pan_stereo(amb, pan=0.0, width=0.3, rng=rng)
-        music_stem = _apply_foh_chain(_set_rms_db(music_stem, -19.0), rng)
+
+        music_stem = _set_rms_db(music_stem, -19.0)
+        if not skip_foh_reverb:
+            music_stem = _apply_foh_chain(music_stem, rng)
+        elif rng.random() < 0.15:
+            m = np.mean(music_stem, axis=1)
+            music_stem = np.column_stack([m, m])
 
     else:
         # 6. Applause / Crowd [0, 0, 1] and Speech + Applause [1, 0, 1]
@@ -1291,8 +1876,8 @@ def build_or_load_split_cache(
     force: bool = False,
 ) -> tuple[list[dict[str, np.ndarray]], np.ndarray, list[str]]:
     """Precompute raw C_in=35 features & frame labels for a split."""
-    cache_path = MIX_DIR / f"{split}_cache_n{n_scenes}_s{seed}_v4.npz"
-    meta_path = MIX_DIR / f"{split}_meta_n{n_scenes}_s{seed}_v4.json"
+    cache_path = MIX_DIR / f"{split}_cache_n{n_scenes}_s{seed}_v5.npz"
+    meta_path = MIX_DIR / f"{split}_meta_n{n_scenes}_s{seed}_v5.json"
     if cache_path.exists() and meta_path.exists() and not force:
         npz = np.load(cache_path)
         meta = json.loads(meta_path.read_text())
@@ -1317,7 +1902,7 @@ def build_or_load_split_cache(
     labels_list: list[np.ndarray] = []
     scenarios: list[str] = []
 
-    print(f"[dataset] Generating {n_scenes} {split} scenes (12 s each, commercial-safe v4)...", flush=True)
+    print(f"[dataset] Generating {n_scenes} {split} scenes (12 s each, v5, owned={pool.has_owned()})...", flush=True)
     for i in range(n_scenes):
         mix, lbl, scen = generate_mixture_scene(pool, rng, duration_s=12.0)
         raw = extract_raw_frames(mix)

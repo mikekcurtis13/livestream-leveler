@@ -287,6 +287,7 @@ public:
         biasAttCoef = timeCoef (sampleRate, 1.3);
         biasAttCoefInSection = timeCoef (sampleRate, 0.35);
         biasRelCoef = timeCoef (sampleRate, 2.5);
+        biasRelCoefFast = timeCoef (sampleRate, 0.40);
 
         // Voice-detection band: 200 Hz – 4 kHz speech band, one-pole HP and LP
         // chained. Crest factor is computed inside this band so kick drums and
@@ -438,6 +439,14 @@ public:
         gapBlockSamples = std::max (1, (int) std::lround (sampleRate * 0.001));
         gapAvgCoef      = timeCoef (1000.0, 1.0);
 
+        // PhysicsHybrid neural probability smoothers and gated-pause decay delays.
+        nnSpeechSlowAttCoef = timeCoef (sampleRate, 0.12);
+        nnSpeechSlowRelCoef = timeCoef (sampleRate, 0.55);
+        nnSingingCoef       = timeCoef (sampleRate, 0.25);
+        nnApplauseCoef      = timeCoef (sampleRate, 0.15);
+        nnSingingDecayDelaySamps    = (int) (sampleRate * 0.5);
+        nnSpeechSlowDecayDelaySamps = (int) (sampleRate * 2.2);
+
         reset();
         updateBallistics();
         updateHold();
@@ -544,6 +553,13 @@ public:
         harmGate     = 0.0f;
         extFlatness  = 1.0f;
         extContrast  = 1.0f;
+        extPSpeech   = 0.0f;
+        extPSinging  = 0.0f;
+        extPApplause = 0.0f;
+        extNeuralValid  = false;
+        nnSpeechSlowEnv = 0.0f;
+        nnSingingEnv    = 0.0f;
+        nnApplauseEnv   = 0.0f;
         gapSampleCount = 0;
         gapHistWrite   = 0;
         gapHistFill    = 0;
@@ -591,6 +607,23 @@ public:
     {
         extFlatness = std::clamp (finiteOr (flatness, 1.0f), 0.0f, 1.0f);
         extContrast = std::clamp (finiteOr (contrast, 1.0f), 0.0f, 1.0f);
+    }
+
+    // Feed hop-updated NeuralVad class probabilities [0, 1]. Leaving valid = false
+    // (or never calling this method) preserves the pure scalar v1.0.26 detector
+    // for standalone AgcLoop callers and legacy tests.
+    void setNeuralVoiceProbs (float pSpeech, float pSinging, float pApplause, bool valid = true) noexcept
+    {
+        extPSpeech     = std::clamp (finiteOr (pSpeech,   0.0f), 0.0f, 1.0f);
+        extPSinging    = std::clamp (finiteOr (pSinging,  0.0f), 0.0f, 1.0f);
+        extPApplause   = std::clamp (finiteOr (pApplause, 0.0f), 0.0f, 1.0f);
+        extNeuralValid = valid;
+    }
+
+    template <typename ProbsLike>
+    void setNeuralVoiceProbs (const ProbsLike& probs) noexcept
+    {
+        setNeuralVoiceProbs (probs.speech, probs.singing, probs.applause, probs.valid);
     }
 
    #if STREAM_LEVELER_PROCESSOR_TEST
@@ -741,6 +774,24 @@ private:
             if (gateLufs < params.gateLufs + gateHystDb
                 && gatedRunSamples < (int) (sr * 25.0))
                 ++gatedRunSamples;
+            if (extNeuralValid && gateLufs < params.gateLufs + gateHystDb)
+            {
+                // Expire pre-pause singing/applause memory within ~0.5 s so a sung note
+                // doesn't drag an entering sermon, while holding speech slow memory across
+                // normal < 2.2 s inter-sentence pauses before decaying on longer breaks.
+                if (gatedRunSamples >= nnSingingDecayDelaySamps)
+                {
+                    nnSingingEnv  = smoothToward (nnSingingEnv,  nnSingingCoef,  0.0f);
+                    nnApplauseEnv = smoothToward (nnApplauseEnv, nnApplauseCoef, 0.0f);
+                    if (nnSingingEnv  < 1.0e-6f) nnSingingEnv  = 0.0f;
+                    if (nnApplauseEnv < 1.0e-6f) nnApplauseEnv = 0.0f;
+                }
+                if (gatedRunSamples >= nnSpeechSlowDecayDelaySamps)
+                {
+                    nnSpeechSlowEnv = smoothToward (nnSpeechSlowEnv, nnSpeechSlowRelCoef, 0.0f);
+                    if (nnSpeechSlowEnv < 1.0e-6f) nnSpeechSlowEnv = 0.0f;
+                }
+            }
             if (gatedRunSamples >= (int) (sr * 5.0) && musicAnchorWeight > 0.0f)
                 musicAnchorWeight = smoothTowardOM (
                     musicAnchorWeight, musicAnchorDialogRelOneMinusCoef, 0.0f);
@@ -982,8 +1033,13 @@ private:
         else
         {
             const float biasAtt = dialogSectionActive ? biasAttCoefInSection : biasAttCoef;
-            const float biasC = (biasTargetDb > lastBiasDb) ? biasAtt : biasRelCoef;
-            lastBiasDb        = smoothToward (lastBiasDb, biasC, biasTargetDb);
+            const bool fastNonSpeechRel = extNeuralValid
+                                       && ! dialogSectionActive
+                                       && nnSpeechSlowEnv < 0.25f
+                                       && (nnSingingEnv > 0.35f || lufs > kPostSpeechBandOnsetLufs);
+            const float biasRel = fastNonSpeechRel ? biasRelCoefFast : biasRelCoef;
+            const float biasC   = (biasTargetDb > lastBiasDb) ? biasAtt : biasRel;
+            lastBiasDb          = smoothToward (lastBiasDb, biasC, biasTargetDb);
         }
 
         return params.targetLufs - lastBiasDb;
@@ -1088,7 +1144,14 @@ private:
         // prayer/sermon sit above 0.44 and keep the ride.
         const float speechMod = normalise01 (modAvg, 0.38f, 0.44f);
         const float voiceBandW = normalise01 (diagnostics.speechFrac, 0.85f, 0.89f);
-        float sungVoiceW = (1.0f - speechMod) * voiceBandW;
+        const float sungContextW = (dialogSectionActive || lastBiasDb > 0.25f)
+                                   ? 1.0f
+                                   : voiceBandW;
+        const float nnSingingActive = normalise01 (nnSingingEnv, 0.35f, 0.65f);
+        const float nnNotSpeaking   = 1.0f - normalise01 (nnSpeechSlowEnv, 0.20f, 0.55f);
+        float sungVoiceW = extNeuralValid
+            ? std::clamp (nnSingingActive * nnNotSpeaking * sungContextW, 0.0f, 1.0f)
+            : (1.0f - speechMod) * voiceBandW;
        #if STREAM_LEVELER_PROCESSOR_TEST
         if (testSungVoiceWeight >= 0.0f)
             sungVoiceW = testSungVoiceWeight;
@@ -1566,11 +1629,13 @@ private:
         // (0.55). Wide-stereo voice therefore cannot enter a dialog section
         // by construction; intended for FOH feeds. If sectionEngageScore is
         // ever lowered below 0.5, stereo content silently gains a path in.
-        constexpr float centerDomLow  = 0.85f;
-        constexpr float centerDomHigh = 0.95f;
+        const float centerDomLow  = extNeuralValid ? 0.890f : 0.85f;
+        const float centerDomHigh = extNeuralValid ? 0.955f : 0.95f;
         const float centerDom = MbpMs / std::max (MbpMs + SbpMs, 1.0e-12f);
         const float centerGate = normalise01 (centerDom, centerDomLow, centerDomHigh);
-        const float centerWeight = 0.5f + 0.5f * centerGate;
+        const float centerWeight = extNeuralValid
+                                 ? (0.45f + 0.55f * centerGate)
+                                 : (0.5f + 0.5f * centerGate);
         // Diagnostics carry the classification ratio — its consumers
         // (sparseMusicBandCue, transientBandCue) are classification cues.
         diagnostics.speechFrac = speechFracCls;
@@ -1630,25 +1695,42 @@ private:
         const float gapCtxW = normalise01 (musicCtx, 0.15f, 0.35f);
         const float gapGate = 1.0f - gapCtxW * (1.0f - gapOpen);
 
-        const float spokenScore = modNorm * musicGate * centerWeight * harmGate * gapGate;
-        // Sung-voice path: held vowels sit under modEngage (Mosaic 14:28
-        // mod ≈ 0.33 vs 0.35) and the gap veto after music, so spokenScore
-        // stays dark and Voice Bias cannot sandbag. Requires a dry-voice
-        // mix (speechFrac 0.85+) so a vocal-forward down chorus (~0.82)
-        // does not light. Also require vocal-phrase modulation (modAvg
-        // above sustained ensemble legato), voiced/unvoiced flatness
-        // alternation (contrastGate), and the same 0.50 centerWeight
-        // floor as spokenScore so mid-band orchestral / wind / string
-        // ensembles (e.g. Pomp and Circumstance — no <80 Hz kick, no
-        // >5 kHz cymbals, dense 500–4k harmonics that open flatGate)
-        // cannot false-trigger Voice Offset in either stereo or mono.
+        if (extNeuralValid)
+        {
+            const float nnSpSlowC = (extPSpeech > nnSpeechSlowEnv)
+                                    ? nnSpeechSlowAttCoef
+                                    : nnSpeechSlowRelCoef;
+            nnSpeechSlowEnv = smoothToward (nnSpeechSlowEnv, nnSpSlowC,      extPSpeech);
+            nnSingingEnv    = smoothToward (nnSingingEnv,    nnSingingCoef,  extPSinging);
+            nnApplauseEnv   = smoothToward (nnApplauseEnv,   nnApplauseCoef, extPApplause);
+        }
+
+        // PhysicsHybrid keeps scalar harmGate, musicGate, centerWeight, and a
+        // soft articulation floor (syllabic mod or envelope valleys) so sustained
+        // mid-band orchestral ensembles cannot latch Voice Offset even in mono.
+        // Substitutes attack-smoothed speech confidence damped by singing probability
+        // instead of modNorm * gapGate, and never drives Voice Bias from nnSingingEnv.
+        const float articGate = std::max (normalise01 (modAvg, 0.31f, 0.38f),
+                                          normalise01 (gapDepthAvg, 0.87f, 0.93f));
+        const float spokenScore = extNeuralValid
+            ? nnSpeechSlowEnv * (1.0f - 0.55f * nnSingingEnv)
+              * musicGate * centerWeight * harmGate * articGate
+            : modNorm * musicGate * centerWeight * harmGate * gapGate;
+        // Sung-voice path (scalar fallback ONLY — disabled when extNeuralValid
+        // is true, because NeuralVad PhysicsHybrid intentionally rejects sung
+        // verses from Voice Bias; pinned by Mosaic 14:28 sungVerse.avgBiasDb < 1.5).
+        // Under scalar fallback, held vowels sit under modEngage so spokenScore
+        // stays dark; requiring dry speechFrac (0.85+), vocal-phrase modulation,
+        // contrastGate, and centerWeight guards against orchestral false triggers.
         const float voiceBand   = normalise01 (speechFracCls, 0.85f, 0.89f);
         const float sungModGate = normalise01 (modAvg, 0.25f, 0.31f);
-        const float sungVoiceScore = voiceBand * musicGate
-                                   * centerWeight
-                                   * harmGate
-                                   * contrastGate
-                                   * sungModGate;
+        const float sungVoiceScore = extNeuralValid
+            ? 0.0f
+            : voiceBand * musicGate
+                        * centerWeight
+                        * harmGate
+                        * contrastGate
+                        * sungModGate;
         const float rawScore = std::max (spokenScore, sungVoiceScore);
 
         // Applause / broadband-noise detector. Applause crashes the
@@ -1665,7 +1747,18 @@ private:
         const float broadbandEvidence = std::clamp ((0.70f - speechFrac) / 0.20f, 0.0f, 1.0f);
         const float hfRichEvidence    = std::clamp ((hiFrac - 0.22f) / 0.12f, 0.0f, 1.0f);
         const float flatNoiseEvidence = std::clamp ((extFlatness - 0.20f) / 0.30f, 0.0f, 1.0f);
-        const float applauseTarget    = broadbandEvidence * hfRichEvidence * flatNoiseEvidence;
+        const float scalarApplauseTarget = broadbandEvidence * hfRichEvidence * flatNoiseEvidence;
+        float applauseTarget             = scalarApplauseTarget;
+        if (extNeuralValid)
+        {
+            const float flatAppEvidence = std::max (
+                normalise01 (extFlatness, 0.22f, 0.32f),
+                normalise01 (hiFrac, 0.14f, 0.22f) * normalise01 (extFlatness, 0.15f, 0.24f));
+            const float nnApplauseTarget = normalise01 (nnApplauseEnv, 0.35f, 0.70f)
+                                         * (1.0f - normalise01 (nnSpeechSlowEnv, 0.45f, 0.75f))
+                                         * flatAppEvidence;
+            applauseTarget = std::max (scalarApplauseTarget, nnApplauseTarget);
+        }
         const float applauseCoef      = (applauseTarget > applauseEvidence)
                                         ? applauseAttCoef
                                         : applauseRelCoef;
@@ -1730,7 +1823,14 @@ private:
         // sustained silence, not on inter-syllable gaps.
         constexpr float sectionEngageScore  = kSectionEngageScore;   // keep > 0.5 centerWeight floor (see updateDialogScoreState) or wide-stereo voice gains a section path
         constexpr float sectionReleaseScore = 0.25f;
-        const int sectionEngageHoldSamps  = (int)(sr * kSectionEngageHoldSec);   // confident voice → enter
+        const bool fastSpeechEngage = extNeuralValid
+                                   && nnSingingEnv < 0.12f
+                                   && nnSpeechSlowEnv >= 0.70f
+                                   && harmGate >= 0.75f
+                                   && diagnostics.centerDominance >= 0.92f;
+        const int sectionEngageHoldSamps  = fastSpeechEngage
+                                          ? (int) (sr * 1.5)
+                                          : (int) (sr * kSectionEngageHoldSec);   // confident voice → enter
         const int sectionReleaseHoldSamps = (int)(sr * 20.0);  // 20 s without voice → exit
         if (dialogSectionActive)
         {
@@ -1758,9 +1858,16 @@ private:
                                     && (lufs > onsetLufs);
             const bool instrumentOnset = postSpeech
                                       && (lufs > kPostSpeechBandOnsetLufs)
-                                      && (harmGate < kDialogRideVoiceActive);
+                                      && (harmGate < kDialogRideVoiceActive
+                                          || (extNeuralValid
+                                              && nnSingingEnv > 0.35f
+                                              && nnSpeechSlowEnv < 0.35f));
+            const bool singingOnset = extNeuralValid
+                                   && (nnSingingEnv > 0.55f)
+                                   && (nnSpeechSlowEnv < 0.30f)
+                                   && (lufs > kBandOnsetLufs);
             const bool bandOnset   = ! applauseCandidateActive
-                                   && (spectralOnset || instrumentOnset);
+                                   && (spectralOnset || instrumentOnset || singingOnset);
             // Adaptive transition ballistics (v0.9.1, experimental): on the
             // RISING edge of a band onset, arm a ~1 s window during which the
             // gain smoother runs ~2× faster (see updateGainRide). The premise
@@ -1796,8 +1903,9 @@ private:
             // Piano/pad after sermon can flicker scoreEnv above engage
             // (low-register hammers) without being voice. Only a
             // harmGate-open re-engage — real speech — resets the hold.
-            if (scoreEnv >= sectionEngageScore && ! bandOnset
-                && harmGate >= kDialogRideVoiceActive)
+            const bool reengageOk = (harmGate >= kDialogRideVoiceActive)
+                                 && (! extNeuralValid || nnSpeechSlowEnv >= 0.45f);
+            if (scoreEnv >= sectionEngageScore && ! bandOnset && reengageOk)
                 sectionDecaySamps = 0;
             else
             {
@@ -1946,10 +2054,12 @@ private:
         const float instCenter = (MbpInst * MbpInst)
             / std::max (MbpInst * MbpInst + SbpInst * SbpInst, 1.0e-12f);
         const float hiFracInst = hiMsInst / instDen;
-        const float instApplause =
+        float instApplause =
             std::clamp ((0.70f - instSpeechFrac) / 0.20f, 0.0f, 1.0f)
           * std::clamp ((hiFracInst - 0.22f) / 0.12f, 0.0f, 1.0f)
           * std::clamp ((extFlatness - 0.20f) / 0.30f, 0.0f, 1.0f);
+        if (extNeuralValid && extPApplause > 0.45f && extPSpeech < 0.25f && extFlatness > 0.20f)
+            instApplause = std::max (instApplause, extPApplause * (1.0f - extPSpeech));
         const bool freezeAgcLoudness = applauseCandidateActive && dialogSectionActive;
         // Same four predicates as the later process() copy. This site
         // still has last sample's applause flag — score state has not
@@ -2169,6 +2279,7 @@ private:
     float biasAttCoef{0};
     float biasAttCoefInSection{0};
     float biasRelCoef{0};
+    float biasRelCoefFast{0};
 
     // Voice detector: parallel speech-band bandpasses.
     //   bp (200-4000 Hz): broadband classification (speechFrac, M/S).
@@ -2307,6 +2418,19 @@ private:
     // The combined gate is EMA-smoothed (harmGate) and multiplies rawScore.
     float extFlatness    {1.0f};
     float extContrast    {1.0f};
+    float extPSpeech     {0.0f};
+    float extPSinging    {0.0f};
+    float extPApplause   {0.0f};
+    bool  extNeuralValid {false};
+    float nnSpeechSlowAttCoef {0};
+    float nnSpeechSlowRelCoef {0};
+    float nnSingingCoef       {0};
+    float nnApplauseCoef      {0};
+    int   nnSingingDecayDelaySamps    {24000};
+    int   nnSpeechSlowDecayDelaySamps {105600};
+    float nnSpeechSlowEnv {0.0f};
+    float nnSingingEnv    {0.0f};
+    float nnApplauseEnv   {0.0f};
     float hfCrestRelCoef {0};
     float hfMeanCoef     {0};
     float harmGateCoef   {0};

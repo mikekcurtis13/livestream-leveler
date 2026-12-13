@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "dsp/AgcLoop.h"
+#include "dsp/NeuralVad.h"
 #include "dsp/SpectralFlatness.h"
 #include "dsp/TruePeakLimiter.h"
 #include "dsp/VariComp.h"
@@ -178,19 +179,52 @@ int main()
         [] (juce::AudioBuffer<float>&) {}));
 
     {
+        mkc::dsp::NeuralVad neuralVad;
+        neuralVad.prepare (kSampleRate, 2048);
+        const int numBins = 1025;
+        std::vector<float> power ((size_t) numBins, 1.0e-5f);
+        for (int b = 4; b < 400; ++b)
+            power[(size_t) b] = 0.05f / (float) (b + 1);
+
+        const int totalHops = kRepeats * (kSourceBlocks / 2);
+        double sink = 0.0;
+        const auto start = std::chrono::steady_clock::now();
+        for (int h = 0; h < totalHops; ++h)
+        {
+            const auto p = neuralVad.processFrame (
+                power.data(), numBins, 0.85f, 0.14f, 0.03f, true, (h == 0));
+            sink += p.speech + p.singing + p.applause;
+        }
+        const auto stop = std::chrono::steady_clock::now();
+        gSink += sink;
+        const double elapsedSec = std::chrono::duration<double> (stop - start).count();
+        const double usPerHop   = elapsedSec * 1.0e6 / (double) totalHops;
+        const double hopBudgetSec = 1024.0 / kSampleRate;
+        const double rtFactor     = ((double) totalHops * hopBudgetSec) / elapsedSec;
+        std::cout << "NeuralVad hop-only (21.33 ms hop): "
+                  << rtFactor << "x realtime, "
+                  << usPerHop << " us/hop\n";
+    }
+
+    {
         mkc::dsp::SpectralFlatness flatness;
         mkc::dsp::AgcLoop agc;
         flatness.prepare (kSampleRate);
         agc.prepare (kSampleRate, 2);
         agc.setParams (defaultAgcParams());
 
-        printResult (runBench ("AGC + flatness", cleanBlocks,
+        const auto agcVadRes = runBench ("AGC + flatness + NeuralVad", cleanBlocks,
             [&] (juce::AudioBuffer<float>& buffer)
             {
                 float* io[2] = { buffer.getWritePointer (0), buffer.getWritePointer (1) };
-                agc.setSpectralFlatness (flatness.process (io, buffer.getNumSamples()));
+                flatness.process (io, buffer.getNumSamples());
+                agc.setSpectralFlatness (flatness.getFlatness(), flatness.getContrast());
+                agc.setNeuralVoiceProbs (flatness.getNeuralProbs());
                 agc.process (io, buffer.getNumSamples());
-            }));
+            });
+        printResult (agcVadRes);
+        std::cout << "AGC + flatness + NeuralVad amortized: "
+                  << (agcVadRes.usPerBlock * 2.0) << " us per 1024-sample hop\n";
     }
 
     {
@@ -276,7 +310,9 @@ int main()
             [&] (juce::AudioBuffer<float>& buffer)
             {
                 float* io[2] = { buffer.getWritePointer (0), buffer.getWritePointer (1) };
-                agc.setSpectralFlatness (flatness.process (io, buffer.getNumSamples()));
+                flatness.process (io, buffer.getNumSamples());
+                agc.setSpectralFlatness (flatness.getFlatness(), flatness.getContrast());
+                agc.setNeuralVoiceProbs (flatness.getNeuralProbs());
                 agc.process (io, buffer.getNumSamples());
                 comp.process (io, buffer.getNumSamples());
                 sat.process (io, buffer.getNumSamples());

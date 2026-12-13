@@ -1836,9 +1836,23 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     // contrast of the same pre-gain input, so neither a sustained tonal
     // instrument (flute) nor an onset-rich one (fingerpicked guitar, piano)
     // reads as voice.
-    flatness.process (io, numSamples, nch);
-    leveler.setSpectralFlatness (flatness.getFlatness(), flatness.getContrast());
-    const float lvlGr = leveler.process (io, numSamples);
+    // Step SpectralFlatness and AgcLoop in hop-bounded spans so predictions
+    // from a hop completing mid-buffer only take effect on subsequent samples
+    // and multi-hop buffers never discard intermediate hops. Capture the
+    // current pre-hop predictions first, run flatness on the pre-gain audio,
+    // then run leveler in-place over the same span.
+    float lvlGr = 0.0f;
+    int agcOffset = 0;
+    while (agcOffset < numSamples)
+    {
+        const int span = std::min (numSamples - agcOffset, flatness.samplesUntilNextHop());
+        float* subIo[2] { io[0] + agcOffset, (nch > 1) ? (io[1] + agcOffset) : nullptr };
+        leveler.setSpectralFlatness (flatness.getFlatness(), flatness.getContrast());
+        leveler.setNeuralVoiceProbs (flatness.getNeuralProbs());
+        flatness.process (subIo, span, nch);
+        lvlGr = leveler.process (subIo, span);
+        agcOffset += span;
+    }
     levelerGrDb.store (lvlGr, std::memory_order_relaxed);
     dialogBiasDb.store (leveler.getLastBiasDb(), std::memory_order_relaxed);
     dialogBiasAsymptoteDb.store (leveler.getBiasAsymptoteDb(), std::memory_order_relaxed);
