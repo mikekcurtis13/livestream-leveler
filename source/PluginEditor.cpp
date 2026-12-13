@@ -1500,9 +1500,9 @@ void LivestreamLevelerEditor::MeterPanel::ensureChrome (float scale)
         f.setExtraKerningFactor (0.06f);
         g.setColour (col);
         g.setFont (f);
-        g.drawText (label,
-                    juce::Rectangle<int> (colX, kReadoutY, colW, kLabelLineH),
-                    juce::Justification::centred);
+        g.drawFittedText (label,
+                          juce::Rectangle<int> (colX, kReadoutY, colW, kLabelLineH),
+                          juce::Justification::centred, 1, 0.85f);
     };
 
     // LUFS heading, scale tick labels, dark bar well, and IN/OUT sub-labels.
@@ -1557,7 +1557,9 @@ void LivestreamLevelerEditor::MeterPanel::ensureChrome (float scale)
     g.fillRect (juce::Rectangle<float> ((float) kAgcBarX, (float) kBarTopY,
                                         (float) kThinBarW, (float) kBarH));
 
-    drawColLabel (kDBiasColX, kThinColW, "VOICE", kCol_brandSage);
+    // Borrow 6 px from each adjacent gap (AGC / LIM are 3-char labels) so
+    // "OFFSET" stays centered over the bar without ellipsizing at kThinColW=32.
+    drawColLabel (kDBiasColX - 6, kThinColW + 12, "OFFSET", kCol_brandSage);
     g.setColour (kCol_well);
     g.fillRoundedRectangle (juce::Rectangle<float> ((float) kDBiasBarX, (float) kBarTopY,
                                                     (float) kThinBarW, (float) kBarH), 2.0f);

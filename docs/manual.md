@@ -95,7 +95,7 @@ A voice at the same LUFS sounds louder than the band. This is how many LU the vo
 
 **Set it to 0 for voice-only streams** — podcasts, sermons on a voice-only bus, conference feeds with no music. With nothing to contrast against, there's nothing to bias.
 
-The dashed sage **VOICE** line on the LUFS meter is where that person is landing right now. The **VOICE** column shows how much of the knob is actually in play (0 on music, rising into voice). The knob's inner disc fills as it engages — full means the whole knob value is in play.
+The dashed sage **VOICE** line on the LUFS meter is where that person is landing right now. The **OFFSET** column shows how much of the knob is actually in play (0 on music, rising into voice). The knob's inner disc fills as it engages — full means the whole knob value is in play.
 
 ---
 
@@ -140,7 +140,7 @@ The two big numbers below the meters. **SHORT TERM** (sage, 3 s) is the operator
 ### Column meters
 
 - **AGC** — live leveler gain. Sage up = boosting, coral down = cutting.
-- **VOICE** — how much of Voice Offset is applied right now, 0–10 LU. Stays at 0 on music.
+- **OFFSET** — how much of Voice Offset is applied right now, 0–10 LU. Stays at 0 on music.
 - **LIM** — true-peak limiter gain reduction. Occasional flickers are normal; if it's constantly active, the AGC target is asking more than the ceiling allows — lower Target LUFS.
 - **PEAK** — output peak with hold. The dashed coral line is the true-peak brickwall. Click **CEILING** on the Gain Activity banner to pick −1.0 to −6.0 dBTP in 0.5 dB steps (default −1).
 
