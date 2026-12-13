@@ -20,7 +20,7 @@ Canonical backlog of genuinely open items (pruned 2026-12-13 after `feat/neural-
 
 ---
 
-## 4. Neural Voice Classifier — Optional Future Retraining
+## 3. Neural Voice Classifier — Optional Future Retraining
 
 Core Phase 2 + Phase 3 (`NeuralVad` `39,755`-param C++20 DS-TCN + `PhysicsHybrid` in `AgcLoop.h`, keeping `Floor −40` and all existing ballistics/gates intact) shipped on `297cd11` / `b5809a3`. Only revisit retraining if real-world listening surfaces regressions or new edge cases.
 
@@ -39,8 +39,9 @@ Core Phase 2 + Phase 3 (`NeuralVad` `39,755`-param C++20 DS-TCN + `PhysicsHybrid
 
 ---
 
-## 5. Ops / Post-Launch Infra
+## 4. Ops / Post-Launch Feedback & Triage
 
-- [ ] **Post-launch feedback → Cloud Agent eval loop:** route support form, support email (`michael@producedbymkc.com`), and batched/keyword-filtered YouTube comments (crash, activate, license, Windows, latency, DAW names — no PII in public threads) into GitHub Issues (`needs-eval` label) for evaluate-only triage with a human gate before any fix/PR.
+- [ ] **Add GitHub Issue Templates (`.github/ISSUE_TEMPLATE/`):** `bug_report.yml` (OS, format AU/VST3/Standalone, version, live host/DAW, repro + optional audio clip) and `feature_request.yml`, linked from README, manual, and YouTube release video description.
+- [ ] **Set up scheduled YouTube + support email → GitHub Issues triage automation (`/automation`):** daily Antigravity automation using the `youtube` MCP (`youtube_data`) + `gmail` plugin + `gh` CLI to scrape new comments on the release video(s), filter out praise/hype, cluster duplicate reports, and file anonymized (`no PII`) GitHub Issues labeled `source:youtube` / `needs-triage` (evaluate/triage only — human gate before any fix/PR).
 
 mkc
