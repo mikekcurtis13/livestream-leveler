@@ -1,7 +1,7 @@
 """Export folded Phase 2b NeuralVad weights & normalization stats to C++20 headers.
 
 Reads:
-  - model_ema.pt + norm_ema.json (and raw/manifest_v4.json for provenance)
+  - model_ema.pt + norm_ema.json (and raw/manifest_v5.json or manifest_v4.json for provenance)
 
 Generates:
   - source/dsp/NeuralVadWeights.h     (static constexpr float weights, 39,755 params)
@@ -58,8 +58,12 @@ def _format_2d_block_array(arrays: list[np.ndarray], cols: int = 8) -> str:
 
 def _load_manifest_summary(manifest_path: Path) -> str:
     if not manifest_path.exists():
+        v4_path = manifest_path.parent / "manifest_v4.json"
+        if v4_path.exists():
+            manifest_path = v4_path
+    if not manifest_path.exists():
         return (
-            "// Provenance: commercial_only=True (manifest_v4.json not found at export time)\n"
+            "// Provenance: commercial_only=True (manifest not found at export time)\n"
             "// Sources: LibriSpeech (CC-BY-4.0), FSD50K (verified CC0/CC-BY-3.0, NC/Sampling+ purged),\n"
             "//   VocalSet (CC-BY-4.0), GuitarSet (CC-BY-4.0), TinySOL (CC-BY-4.0), programmatic DSP synth."
         )
@@ -70,9 +74,9 @@ def _load_manifest_summary(manifest_path: Path) -> str:
     sources = m.get("sources", {})
     fsd_skipped = sources.get("fsd50k", {}).get("skipped_non_commercial", 7818)
     lines = [
-        f"// Commercial-safe training provenance: manifest_v{m.get('version', 4)}.json "
-        f"(commercial_only={m.get('commercial_only', True)}, {len(items)} clips: {n_train} train / {n_val} val)",
-        f"// Zero CC-BY-NC / CC-BY-SA / Sampling+ / copyrighted audio ({fsd_skipped} NC/Sampling+ FSD50K clips purged):",
+        f"// Training provenance: manifest_v{m.get('version', 5)}.json "
+        f"(commercial_only={m.get('commercial_only', True)}, {len(items)} items: {n_train} train / {n_val} val)",
+        f"// Zero CC-BY-NC / CC-BY-SA / Sampling+ / copyrighted public audio ({fsd_skipped} NC/Sampling+ FSD50K clips purged):",
         "//   - LibriSpeech (ltuncay/chime-librispeech): CC-BY-4.0, https://openslr.org/12/",
         "//   - FSD50K (ltuncay/chime-fsd50k): CC0-1.0 / CC-BY-3.0 (per-clip verified)",
         "//   - VocalSet (ltuncay/chime-vocalset): CC-BY-4.0, https://huggingface.co/datasets/ltuncay/chime-vocalset",
@@ -80,6 +84,16 @@ def _load_manifest_summary(manifest_path: Path) -> str:
         "//   - TinySOL (dronefreak/TinySOL): CC-BY-4.0, https://huggingface.co/datasets/dronefreak/TinySOL",
         "//   - Programmatic DSP synthesis (analysis/neural_vad/dataset.py)",
     ]
+    owned = sources.get("owned_stems", {})
+    if owned.get("present"):
+        lines.extend(
+            [
+                f"//   - Proprietary-Owned studio stems (train split ONLY; {owned.get('total_items', 0)} active/sync slices):",
+                "//       * Ghosts dry mic vocals: Kevin v3, Harmony Vox 2.1, Harmony Vox 2.2 (Proprietary-Owned)",
+                "//       * Storm Tamer wet vocals: LV Elle, LV Taylor (Proprietary-Owned, post-EQ/comp/reverb)",
+                "//       * Storm Tamer worship stems (17): SY Pads/Plucks, KY Nord/Verby/Delay Piano, EL Palm Mute/Swells/Spacey/Bridge/e1/e2, DR, BA, PR (Proprietary-Owned)",
+            ]
+        )
     return "\n".join(lines)
 
 
@@ -491,7 +505,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--ckpt", type=Path, default=CKPT_DIR / "model_ema.pt")
     ap.add_argument("--norm", type=Path, default=CKPT_DIR / "norm_ema.json")
-    ap.add_argument("--manifest", type=Path, default=DATA_ROOT / "raw" / "manifest_v4.json")
+    ap.add_argument("--manifest", type=Path, default=DATA_ROOT / "raw" / "manifest_v5.json")
     ap.add_argument("--out-weights", type=Path, default=DEFAULT_WEIGHTS_OUT)
     ap.add_argument("--out-fixture", type=Path, default=DEFAULT_FIXTURE_OUT)
     args = ap.parse_args()
