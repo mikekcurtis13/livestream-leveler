@@ -238,17 +238,21 @@ Motivated by Dec 12 commencement sax/brass quintet bar chatter AND validated by 
 - **3 multi-label sigmoids:** `[p_speech, p_singing, p_applause]` (never softmax — prayer-over-pads and presenter-over-walk-on must coexist with music).
 - Keep **all** Google Drive captures (`TMM Raw with Nats.wav`, `Mosaic Board Mix Raw.wav`, `Who Are We B.L.E.S.S Aug 15`, `LR_Main1_SCE`, `Nate Volvo Stream.wav`), Ceremony #1, and `analysis/adversarial/` strictly held-out for evaluation.
 
-### Phase 2 — Offline Shadow Prototype
-- [ ] Build training pipeline in `analysis/` (PyTorch 2.13) on public speech, singing, instrumental, and applause corpora + synthetic SNR mixes (reverb, EQ, compression, telephone bandpass, whisper, brass/sax/flute/piano/guitar/choir hard negatives).
-- [ ] A/B test feature normalization: fixed training stats (Sol) vs. silence-frozen ~3 s EMA (Carbon) on `±12 dB` trim-invariance tests.
-- [ ] Score **both** integration modes in offline shadow mode against the Phase 1 v1.0.26 baseline:
-  - **Hybrid veto mode (Grok):** scalar stays primary, sustained `p_speech` gates false latches.
-  - **Front-end replacement mode (Carbon/Sol):** replaces `spokenScore`, `sungVoiceScore`, `sungVoiceW`, and `applauseTarget`.
+### Phase 2 — Offline Shadow Prototype (Complete, Dec 12, 2026)
+- [x] Built commercial-safe training pipeline in `analysis/neural_vad/` (`LibriSpeech`, verified CC0/CC-BY `FSD50K`, `VocalSet`, `GuitarSet`, `TinySOL` sustained/vibrato, chorused pads & PA nat-noise synths; purged all NC/SA/GTZAN).
+- [x] Settled feature normalization A/B: `ema` (`max |Δp_sp| = 1e-6` across `±12 dB`) beat `fixed` (`0.68` drift).
+- [x] Verified `PhysicsHybrid` shadow mode in `analysis/neural_vad/PHASE2_SCORECARD.md`: `walkin_sax 38.0% → 0.2% / 1f`, `recess_sax 0.0%`, `B.L.E.S.S.` `song_vocal_in 93.2% → 0.0%`, `michaela_sung 71.0% → 0.0%`, `Mosaic` `piano_vocal 83.9% → 34.3%`, `TMM` flickers `21 → 10`, `CASE_01_GUITAR` & all adversarial instruments `0.0%`.
 
-### Phase 3 — C++20 Control Trial & Ship Gate
-- [ ] Port winning shadow model to header-only static C++20 (Python vs. C++ parity `< 1e-4`), benchmark worst-case hop CPU on Intel `x86_64` and Apple Silicon (`< 100 µs/hop`, zero audio-thread allocs), and pass `pluginval` level 10.
-- [ ] Add Tier 3 invariance tests (`±12 dB` trim, 3–30 s silence-freeze pause test, anti-strobe 2–6 Hz articulated horn test, 44.1/48/96/192 kHz parity, returning-speech `0.5 s` rearm).
-- [ ] **Ship gate:** only ship if it beats v1.0.26 on the everyday-gig suite (`Mosaic`, `TMM`, `B.L.E.S.S.`, `Springdale`) with zero regression on prayer/whisper/remote/rearming and cuts Ceremony #1 walk-in saxes to `< 5%` (`≤ 2` flickers).
+### Phase 3 — C++20 Control Trial & Ship Gate (In Progress on `feat/neural-vad-phase3`)
+- [ ] Export folded commercial-safe `model_ema.pt` weights (`39,755` float32 params, ~159 KB) to header-only static C++20 `source/dsp/NeuralVad.h` + `NeuralVadWeights.h` (zero heap allocs, inline on the 21.33 ms FFT hop, Python vs. C++ parity `< 1e-4`).
+- [ ] Integrate `PhysicsHybrid` into `AgcLoop.h` / `PluginProcessor.cpp` and close the 5 Phase 2b polish items:
+  1. Mosaic `sermon` acquisition speed (`14.4 s → ~4.5 s`).
+  2. `michaela_pads` post-prayer decay tail (`47.9% / 1.29 dB` — accelerate `biasRelCoef` when `p_singing` / non-speech rises).
+  3. `PROBE_WIDE_VOICE` center-floor guard (`95.6% → ≤ 63%`).
+  4. `sax_resume` post-short-pause bias release (`< 20 s` pauses holding residual bias).
+  5. Verify on `Springdale` (`LR_Main1_SCE`) & `Nate Volvo Stream.wav`.
+- [ ] Benchmark worst-case hop CPU in `StreamLevelerBench` (`< 100 µs/hop`, Intel `x86_64` & Apple Silicon headroom), add Tier 3 C++ invariance tests (`±12 dB` trim, 3–30 s silence-freeze, anti-strobe, 44.1/48/96/192 kHz parity, `0.5 s` rearm), and pass `pluginval` level 10.
+- [ ] **Ship gate:** only merge to `main` if it beats `v1.0.26` on the everyday-gig suite (`Mosaic`, `TMM`, `B.L.E.S.S.`, `Springdale`, `Volvo`) with zero regression on prayer/whisper/remote/rearming and cuts Ceremony #1 walk-in saxes to `< 5%` (`≤ 2` flickers).
 
 ## Suggested order
 
