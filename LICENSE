@@ -1,6 +1,13 @@
-MIT License
+MIT License (Original Source) / GNU AGPLv3 (Compiled Binaries with JUCE 8)
 
 Copyright (c) 2026 Michael Curtis
+
+The original source code authored in this repository is provided under the MIT
+License below. However, this project links against JUCE 8 (fetched via CMake
+FetchContent), which is licensed under the GNU Affero General Public License
+v3 (AGPLv3) for open-source use. Accordingly, compiled plugin and standalone
+binaries (AU, VST3, Standalone) distributed without a commercial JUCE license
+are governed by the GNU AGPLv3 (https://www.gnu.org/licenses/agpl-3.0.en.html).
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

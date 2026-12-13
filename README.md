@@ -1,6 +1,6 @@
 # Livestream Leveler
 
-Broadcast loudness leveling for live stream feeds — AU, VST3, and Standalone for macOS and Windows. Open-source (MIT) and unlocked out of the box.
+Broadcast loudness leveling for live stream feeds — AU, VST3, and Standalone for macOS and Windows. Open-source (MIT source / AGPLv3 binaries with JUCE 8) and unlocked out of the box.
 
 **Operator manual:** [`docs/manual.md`](docs/manual.md) · **Code wiki:** [`wiki/Home.md`](wiki/Home.md)
 
