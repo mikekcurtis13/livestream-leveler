@@ -1838,6 +1838,7 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     // reads as voice.
     flatness.process (io, numSamples, nch);
     leveler.setSpectralFlatness (flatness.getFlatness(), flatness.getContrast());
+    leveler.setNeuralVoiceProbs (flatness.getNeuralProbs());
     const float lvlGr = leveler.process (io, numSamples);
     levelerGrDb.store (lvlGr, std::memory_order_relaxed);
     dialogBiasDb.store (leveler.getLastBiasDb(), std::memory_order_relaxed);

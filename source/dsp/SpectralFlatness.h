@@ -1,6 +1,7 @@
 #pragma once
 
 #include "DspSafety.h"
+#include "NeuralVad.h"
 
 #include <juce_dsp/juce_dsp.h>
 
@@ -99,6 +100,11 @@ public:
         // always excluded.
         binLo = std::max (1,            (int) std::floor (500.0  * fftSize / sr));
         binHi = std::min (fftSize / 2,  (int) std::ceil  (4000.0 * fftSize / sr));
+
+        neuralVad.prepare (sr, fftSize);
+        const int powerBins = std::min (fftSize / 2 + 1,
+                                        std::max (binHi, neuralVad.getMaxMelBin()) + 1);
+        powerScratch.assign ((size_t) powerBins, 0.0f);
         // Per-hop EMAs. A hop is fftSize/2 samples (50% overlap).
         const double hopSec = (double) (fftSize / 2) / sr;
         emaCoef       = (float) std::exp (-hopSec / 1.5);
@@ -127,6 +133,7 @@ public:
         heldFrames  = 0;
         activeFrames = 0;
         primed   = false;
+        neuralVad.reset();
     }
 
     // Push a block of the detector input (pre-gain — the same samples
@@ -158,6 +165,7 @@ public:
 
     float getFlatness() const noexcept { return flatness; }
     float getContrast() const noexcept { return contrast; }
+    NeuralVad::Probs getNeuralProbs() const noexcept { return neuralVad.getLastProbs(); }
 
 private:
     void computeFrame() noexcept
@@ -184,8 +192,12 @@ private:
             runningPeak = std::max (1.0e-20f, runningPeak * peakDecayCoef);
             if (heldFrames <= reprimeFrames)
                 ++heldFrames;
+            neuralVad.processFrame (nullptr, 0, 0.5f, flatness, contrast, false, false);
             return;
         }
+        const double totalLR = sumL2 + sumR2;
+        const float centerRatio = (float) std::clamp (
+            sumMid2 / std::max (0.5 * totalLR, 1.0e-20), 0.0, 1.0);
         const bool midCollapsed = sumMid2 < 0.05 * std::max (sumL2, sumR2);
         const bool useL = sumL2 >= sumR2;
 
@@ -202,17 +214,25 @@ private:
         std::fill (scratch.begin() + fftSize, scratch.end(), 0.0f);
         fft.performRealOnlyForwardTransform (scratch.data());
 
-        // Geometric vs arithmetic mean of band power → flatness in (0, 1].
+        // Geometric vs arithmetic mean of band power → flatness in (0, 1], plus
+        // scaled power spectrum for the shared-FFT NeuralVad mel front-end.
+        const int numPowerBins = (int) powerScratch.size();
+        const double pScale    = (double) neuralVad.getPowerScale();
         double logSum = 0.0, linSum = 0.0;
         int    count  = 0;
-        for (int b = binLo; b <= binHi; ++b)
+        for (int b = 0; b < numPowerBins; ++b)
         {
-            const float  re = scratch[(size_t) (2 * b)];
-            const float  im = scratch[(size_t) (2 * b + 1)];
-            const double p  = (double) re * re + (double) im * im + 1.0e-20;
-            logSum += std::log (p);
-            linSum += p;
-            ++count;
+            const float  re   = scratch[(size_t) (2 * b)];
+            const float  im   = scratch[(size_t) (2 * b + 1)];
+            const double rawP = (double) re * re + (double) im * im;
+            powerScratch[(size_t) b] = (float) (rawP * pScale + 1.0e-20);
+            if (b >= binLo && b <= binHi)
+            {
+                const double p = rawP + 1.0e-20;
+                logSum += std::log (p);
+                linSum += p;
+                ++count;
+            }
         }
         if (count <= 0)
             return;
@@ -234,10 +254,13 @@ private:
             // ~2^31 hops. The only consumer is the strict > test below.
             if (heldFrames <= reprimeFrames)
                 ++heldFrames;
+            neuralVad.processFrame (powerScratch.data(), numPowerBins,
+                                    centerRatio, flatness, contrast, false, false);
             return;
         }
 
-        if (! primed || heldFrames > reprimeFrames)
+        const bool reprimeEdge = (! primed || heldFrames > reprimeFrames);
+        if (reprimeEdge)
         {
             // First content frame (or first after a long silence): judge it
             // on its own terms rather than blending out of the stale state.
@@ -280,6 +303,8 @@ private:
                          + (1.0f - contrastCoef) * std::abs (fastFlat - slowFlat);
         }
         heldFrames = 0;
+        neuralVad.processFrame (powerScratch.data(), numPowerBins,
+                                centerRatio, flatness, contrast, true, reprimeEdge);
     }
 
     // FFT size adapts to sample rate in prepare() to hold bin width ~constant
@@ -298,6 +323,8 @@ private:
     std::vector<float> fifoL   = std::vector<float> (2048,     0.0f);
     std::vector<float> fifoR   = std::vector<float> (2048,     0.0f);
     std::vector<float> scratch = std::vector<float> (2048 * 2, 0.0f);
+    std::vector<float> powerScratch = std::vector<float> (1025, 0.0f);
+    NeuralVad neuralVad;
     int   fifoPos  {0};
     int   hopCount {0};
     float emaCoef       {0.0f};
