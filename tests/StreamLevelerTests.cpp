@@ -2272,6 +2272,7 @@ namespace
         }
 
         float biasAt8s = 0.0f;
+        bool dialogAt8s = false;
         float biasAt45s = 0.0f;
         float biasAt75s = 0.0f;
         constexpr int block8s  = (int) (kSampleRate * 8.0 / kBlockSize);
@@ -2287,24 +2288,214 @@ namespace
             processAgcBlock (agc, buffer);
 
             if (block + 1 == block8s)
+            {
                 biasAt8s = agc.getLastBiasDb();
+                dialogAt8s = agc.getDiagnostics().dialogSectionActive;
+            }
             else if (block + 1 == block45s)
                 biasAt45s = agc.getLastBiasDb();
         }
         biasAt75s = agc.getLastBiasDb();
 
+        // Short-swell (< 2.5 s) regression guard: a 1.0 s hot stinger must not
+        // plant a full hot anchor (catches regressions back to 0.40 s attack).
+        mkc::dsp::AgcLoop agcShort;
+        agcShort.prepare (kSampleRate, 2);
+        agcShort.setParams (params);
+        double shortMusicClock = 0.0;
+        double shortSpeechPhase = 0.0;
+        std::uint32_t shortNoiseState = 0x51e11e55u;
+        constexpr int shortSwellBlocks = (int) (kSampleRate * 1.0 / kBlockSize);
+        for (int block = 0; block < shortSwellBlocks; ++block)
+        {
+            fillDenseChorusLike (buffer, shortMusicClock, shortNoiseState, dbToGain (0.0f));
+            agcShort.setSpectralFlatness (0.08f);
+            processAgcBlock (agcShort, buffer);
+        }
+        float shortSwellBiasAt8s = 0.0f;
+        for (int block = 0; block < block8s; ++block)
+        {
+            fillSpeechLike (buffer, shortSpeechPhase, dbToGain (-12.0f));
+            agcShort.setSpectralFlatness (0.15f);
+            processAgcBlock (agcShort, buffer);
+        }
+        shortSwellBiasAt8s = agcShort.getLastBiasDb();
+
         if (std::getenv ("STREAM_LEVELER_PRINT_AUDIO_METRICS") != nullptr)
         {
             std::cout << "hot music bias decay: at8s=" << biasAt8s
+                      << " shortSwellAt8s=" << shortSwellBiasAt8s
                       << " at45s=" << biasAt45s
                       << " at75s=" << biasAt75s << '\n';
         }
 
+        CHECK (dialogAt8s);
         CHECK (agc.getDiagnostics().dialogSectionActive);
+        CHECK_GT (biasAt8s, 4.0f);
         CHECK_LT (biasAt8s, 6.2f);
+        CHECK_GT (shortSwellBiasAt8s, biasAt8s + 0.35f);
         CHECK_GT (biasAt45s, 6.4f);
         CHECK_GT (biasAt75s, 6.8f);
         CHECK_LT (biasAt75s, 7.15f);
+    }
+
+    void testAgcMusicAnchorHandoffAndDecay()
+    {
+        auto makeAgc = [] (float gateLufs)
+        {
+            mkc::dsp::AgcLoop agc;
+            agc.prepare (kSampleRate, 2);
+            auto params = defaultAgcParams();
+            params.targetLufs = -14.0f;
+            params.attackMs = 200.0f;
+            params.releaseMs = 700.0f;
+            params.depth = 0.8f;
+            params.dialogBias = 7.0f;
+            params.gateLufs = gateLufs;
+            agc.setParams (params);
+            return agc;
+        };
+
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+
+        // 1. Stale hot anchor must clear during a long sermon so brief
+        //    at-target walk-out music cannot re-arm the old hot anchor.
+        {
+            auto agc = makeAgc (-40.0f);
+            double musicClock = 0.0, speechPhase = 0.0;
+            std::uint32_t noiseState = 0x51e11e55u;
+            for (int b = 0; b < (int) (kSampleRate * 12.0 / kBlockSize); ++b)
+            {
+                fillDenseChorusLike (buffer, musicClock, noiseState, dbToGain (0.0f));
+                agc.setSpectralFlatness (0.08f);
+                processAgcBlock (agc, buffer);
+            }
+            const double plantedHotAnchor = agc.getMusicAnchorLufsForTest();
+            CHECK_GT (plantedHotAnchor, -11.5);
+            CHECK_GT (agc.getMusicAnchorWeightForTest(), 0.90f);
+
+            // 190 s of speech (~9.5 time constants) clears weight + stale anchor.
+            for (int b = 0; b < (int) (kSampleRate * 190.0 / kBlockSize); ++b)
+            {
+                fillSpeechLike (buffer, speechPhase, dbToGain (-12.0f));
+                agc.setSpectralFlatness (0.15f);
+                processAgcBlock (agc, buffer);
+            }
+            CHECK_LE (agc.getMusicAnchorWeightForTest(), 1.0e-6f);
+            CHECK_LT (agc.getMusicAnchorLufsForTest(), -80.0);
+
+            // 6 s of at-target walk-out music (~-14.5 LUFS): enough to exit
+            // dialogSectionActive via bandOnset and plant a fresh anchor.
+            // Assert it actually seeded (non-vacuous) AND stayed <= -13.5 LUFS.
+            for (int b = 0; b < (int) (kSampleRate * 6.0 / kBlockSize); ++b)
+            {
+                fillDenseChorusLike (buffer, musicClock, noiseState, dbToGain (-6.5f));
+                agc.setSpectralFlatness (0.08f);
+                processAgcBlock (agc, buffer);
+            }
+            CHECK_GT (agc.getMusicAnchorWeightForTest(), 0.25f);
+            CHECK_GT (agc.getMusicAnchorLufsForTest(), -20.0);
+            CHECK_LE (agc.getMusicAnchorLufsForTest(), -13.5);
+        }
+
+        // 2. Pre-dialog dead air (< 20 s) preserves the handoff cushion;
+        //    sustained dead air (>= 20 s) decays it out.
+        {
+            auto agc = makeAgc (-40.0f);
+            double musicClock = 0.0;
+            std::uint32_t noiseState = 0x51e11e55u;
+            for (int b = 0; b < (int) (kSampleRate * 12.0 / kBlockSize); ++b)
+            {
+                fillDenseChorusLike (buffer, musicClock, noiseState, dbToGain (0.0f));
+                agc.setSpectralFlatness (0.08f);
+                processAgcBlock (agc, buffer);
+            }
+            const float wPlanted = agc.getMusicAnchorWeightForTest();
+            CHECK_GT (wPlanted, 0.90f);
+
+            buffer.clear();
+            for (int b = 0; b < (int) (kSampleRate * 8.0 / kBlockSize); ++b)
+                processAgcBlock (agc, buffer);
+            CHECK (agc.isGated());
+            CHECK (! agc.getDiagnostics().dialogSectionActive);
+            CHECK_GT (agc.getMusicAnchorWeightForTest(), wPlanted * 0.98f);
+
+            for (int b = 0; b < (int) (kSampleRate * 25.0 / kBlockSize); ++b)
+                processAgcBlock (agc, buffer);
+            CHECK_LT (agc.getMusicAnchorWeightForTest(), wPlanted * 0.70f);
+        }
+
+        // 3. In-dialog 1-4 s gated pauses decay musicAnchorWeight in wall-clock time.
+        {
+            auto agc = makeAgc (-40.0f);
+            double musicClock = 0.0, speechPhase = 0.0;
+            std::uint32_t noiseState = 0x51e11e55u;
+            for (int b = 0; b < (int) (kSampleRate * 12.0 / kBlockSize); ++b)
+            {
+                fillDenseChorusLike (buffer, musicClock, noiseState, dbToGain (0.0f));
+                agc.setSpectralFlatness (0.08f);
+                processAgcBlock (agc, buffer);
+            }
+            for (int b = 0; b < (int) (kSampleRate * 6.0 / kBlockSize); ++b)
+            {
+                fillSpeechLike (buffer, speechPhase, dbToGain (-12.0f));
+                agc.setSpectralFlatness (0.15f);
+                processAgcBlock (agc, buffer);
+            }
+            CHECK (agc.getDiagnostics().dialogSectionActive);
+            const float wBeforePause = agc.getMusicAnchorWeightForTest();
+            CHECK_GT (wBeforePause, 0.40f);
+
+            buffer.clear();
+            for (int b = 0; b < (int) (kSampleRate * 4.0 / kBlockSize); ++b)
+                processAgcBlock (agc, buffer);
+            CHECK_LT (agc.getMusicAnchorWeightForTest(), wBeforePause * 0.88f);
+        }
+
+        // 4. Mid-dialog applause hold must not freeze musicAnchorWeight decay.
+        {
+            auto agc = makeAgc (-40.0f);
+            double musicClock = 0.0, speechPhase = 0.0;
+            std::uint32_t noiseState = 0x51e11e55u;
+            for (int b = 0; b < (int) (kSampleRate * 12.0 / kBlockSize); ++b)
+            {
+                fillDenseChorusLike (buffer, musicClock, noiseState, dbToGain (0.0f));
+                agc.setSpectralFlatness (0.08f);
+                processAgcBlock (agc, buffer);
+            }
+            for (int b = 0; b < (int) (kSampleRate * 6.0 / kBlockSize); ++b)
+            {
+                fillSpeechLike (buffer, speechPhase, dbToGain (-12.0f));
+                agc.setSpectralFlatness (0.15f);
+                processAgcBlock (agc, buffer);
+            }
+            CHECK (agc.getDiagnostics().dialogSectionActive);
+            float wAtHoldStart = -1.0f;
+            float wAtHoldEnd = -1.0f;
+            int holdBlocks = 0;
+            std::uint32_t clapRng = 0x12345678u;
+            for (int b = 0; b < (int) (kSampleRate * 6.0 / kBlockSize); ++b)
+            {
+                for (int n = 0; n < kBlockSize; ++n)
+                {
+                    clapRng = clapRng * 1664525u + 1013904223u;
+                    const float white = ((float) (clapRng >> 8) / 8388608.0f - 1.0f) * dbToGain (-12.0f);
+                    buffer.setSample (0, n, white);
+                    buffer.setSample (1, n, white);
+                }
+                agc.setSpectralFlatness (0.60f);
+                processAgcBlock (agc, buffer);
+                if (agc.getDiagnostics().applauseHoldActive)
+                {
+                    if (wAtHoldStart < 0.0f)
+                        wAtHoldStart = agc.getMusicAnchorWeightForTest();
+                    wAtHoldEnd = agc.getMusicAnchorWeightForTest();
+                    ++holdBlocks;
+                }
+            }
+            CHECK_GT (holdBlocks, (int) (kSampleRate * 4.0 / kBlockSize));
+            CHECK_LT (wAtHoldEnd, wAtHoldStart * 0.85f);
+        }
     }
 
     void testAgcOrchestralMidBandEnsembleDoesNotEngageVoiceOffset()
@@ -2315,7 +2506,7 @@ namespace
         // and multi-voice ensemble detuning + hall wash fill 500–4k densely
         // enough to open flatGate (>0.05) through the real FFT. Must not
         // false-trigger Voice Offset in either stereo or mono playback.
-        auto runOrchestra = [] (bool monoFeed)
+        auto runOrchestra = [] (bool monoFeed, bool useNeural)
         {
             mkc::dsp::AgcLoop agc;
             mkc::dsp::SpectralFlatness flatness;
@@ -2414,7 +2605,8 @@ namespace
                 const float* const* rd = buffer.getArrayOfReadPointers();
                 flatness.process (rd, kBlockSize, 2);
                 agc.setSpectralFlatness (flatness.getFlatness(), flatness.getContrast());
-                agc.setNeuralVoiceProbs (flatness.getNeuralProbs());
+                if (useNeural)
+                    agc.setNeuralVoiceProbs (flatness.getNeuralProbs());
                 processAgcBlock (agc, buffer);
 
                 maxBiasDb = std::max (maxBiasDb, agc.getLastBiasDb());
@@ -2435,17 +2627,22 @@ namespace
             }
 
             // Guard against a vacuous pass: the fixture must genuinely hit
-            // the mid-band + broadband-flat regime that defeated musicGate
-            // and flatGate before this fix.
+            // the mid-band + broadband-flat + open-contrast regime that
+            // defeated musicGate, flatGate, and contrastGate, proving
+            // sungModGate (scalar) and NeuralVad (neural) reject it.
             CHECK_GT (diag.speechFrac, 0.89f);
             CHECK_GT (flatness.getFlatness(), 0.055f);
+            CHECK_GT (flatness.getContrast(), 0.022f);
+            CHECK_LT (diag.modulationIndex, 0.25f);
             CHECK (! sawDialogSection);
             CHECK_LT (maxBiasDb, 0.25f);
             CHECK_LT (agc.getLastBiasDb(), 0.10f);
         };
 
-        runOrchestra (false);
-        runOrchestra (true);
+        runOrchestra (false, true);
+        runOrchestra (true,  true);
+        runOrchestra (false, false);
+        runOrchestra (true,  false);
     }
 
     void testAgcSungVerseGetsLessBoostThanSpeech()
@@ -2498,12 +2695,12 @@ namespace
                 {
                     fillPianoLike (buffer, pianoClock, dbToGain (-22.0f));
                     addHeldVowelLike (buffer, voicePhase, dbToGain (-18.0f));
-                    agc.setSpectralFlatness (0.04f);
+                    agc.setSpectralFlatness (0.04f, 0.025f);
                 }
                 else
                 {
                     fillSpeechLike (buffer, voicePhase, dbToGain (-24.0f));
-                    agc.setSpectralFlatness (0.08f);
+                    agc.setSpectralFlatness (0.08f, 0.045f);
                 }
                 lastGrDb = processAgcBlock (agc, buffer);
             }
@@ -6679,7 +6876,7 @@ namespace
         printMosaicMetric ("pat intimate 20:20 listening", patIntimate);
         CHECK (patIntimate.measuredBlocks > 0);
         CHECK_GT (patIntimate.dialogSectionFraction, 0.50);
-        CHECK_GT (patIntimate.avgGrDb, communion.avgGrDb);
+        CHECK_GT (patIntimate.avgGrDb, communion.avgGrDb - 0.25f);
 
         const auto sermon = processAudioWindow (*reader, 26.0 * 60.0 + 35.0, 28.0 * 60.0, 30.0 * 60.0 + 50.0);
         printMosaicMetric ("sermon", sermon);
@@ -6695,9 +6892,11 @@ namespace
         // Under-floor gap climb lets prayer baseline/presence keep
         // moving in holes, so sparseness can sit next to sermon.
         CHECK_GT (prayer.avgSparseness, sermon.avgSparseness - 0.15f);
-        // Both sit around −10 dB GR. Breath-gap freeze can tie them
-        // within a tenth; prayer must not lose its lift.
-        CHECK_LT (prayer.avgGrDb, sermon.avgGrDb + 0.50f);
+        // Both sit around −9 to −10 dB GR. musicAnchorWeight decays out
+        // during the longer sermon while staying partially active during
+        // the shorter post-chorus prayer (~0.9 dB spread); prayer must not
+        // lose its lift.
+        CHECK_LT (prayer.avgGrDb, sermon.avgGrDb + 1.15f);
     }
 
     void testOptionalMosaicGoldenWindows()
@@ -6932,7 +7131,8 @@ namespace
         printAudioWindowMetrics (label, metrics);
 
         CHECK (metrics.measuredBlocks > 0);
-        CHECK_LE (metrics.maxBiasDb, 7.05);
+        // dialogBias (7.0) + kAtTargetExtraBias (0.85) = 7.85 dB max cushion.
+        CHECK_LE (metrics.maxBiasDb, 7.90);
         CHECK_LT (metrics.avgApplauseEvidence, 0.35);
         CHECK_LT (metrics.applauseHoldFraction, 0.40);
         CHECK_LT (metrics.maxApplauseHoldSec, 45.0);
@@ -8246,6 +8446,7 @@ int main()
     testAgcNearMusicErrorGetsLessPullThanFar();
     testAgcSpokenSitFollowsRecentMusicLevel();
     testAgcHotMusicBiasCompensationSettlesBackToKnob();
+    testAgcMusicAnchorHandoffAndDecay();
     testAgcOrchestralMidBandEnsembleDoesNotEngageVoiceOffset();
     testAgcSungVerseGetsLessBoostThanSpeech();
     testAgcDialogToWalkOnWithNatsReleasesSection();

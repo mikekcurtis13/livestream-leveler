@@ -6,13 +6,6 @@ Canonical backlog of genuinely open items (pruned 2026-12-13 after `feat/neural-
 
 ## 1. AGC DSP & Ballistics Follow-ups (`source/dsp/AgcLoop.h`)
 
-Logged after `v1.0.25` (`f07667d`) live-stability testing and cross-model code review (`gpt-6-luna` + `grok-4.7`), with line numbers synced to `feat/neural-vad-phase3`.
-
-- [ ] **Prevent stale `musicAnchorLufs` re-arm after long dialog** (`AgcLoop.h:935-955`): `musicAnchorWeight` re-arms toward `1.0` on the 2.5 s attack while `musicAnchorLufs` never decays during dialog (only on the 90 s release inside the music-plant path), so a few seconds of walk-out music after a long sermon can re-trust a stale hot anchor.
-- [ ] **Fix pause / silence / applause asymmetry in `musicAnchorWeight`** (`AgcLoop.h:795-797, 949-955`):
-  - Dead air >= 5 s *before* dialog decays `musicAnchorWeight` without checking `dialogSectionActive`, eroding the handoff cushion before the first word.
-  - Gated pauses of 1–4 s freeze both decay paths (making the 20 s decay sounding-time rather than wall-clock).
-  - Long applause blocks Decay A for the entire ovation, pinning the cushion at full strength.
 - [ ] **Audit scalar-fallback `sungVoiceScore` gating** (`AgcLoop.h:1632-1638, 1719-1734`, applies only when `! extNeuralValid`, e.g. 352.8/384 kHz or standalone `AgcLoop` without `NeuralVad`):
   - AND-ing `contrastGate` onto `sungVoiceScore` can reject low-contrast held vowels (and squares `contrastGate` on the crest path via `harmGate`).
   - `sungModGate` (`0.25–0.31`) leaves sung lines in `[0.15, 0.25)` dark on both `spokenScore` and `sungVoiceScore`.
@@ -20,20 +13,9 @@ Logged after `v1.0.25` (`f07667d`) live-stability testing and cross-model code r
 
 ---
 
-## 2. Tests & Fixtures (`tests/StreamLevelerTests.cpp`)
+## 2. Open-Source / Donationware Transition
 
-- [ ] **Resolve Mosaic Board Mix `prayer.avgGrDb` assertion** (`StreamLevelerTests.cpp:6700`): `prayer.avgGrDb` vs. `sermon.avgGrDb` misses `< sermon + 0.50 dB` because `musicAnchorWeight` decays out during the long sermon while staying partially active during the shorter post-chorus prayer. Decide whether to adjust DSP balance or update the `+0.50 dB` bound.
-- [ ] **Resolve corporate `maxBiasDb <= 7.05` assertion** (`StreamLevelerTests.cpp:6935`): `TMM Raw with Nats.wav` (`7.67 dB`) and `Nate Volvo Stream.wav` (`7.68 dB`) exceed `7.05 dB` due to the `+0.85 dB` `kAtTargetExtraBias` cushion when `dialogBias = 7.0`. Confirm whether the bound should reflect the cushion or clamp at the knob.
-- [ ] **Tighten `testAgcHotMusicBiasCompensationSettlesBackToKnob`** (`StreamLevelerTests.cpp:2303-2307`): assert a lower bound on `biasAt8s` and `dialogSectionActive` at 8 s, and add a short-swell test (`< 2.5 s`) so a regression back to 0.40 s attack is caught.
-- [ ] **Add positive scalar-fallback sung-voice regression with measured contrast** (`StreamLevelerTests.cpp:2501, 2506`): `testAgcSungVerseGetsLessBoostThanSpeech` currently leaves `contrast` at default `1.0` and passes even if `sungVoiceScore == 0`.
-- [ ] **Pin individual gates in `testAgcOrchestralMidBandEnsembleDoesNotEngageVoiceOffset`** (`StreamLevelerTests.cpp:2440-2444`): assert `modulationIndex` and `contrast` (and cover scalar fallback as well as neural path) so removing `contrastGate` or `sungModGate` fails the test.
-- [ ] **Add `musicAnchorWeight` test coverage** for sustained gated quiet (`>= 5 s`) and applause hold.
-
----
-
-## 3. UI (`source/PluginEditor.cpp`)
-
-- [ ] **Rename Voice Offset meter label from `VOICE` to `OFFSET`** (`PluginEditor.cpp:1560`, and decide whether the LUFS target marker `"VOICE"` at `PluginEditor.cpp:1768` stays `"VOICE"` or also changes).
+- [ ] **Shelve paid licensing & trial gate for open-source donationware release:** bypass or disable the 14-day trial / activation overlay so the open-source release runs unlocked out of the box, with a clean donation link for the release video.
 
 ---
 

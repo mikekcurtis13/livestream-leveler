@@ -639,6 +639,7 @@ public:
     void advanceMusicAnchorRelLufsForTest (float lufs) noexcept { stepMusicAnchorRelLufs (lufs); }
     double getBaselineLufsPreciseForTest() const noexcept { return baselineLufs; }
     double getMusicAnchorLufsForTest() const noexcept { return musicAnchorLufs; }
+    float getMusicAnchorWeightForTest() const noexcept { return musicAnchorWeight; }
    #endif
 
     // Magnitude of the active Dialog Bias target offset, in dB (positive).
@@ -745,6 +746,10 @@ public:
                     updateGainRide (lufs, effTarget, inSectionGap,
                                     dialogScoreFrame.centerGate, voiceLikeRise);
             }
+            else if (! gated && spectrallyCollapsed && dialogSectionActive)
+            {
+                decayMusicAnchor();
+            }
 
             lastGrDb = applyCurrentGain (io, n);
         }
@@ -792,9 +797,11 @@ private:
                     if (nnSpeechSlowEnv < 1.0e-6f) nnSpeechSlowEnv = 0.0f;
                 }
             }
-            if (gatedRunSamples >= (int) (sr * 5.0) && musicAnchorWeight > 0.0f)
-                musicAnchorWeight = smoothTowardOM (
-                    musicAnchorWeight, musicAnchorDialogRelOneMinusCoef, 0.0f);
+            if ((dialogSectionActive || gatedRunSamples >= (int) (sr * 20.0))
+                && musicAnchorWeight > 0.0f)
+            {
+                decayMusicAnchor();
+            }
             if (gatedSamples < holdSamples) ++gatedSamples;
             else if (gateLufs > params.gateLufs + gateHystDb)
             {
@@ -898,6 +905,27 @@ private:
         musicAnchorLufs = smoothTowardOM (musicAnchorLufs, musicAnchorRelOneMinusCoef, (double) lufs);
     }
 
+    // Decay the music-anchor handoff cushion on its 20 s TC. Once the
+    // weight has faded below 0.15 (~38 s of dialog), also relax
+    // musicAnchorLufs back toward targetLufs (90 s TC) without distorting
+    // the active handoff curve; once weight drops below 1e-4, clear both so
+    // a brief walk-out stinger after a long sermon cannot re-arm a stale
+    // pre-sermon hot anchor.
+    void decayMusicAnchor() noexcept
+    {
+        if (musicAnchorWeight <= 0.0f)
+            return;
+        musicAnchorWeight = smoothTowardOM (
+            musicAnchorWeight, musicAnchorDialogRelOneMinusCoef, 0.0f);
+        if (musicAnchorWeight < 0.15f && musicAnchorLufs > -80.0)
+            stepMusicAnchorRelLufs (params.targetLufs);
+        if (musicAnchorWeight < 1.0e-4f)
+        {
+            musicAnchorWeight = 0.0f;
+            musicAnchorLufs = -120.0;
+        }
+    }
+
     float updateEffectiveTarget (float lufs, bool inSectionGap) noexcept
     {
         // HF-presence index update. Hold through section gaps so
@@ -946,12 +974,10 @@ private:
                 stepMusicAnchorRelLufs (lufs);
             musicAnchorWeight = smoothToward (musicAnchorWeight, musicAnchorAttCoef, 1.0f);
         }
-        else if (! applauseCandidateActive
-                 && (dialogSectionActive || scoreEnv >= kBiasUnsureScore)
+        else if ((dialogSectionActive || scoreEnv >= kBiasUnsureScore)
                  && musicAnchorWeight > 0.0f)
         {
-            musicAnchorWeight = smoothTowardOM (
-                musicAnchorWeight, musicAnchorDialogRelOneMinusCoef, 0.0f);
+            decayMusicAnchor();
         }
 
         // Sparseness signal: how far below recent baseline the
