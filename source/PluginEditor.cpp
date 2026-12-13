@@ -2674,6 +2674,12 @@ juce::Rectangle<int> LivestreamLevelerEditor::licensedTagBounds()
 
 bool LivestreamLevelerEditor::isPaidLicenseActive() const
 {
+   #ifndef STREAM_LEVELER_ENABLE_LICENSING
+    #define STREAM_LEVELER_ENABLE_LICENSING 1
+   #endif
+   #if ! STREAM_LEVELER_ENABLE_LICENSING
+    return false;
+   #else
     if (! proc.isLicensed())
         return false;
     // Seat counts are populated for MKCL- activations (and restored from
@@ -2689,6 +2695,7 @@ bool LivestreamLevelerEditor::isPaidLicenseActive() const
         paidKeyPrefixResolved = true;
     }
     return paidKeyPrefixCached;
+   #endif
 }
 
 void LivestreamLevelerEditor::confirmAndDeactivate()

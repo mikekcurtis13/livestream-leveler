@@ -15,7 +15,8 @@ Canonical backlog of genuinely open items (pruned 2026-12-13 after `feat/neural-
 
 ## 2. Open-Source / Donationware Transition
 
-- [ ] **Shelve paid licensing & trial gate for open-source donationware release:** bypass or disable the 14-day trial / activation overlay so the open-source release runs unlocked out of the box, with a clean donation link for the release video.
+- [x] **Shelve paid licensing & trial gate for open-source donationware release:** gated behind `STREAM_LEVELER_ENABLE_LICENSING` (default `OFF`) so the plugin runs unlocked out of the box with no trial prompt, activation overlay, or machine-ID reads.
+- [ ] **Add donation link / release video assets** when preparing the public open-source launch.
 
 ---
 

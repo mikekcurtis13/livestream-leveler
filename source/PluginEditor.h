@@ -405,8 +405,8 @@ private:
 
     // Lazy cache for the MKCL- key-prefix fallback in isPaidLicenseActive
     // (when seatCount < 0). Avoids loadFileAsString on every mouseMove.
-    mutable bool paidKeyPrefixResolved { false };
-    mutable bool paidKeyPrefixCached   { false };
+    [[maybe_unused]] mutable bool paidKeyPrefixResolved { false };
+    [[maybe_unused]] mutable bool paidKeyPrefixCached   { false };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LivestreamLevelerEditor)
 };

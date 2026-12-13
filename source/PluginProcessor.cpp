@@ -379,6 +379,12 @@ LivestreamLevelerProcessor::LivestreamLevelerProcessor()
     createInternalParams();
     cacheAudioParamPointers();
     refreshBetaExpiration();
+
+   #ifndef STREAM_LEVELER_ENABLE_LICENSING
+    #define STREAM_LEVELER_ENABLE_LICENSING 1
+   #endif
+
+   #if STREAM_LEVELER_ENABLE_LICENSING
     loadTrialState();
 
     cachedMachineId = mkc::activation::getMachineId();
@@ -435,6 +441,11 @@ LivestreamLevelerProcessor::LivestreamLevelerProcessor()
             licensed.store (true, std::memory_order_relaxed);
         }
     }
+   #else
+    // Open-source / donationware build: unlocked out of the box, no trial
+    // disk writes, no machine-ID reads, and no activation overlay.
+    licensed.store (true, std::memory_order_relaxed);
+   #endif
 
    #if STREAM_LEVELER_PROCESSOR_TEST
     // DSP unit tests expect the wet path. Trial/license scenarios call

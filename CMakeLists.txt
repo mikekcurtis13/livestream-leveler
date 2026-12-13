@@ -110,6 +110,19 @@ if(NOT DEFINED STREAM_LEVELER_COPY_AFTER_BUILD)
     set(STREAM_LEVELER_COPY_AFTER_BUILD TRUE)
 endif()
 
+# Open-source / donationware default: trial and license activation gates are
+# shelved (OFF) so the plugin runs unlocked out of the box with no disk trial
+# writes, no machine-ID reads, and no activation overlay. Pass ON to re-enable.
+option(STREAM_LEVELER_ENABLE_LICENSING
+    "Enable the 14-day trial and license activation gate"
+    OFF)
+
+if(STREAM_LEVELER_ENABLE_LICENSING)
+    set(STREAM_LEVELER_ENABLE_LICENSING_VALUE 1)
+else()
+    set(STREAM_LEVELER_ENABLE_LICENSING_VALUE 0)
+endif()
+
 # Paid-config default. A time-gated beta must pass ON explicitly — past
 # the date in BetaConfig.h, ON compiles expired passthrough with no
 # Activate field. CI and package scripts also pass OFF.
@@ -179,6 +192,7 @@ target_compile_definitions(StreamLeveler PRIVATE
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0
+    STREAM_LEVELER_ENABLE_LICENSING=${STREAM_LEVELER_ENABLE_LICENSING_VALUE}
     STREAM_LEVELER_ENABLE_BETA_EXPIRY=${STREAM_LEVELER_ENABLE_BETA_EXPIRY_VALUE}
     STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS=${STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS_VALUE}
     _USE_MATH_DEFINES   # MSVC needs this for M_PI in <cmath>
@@ -326,6 +340,7 @@ target_include_directories(StreamLevelerTests PRIVATE source)
 target_compile_definitions(StreamLevelerTests PRIVATE
     JUCE_USE_CURL=0
     JUCE_WEB_BROWSER=0
+    STREAM_LEVELER_ENABLE_LICENSING=1
     STREAM_LEVELER_ENABLE_BETA_EXPIRY=${STREAM_LEVELER_ENABLE_BETA_EXPIRY_VALUE}
     STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS=${STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS_VALUE}
     STREAM_LEVELER_PROCESSOR_TEST=1
@@ -367,6 +382,7 @@ target_include_directories(StreamLevelerRender PRIVATE source)
 target_compile_definitions(StreamLevelerRender PRIVATE
     JUCE_USE_CURL=0
     JUCE_WEB_BROWSER=0
+    STREAM_LEVELER_ENABLE_LICENSING=1
     STREAM_LEVELER_ENABLE_BETA_EXPIRY=${STREAM_LEVELER_ENABLE_BETA_EXPIRY_VALUE}
     STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS=${STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS_VALUE}
     STREAM_LEVELER_PROCESSOR_TEST=1
@@ -406,6 +422,7 @@ target_include_directories(StreamLevelerBench PRIVATE source)
 target_compile_definitions(StreamLevelerBench PRIVATE
     JUCE_USE_CURL=0
     JUCE_WEB_BROWSER=0
+    STREAM_LEVELER_ENABLE_LICENSING=1
     STREAM_LEVELER_ENABLE_BETA_EXPIRY=${STREAM_LEVELER_ENABLE_BETA_EXPIRY_VALUE}
     STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS=${STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS_VALUE}
     STREAM_LEVELER_PROCESSOR_TEST=1
