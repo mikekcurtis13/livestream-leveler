@@ -1,10 +1,10 @@
 # Phase 2b Offline Shadow Prototype Scorecard
 
-Offline neural voice classifier evaluation for **Livestream Leveler** ([`analysis/neural_vad/`](file:///Users/michaelcurtis/Git/mkc/livestream-leveler/analysis/neural_vad/)), incorporating all fixes from the 4-model code review (GPT-5.6 Sol, Grok 4.7, NVIDIA Nemotron 3.5 Super, and Claude Haiku 5.5).
+Offline neural voice classifier evaluation for **Livestream Leveler** ([`analysis/neural_vad/`]()), incorporating all fixes from the 4-model code review (GPT-5.6 Sol, Grok 4.7, NVIDIA Nemotron 3.5 Super, and Claude Haiku 5.5).
 
 - **Untouched production code:** Zero edits to `source/` or `tests/`.
 - **Strict eval hygiene:** Held-out Google Drive captures, `ceremony1.webm`, and `analysis/adversarial/` assets were strictly excluded from training, validation, normalization fitting, and threshold tuning.
-- **Strict artifact hygiene:** All downloaded commercial-safe clips, synthesized `.npz` caches, and checkpoints live outside the git repository under `/Users/michaelcurtis/.gemini/antigravity/brain/81ec3e5e-8a73-49f3-997c-464152f7d578/scratch/neural_vad_data/`.
+- **Strict artifact hygiene:** All downloaded commercial-safe clips, synthesized `.npz` caches, and checkpoints live outside the git repository under `$NEURAL_VAD_DATA_DIR`.
 
 ---
 
@@ -12,14 +12,14 @@ Offline neural voice classifier evaluation for **Livestream Leveler** ([`analysi
 
 | Component | Phase 2b Specification | Source |
 | :--- | :--- | :--- |
-| **Front-end FFT alignment** | 48 kHz, 2048-pt DC-normalized Hann FFT (`FFT_SIZE / sum(raw)`, matching `juce::dsp::WindowingFunction::hann`), 1024-sample hop (`21.33 ms` / `46.875 Hz`), `±8.0` detector clamp (`DspSafety.h`), anti-phase mono fallback (`sumMid2 < 0.05 * max(sumL2, sumR2)` → louder channel), `-60 dB` peak-relative + `1e-15` silence gate, `141`-frame (`~3.01 s`) re-prime hold | [`features.py`](file:///Users/michaelcurtis/Git/mkc/livestream-leveler/analysis/neural_vad/features.py#L25-L240) |
-| **Acoustic features (`C_in = 35`)** | 32 HTK area-normalized log-mel bands (`80 Hz–8 kHz`) + M/S `center_ratio` in `[-1, +1]` + exact `SpectralFlatness.h` 500–4000 Hz `flatness` (`1.5 s` / `0.25 s` / `2.0 s` EMAs, `71`-frame fast convergence) + `contrast` (`1.0 s` EMA, `188`-frame / `4 s` warmup). Channels `[32..34]` masked to `0.0` during `!active` silence frames. | [`features.py`](file:///Users/michaelcurtis/Git/mkc/livestream-leveler/analysis/neural_vad/features.py#L36-L385) |
-| **Normalization (`ema` only)** | Silence-frozen `~3.0 s` broadband-energy EMA subtraction (`reprime` after `> 3.01 s` silence) + training-set per-band mean/std (`fixed` disqualified by `0.54–0.68` `±12 dB` trim drift in Phase 2a). | [`features.py`](file:///Users/michaelcurtis/Git/mkc/livestream-leveler/analysis/neural_vad/features.py#L308-L420) |
-| **Model (`NeuralVadTCN`)** | Strictly causal 1D DS-TCN (`C=48`, hidden `H=72`, `k=4`, 5 residual blocks with dilations `(1, 2, 4, 8, 16)`), left-only padding, explicit `forward(x_bct)` / `forward_bt(x_btc)` layouts, `1×1` head (`48 → 32 → 3`), 3 independent sigmoid outputs `[p_speech, p_singing, p_applause]` | [`model.py`](file:///Users/michaelcurtis/Git/mkc/livestream-leveler/analysis/neural_vad/model.py#L158-L224) |
-| **Parameters** | **`41,531`** raw float32 → **`39,755`** folded float32 via `fold_batchnorm()` (`NeuralVadTCNFolded`, `~159 KB`) | [`model.py`](file:///Users/michaelcurtis/Git/mkc/livestream-leveler/analysis/neural_vad/model.py#L226-L375) |
-| **Receptive field** | `94` frames = **`2.005 s`** | [`model.py`](file:///Users/michaelcurtis/Git/mkc/livestream-leveler/analysis/neural_vad/model.py#L202-L208) |
-| **Compute & single-hop speed** | **`38,832` MACs/hop** (`1.82 M MACs/s`). True sequential single-frame `StreamingNeuralVad.step()` latency in Python: **`23.8 µs/hop`** (compiled C++ / SIMD expected well under `10 µs/hop`, vs `< 100 µs/hop` budget). | [`model.py`](file:///Users/michaelcurtis/Git/mkc/livestream-leveler/analysis/neural_vad/model.py#L260-L458) |
-| **Verified parity assertions** | Future-perturbation `causal_max_diff = 0.0`; `fold_max_diff = 5.96e-08`; full 12 s (562-frame) cold-start parity from frame 0: `step_vs_batch_max_diff = 1.19e-07`, `chunk_vs_batch_max_diff = 5.96e-08`; feature `StreamingFeatureExtractor` (including `.reset()`) `stream_diff = 6.85e-07`; synthetic `±12 dB` unit trim `trim_diff = 1.07e-05`. | [`features.py`](file:///Users/michaelcurtis/Git/mkc/livestream-leveler/analysis/neural_vad/features.py#L517-L558), [`model.py`](file:///Users/michaelcurtis/Git/mkc/livestream-leveler/analysis/neural_vad/model.py#L387-L458) |
+| **Front-end FFT alignment** | 48 kHz, 2048-pt DC-normalized Hann FFT (`FFT_SIZE / sum(raw)`, matching `juce::dsp::WindowingFunction::hann`), 1024-sample hop (`21.33 ms` / `46.875 Hz`), `±8.0` detector clamp (`DspSafety.h`), anti-phase mono fallback (`sumMid2 < 0.05 * max(sumL2, sumR2)` → louder channel), `-60 dB` peak-relative + `1e-15` silence gate, `141`-frame (`~3.01 s`) re-prime hold | [`features.py`](features.py#L25-L240) |
+| **Acoustic features (`C_in = 35`)** | 32 HTK area-normalized log-mel bands (`80 Hz–8 kHz`) + M/S `center_ratio` in `[-1, +1]` + exact `SpectralFlatness.h` 500–4000 Hz `flatness` (`1.5 s` / `0.25 s` / `2.0 s` EMAs, `71`-frame fast convergence) + `contrast` (`1.0 s` EMA, `188`-frame / `4 s` warmup). Channels `[32..34]` masked to `0.0` during `!active` silence frames. | [`features.py`](features.py#L36-L385) |
+| **Normalization (`ema` only)** | Silence-frozen `~3.0 s` broadband-energy EMA subtraction (`reprime` after `> 3.01 s` silence) + training-set per-band mean/std (`fixed` disqualified by `0.54–0.68` `±12 dB` trim drift in Phase 2a). | [`features.py`](features.py#L308-L420) |
+| **Model (`NeuralVadTCN`)** | Strictly causal 1D DS-TCN (`C=48`, hidden `H=72`, `k=4`, 5 residual blocks with dilations `(1, 2, 4, 8, 16)`), left-only padding, explicit `forward(x_bct)` / `forward_bt(x_btc)` layouts, `1×1` head (`48 → 32 → 3`), 3 independent sigmoid outputs `[p_speech, p_singing, p_applause]` | [`model.py`](model.py#L158-L224) |
+| **Parameters** | **`41,531`** raw float32 → **`39,755`** folded float32 via `fold_batchnorm()` (`NeuralVadTCNFolded`, `~159 KB`) | [`model.py`](model.py#L226-L375) |
+| **Receptive field** | `94` frames = **`2.005 s`** | [`model.py`](model.py#L202-L208) |
+| **Compute & single-hop speed** | **`38,832` MACs/hop** (`1.82 M MACs/s`). True sequential single-frame `StreamingNeuralVad.step()` latency in Python: **`23.8 µs/hop`** (compiled C++ / SIMD expected well under `10 µs/hop`, vs `< 100 µs/hop` budget). | [`model.py`](model.py#L260-L458) |
+| **Verified parity assertions** | Future-perturbation `causal_max_diff = 0.0`; `fold_max_diff = 5.96e-08`; full 12 s (562-frame) cold-start parity from frame 0: `step_vs_batch_max_diff = 1.19e-07`, `chunk_vs_batch_max_diff = 5.96e-08`; feature `StreamingFeatureExtractor` (including `.reset()`) `stream_diff = 6.85e-07`; synthetic `±12 dB` unit trim `trim_diff = 1.07e-05`. | [`features.py`](features.py#L517-L558), [`model.py`](model.py#L387-L458) |
 
 ---
 
@@ -36,9 +36,9 @@ All NonCommercial (`CC-BY-NC`, `CC-BY-NC-SA`), Sampling+, and copyrighted datase
 | `ltuncay/chime-vocalset` | `CC-BY-4.0` | https://huggingface.co/datasets/ltuncay/chime-vocalset | Official singer-disjoint train/test (`singing`) | `150 / 50` |
 | `ltuncay/chime-guitarset` | `CC-BY-4.0` | https://huggingface.co/datasets/ltuncay/chime-guitarset | Performer-disjoint (`00–03` vs `04–05`, `_mic`/`_mix`, `inst_guitar`) | `96 / 48` |
 | `dronefreak/TinySOL` | `CC-BY-4.0` | https://huggingface.co/datasets/dronefreak/TinySOL | Fold-disjoint (`0–3` vs `4`); Alto Sax, Flute, French Horn, Trumpet, Violin, Violoncello sequenced into both articulated and `0.9–2.5 s` sustained/vibrato ensembles | `229 / 41` |
-| Programmatic DSP synth | — | [`dataset.py`](file:///Users/michaelcurtis/Git/mkc/livestream-leveler/analysis/neural_vad/dataset.py#L451-L888) | Chorused worship pads (`chorused_worship=True`), sustained legato vibrato sax/horn melody (`_synth_legato_sax_melody`), Hammond organ, inharmonic piano, band grooves, solo flute, plucked/wah guitar, consonant-articulated singing | Dynamically mixed into `2,200` train / `440` val 12 s scenes |
+| Programmatic DSP synth | — | [`dataset.py`](dataset.py#L451-L888) | Chorused worship pads (`chorused_worship=True`), sustained legato vibrato sax/horn melody (`_synth_legato_sax_melody`), Hammond organ, inharmonic piano, band grooves, solo flute, plucked/wah guitar, consonant-articulated singing | Dynamically mixed into `2,200` train / `440` val 12 s scenes |
 
-Training & mixture changes ([`dataset.py`](file:///Users/michaelcurtis/Git/mkc/livestream-leveler/analysis/neural_vad/dataset.py#L1043-L1283), [`train.py`](file:///Users/michaelcurtis/Git/mkc/livestream-leveler/analysis/neural_vad/train.py#L23-L250)):
+Training & mixture changes ([`dataset.py`](dataset.py#L1043-L1283), [`train.py`](train.py#L23-L250)):
 - Tightened speech-over-bed SNR from `[-20, +6] dB` to **`[-12, +6] dB`**, added sibilant lapel EQ boosts + `amb_nat_noise` under speech (applause negative), and added `speech -> >=3 s silence -> instrument` pause transitions (`_after_sp`).
 - Masked inactive/below-gate frames strictly to **`0.0` loss weight**; set `pos_weight = [1.0, 1.6, 1.25]`.
 - Exact tie-safe `_binary_auroc_ap` and hard-negative checkpoint selection `sel = macro_f1 - 0.35 * hard_neg_speech_fp - 0.15 * nat_applause_fp`.

@@ -6,8 +6,7 @@ then derive thresholds before any C++ work.
 
 ## Captures used
 
-Located in
-`/Users/michaelcurtis/Library/CloudStorage/GoogleDrive-michael@producedbymkc.com/My Drive/01 Projects/Stream Leveler/Mosaic Recordings/`:
+Located in `$STREAM_LEVELER_EVAL_DIR/Mosaic Recordings/`:
 
 - `Mosaic_Pre Leveler.wav` — 31:57 unprocessed source (PRE).
 - `Mosaic Service_VBIAS 7_Adherence 7_v0.3.0.wav` — v0.3.0 reference (POST).

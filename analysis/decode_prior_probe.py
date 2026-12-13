@@ -18,13 +18,10 @@ import numpy as np
 import soundfile as sf
 from scipy import signal as sp_signal
 
+import os
 ROOT = Path(__file__).resolve().parent
 ADV = ROOT / "adversarial" / "out"
-DRIVE = (
-    "/Users/michaelcurtis/Library/CloudStorage/"
-    "GoogleDrive-michael@producedbymkc.com/My Drive/01 Projects/"
-    "Livestream Leveler"
-)
+DRIVE = os.environ.get("STREAM_LEVELER_EVAL_DIR", "")
 MOSAIC = Path(DRIVE) / "Mosaic Recordings" / "Mosaic_Pre Leveler.wav"
 OUT = ROOT / "decode_prior" / "out"
 

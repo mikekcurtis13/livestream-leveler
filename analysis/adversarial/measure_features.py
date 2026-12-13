@@ -36,10 +36,9 @@ import numpy as np
 import soundfile as sf
 from scipy import signal
 
+import os
 ADV = Path(__file__).parent / "out"
-DRIVE = ("/Users/michaelcurtis/Library/CloudStorage/"
-         "GoogleDrive-michael@producedbymkc.com/My Drive/01 Projects/"
-         "Livestream Leveler")
+DRIVE = os.environ.get("STREAM_LEVELER_EVAL_DIR", "")
 MOSAIC = f"{DRIVE}/Mosaic Recordings/Mosaic_Pre Leveler.wav"
 
 # (label, path, t0, t1) — 10 s pre-roll is added automatically for EMA warmup

@@ -1,10 +1,8 @@
 # Livestream Leveler
 
-Broadcast loudness leveling for live stream feeds — AU, VST3, and Standalone for macOS and Windows.
+Broadcast loudness leveling for live stream feeds — AU, VST3, and Standalone for macOS and Windows. Open-source (MIT) and unlocked out of the box.
 
-**Product docs:** [`docs/manual.md`](docs/manual.md) · [`docs/index.html`](docs/index.html) (sales page)
-
-**Code wiki:** [`wiki/Home.md`](wiki/Home.md)
+**Operator manual:** [`docs/manual.md`](docs/manual.md) · **Code wiki:** [`wiki/Home.md`](wiki/Home.md)
 
 ## Build
 
@@ -15,7 +13,7 @@ cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel
 ```
 
-Beta expiry and legacy SLVL- keys default OFF (paid-config). Pass `ON` only for a time-gated beta. CI and package scripts also pass OFF explicitly.
+Licensing (`STREAM_LEVELER_ENABLE_LICENSING`), beta expiry (`STREAM_LEVELER_ENABLE_BETA_EXPIRY`), and legacy SLVL- keys all default `OFF` — the plugin builds and runs unlocked out of the box with no trial prompt, activation server, or internet requirement.
 
 Local install (macOS AU/VST3 into system folders):
 
@@ -48,10 +46,10 @@ Optional golden-audio regression tests accept WAV paths via CMake cache variable
 
 | Path | Purpose |
 |------|---------|
-| `source/` | Plugin processor, editor, OSC bridge, licensing |
-| `source/dsp/` | AGC, compressor, saturator, limiter, meters |
-| `tests/` | Smoke tests, offline render helper, DSP bench |
-| `docs/` | Manual, sales page, Kajabi embed |
+| `source/` | Plugin processor, editor, OSC bridge |
+| `source/dsp/` | AGC, C++20 `NeuralVad` voice classifier, compressor, saturator, limiter, meters |
+| `tests/` | Smoke tests, offline render helper, DSP bench, host parity harness |
+| `docs/` | Operator manual (Markdown + HTML) and UI copy |
 | `scripts/` | macOS packaging + local install |
 | `resources/` | Icons, fonts, installer assets |
 | `analysis/` | Offline measurement scripts (not shipped) |

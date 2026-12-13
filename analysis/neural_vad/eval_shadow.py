@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -24,19 +25,10 @@ from dataset import CKPT_DIR, DATA_ROOT
 from features import HOP_SIZE, NormStats, SAMPLE_RATE, StreamingFeatureExtractor
 from model import NeuralVadTCN, StreamingNeuralVad, fold_batchnorm
 
-FFMPEG = "/opt/homebrew/bin/ffmpeg"
-SHADOW_BIN = Path(
-    "/Users/michaelcurtis/.gemini/antigravity/brain/"
-    "81ec3e5e-8a73-49f3-997c-464152f7d578/scratch/shadow_harness/shadow_eval"
-)
-DRIVE_DIR = Path(
-    "/Users/michaelcurtis/Library/CloudStorage/"
-    "GoogleDrive-michael@producedbymkc.com/My Drive/01 Projects/Livestream Leveler"
-)
-CEREMONY1 = Path(
-    "/Users/michaelcurtis/.gemini/antigravity/brain/"
-    "81ec3e5e-8a73-49f3-997c-464152f7d578/scratch/ceremony1.webm"
-)
+FFMPEG = os.environ.get("FFMPEG_BIN", "ffmpeg")
+SHADOW_BIN = Path(os.environ.get("NEURAL_VAD_SHADOW_BIN", "shadow_eval"))
+DRIVE_DIR = Path(os.environ.get("STREAM_LEVELER_EVAL_DIR", ""))
+CEREMONY1 = Path(os.environ.get("NEURAL_VAD_CEREMONY1", ""))
 ADV_DIR = Path(__file__).resolve().parent.parent / "adversarial"
 EVAL_CACHE = DATA_ROOT / "eval_cache"
 

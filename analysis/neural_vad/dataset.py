@@ -1,8 +1,7 @@
 """Commercial-safe public + proprietary-owned corpus builder & multi-label mixer.
 
 Stores all downloaded raw audio, sliced owned stems, and generated train/val feature
-caches OUTSIDE the git repository under:
-  /Users/michaelcurtis/.gemini/antigravity/brain/81ec3e5e-8a73-49f3-997c-464152f7d578/scratch/neural_vad_data/
+caches OUTSIDE the git repository under $NEURAL_VAD_DATA_DIR (default: ./neural_vad_data).
 
 STRICT CORPUS & VALIDATION POLICY (Phase 3b, manifest_v5.json):
   1. Zero CC-BY-NC, Zero CC-BY-SA / ShareAlike, Zero Sampling+, Zero copyrighted public excerpts:
@@ -26,6 +25,7 @@ from __future__ import annotations
 import io
 import json
 import math
+import os
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -39,21 +39,14 @@ from scipy import signal
 
 from features import HOP_SIZE, SAMPLE_RATE, extract_raw_frames
 
-DATA_ROOT = Path(
-    "/Users/michaelcurtis/.gemini/antigravity/brain/"
-    "81ec3e5e-8a73-49f3-997c-464152f7d578/scratch/neural_vad_data"
-)
+DATA_ROOT = Path(os.environ.get("NEURAL_VAD_DATA_DIR", "neural_vad_data"))
 RAW_DIR = DATA_ROOT / "raw"
 OWNED_DIR = RAW_DIR / "owned_stems"
 MIX_DIR = DATA_ROOT / "mixtures"
 CKPT_DIR = DATA_ROOT / "checkpoints"
 
-GHOSTS_DIR = Path("/Users/michaelcurtis/Local Audio Projects/Good Endeavor_Local/Ghosts/Assets/Tuned, Not Timed")
-STORM_TAMER_DIR = Path(
-    "/Users/michaelcurtis/Library/CloudStorage/"
-    "GoogleDrive-michael@producedbymkc.com/My Drive/04 Archives/Project Archive/"
-    "Storm Tamer_GPC Studio/Deliverables/Storm Tamer_Stems"
-)
+GHOSTS_DIR = Path(os.environ.get("NEURAL_VAD_GHOSTS_DIR", ""))
+STORM_TAMER_DIR = Path(os.environ.get("NEURAL_VAD_STORM_TAMER_DIR", ""))
 
 GHOSTS_VOCAL_SPECS = [
     ("kevin_v3", "Kevin v3_Tune_Pre Time.wav", "owned_dry_lead"),

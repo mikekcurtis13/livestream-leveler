@@ -17,7 +17,7 @@ While you mix FOH, Livestream Leveler helps you wrangle:
 ---
 ## Contents
 
-- [Install & activate](#install--activate)
+- [Install](#install)
 - [Quick start](#quick-start)
 - [The three knobs](#the-three-knobs)
   - [Input Trim](#input-trim)
@@ -27,7 +27,7 @@ While you mix FOH, Livestream Leveler helps you wrangle:
 - [Reading the meters](#reading-the-meters)
 - [Learn](#learn)
 - [Bypass & Show Mode](#bypass--show-mode)
-- [Demo & activation](#demo--activation)
+- [Open source & licensing](#open-source--licensing)
 - [Standalone notes](#standalone-notes)
 - [OSC / Bitfocus Companion](#osc--bitfocus-companion)
 - [Specifications](#specifications)
@@ -36,13 +36,10 @@ While you mix FOH, Livestream Leveler helps you wrangle:
 
 ---
 
-## Install & activate
+## Install
 
 1. Run the installer from the `.dmg` (macOS) or the Windows setup `.exe`. The macOS installer puts AU/VST3 in the standard system locations and the Standalone app in `/Applications`; the Windows installer puts the app in Program Files and the VST3 in the common VST3 folder.
-2. Restart your DAW or rescan plugins. Livestream Leveler shows up under **Michael Curtis**.
-3. Have your license key handy — it's the `MKCL-…` code in your purchase email. Click the **ACTIVATE** pill in the plugin, paste the key, and hit Enter. Activation contacts the activation server once, then sticks per machine across every plugin instance and project. You need a brief internet connection for activation and deactivation; audio processing never does.
-
-> Don't have a key yet? Insert the plugin without one and you'll see a **Start 14-day trial** prompt. The clock starts only when you click it — full processing for 14 days after that. Until you start (or activate), audio passes through unprocessed so live feeds never go silent. See [Demo & activation](#demo--activation).
+2. Restart your DAW or rescan plugins. Livestream Leveler shows up under **Michael Curtis** and runs unlocked out of the box — no license key, account, or internet connection required.
 
 > **Standalone first launch:** the app starts with audio input muted to prevent accidental speaker feedback. Pick your input/output device from **Options → Audio/MIDI Settings**, then click **Unmute Input** when your routing is safe. See [Standalone notes](#standalone-notes).
 
@@ -146,7 +143,7 @@ The two big numbers below the meters. **SHORT TERM** (sage, 3 s) is the operator
 
 ### Gain Activity panel
 
-The right-hand panel shows the last 8 seconds of gain decomposed by stage: the leveling unit on top (AGC boost/cut, with the compressor's gain reduction banded under its cut curve), the limiter alone below. A light sage wash behind the AGC lane means Floor is holding — the ride is frozen, which is why quiet speech may not be coming up. It's the quick visual answer to "what has the chain been doing?" — and the banner above it carries the clickable ceiling menu and, in trial, the ACTIVATE pill.
+The right-hand panel shows the last 8 seconds of gain decomposed by stage: the leveling unit on top (AGC boost/cut, with the compressor's gain reduction banded under its cut curve), the limiter alone below. A light sage wash behind the AGC lane means Floor is holding — the ride is frozen, which is why quiet speech may not be coming up. It's the quick visual answer to "what has the chain been doing?" — and the banner above it carries the clickable ceiling menu.
 
 ---
 
@@ -180,15 +177,9 @@ Use it during a live show to prevent accidental bumps. Click again to release. S
 
 ---
 
-## Demo & activation
+## Open source & licensing
 
-**Trial mode.** First open shows a **Start your 14-day trial** overlay — the clock does not start until you click it. After you start, the plugin runs **fully featured for 14 days** with a `TRIAL · N DAYS LEFT` readout in the header. When the trial expires, audio passes through unprocessed until you activate; live feeds never go silent. Reinserting the plugin does not reset the clock (the stamp lives in `trial.state`). A corrupt stamp, or deleting `trial.state` while leaving `trial.started` behind, expires the trial rather than minting a new one. Wiping the whole StreamLeveler support folder is a new install. During the trial, the activation overlay only appears when you ask for it (click the **ACTIVATE** pill in the Gain Activity banner) or when the trial runs out.
-
-**Activating.** Your license key is the `MKCL-…` code in your purchase email. Paste it into the activation overlay and hit Enter. The plugin contacts the activation server once, receives a per-machine activation token, and stores both locally — after that, every instance and every project on that machine picks the license up automatically, with no further network access. **Internet is required for activation and deactivation only, never for audio processing.** There is no offline activation path — if the machine can't reach the internet at all, activate it somewhere with a connection first or email support.
-
-**Seats.** Your license covers a set number of machines; the seat status shows in the header tag after activation (e.g. *2 of 2*). To free a seat on a machine you still have, click the licensed header tag and confirm **Deactivate** — that releases the seat on the server and clears the license on that machine (brief internet required). If the machine is gone or you can't open the plugin, email [michael@producedbymkc.com](mailto:michael@producedbymkc.com).
-
-License files live at `~/Library/Application Support/StreamLeveler/` on macOS and `%APPDATA%\StreamLeveler\` on Windows.
+Livestream Leveler is open source (MIT) and runs **fully unlocked out of the box** — no license key, no 14-day trial, no account, and no internet connection required. If it saves you time on Sunday mornings or live broadcasts, optional donations and feedback are always welcome at [producedbymkc.com](https://producedbymkc.com).
 
 ---
 
@@ -237,8 +228,7 @@ Values are plain floats (int accepted inbound) in real units, not normalized.
 | Host-mappable parameters | Input Trim, Target LUFS, Floor, Voice Offset, Ceiling (−1 to −6 dBTP) |
 | Latency | A few milliseconds (limiter lookahead + oversampling), reported to the host and compensated automatically |
 | System requirements | macOS 10.15+ (Apple Silicon & Intel, universal) · Windows 10+ (x64) |
-| Activation | Per-machine license (`MKCL-` key); brief internet for activation and deactivation — never for audio |
-| Demo | Opt-in 14-day trial; passes audio through until you start, and again after expiry |
+| License | Open source (MIT), unlocked — no activation, trial, or internet required |
 
 ---
 
@@ -255,8 +245,6 @@ Values are plain floats (int accepted inbound) in real units, not normalized.
 **Standalone shows a red screen.** The pinned audio device disappeared. Reconnect it and the app resumes automatically, or pick a different device in Options → Audio/MIDI Settings.
 
 **Standalone is silent on first launch.** Input starts muted by design — click **Unmute Input** after confirming your routing.
-
-**Activation fails.** Check the key is the complete `MKCL-…` string from your purchase email and that the machine has an internet connection for activation (and for deactivation if you're releasing a seat). Still stuck? Email support.
 
 Found something weird, have a workflow question, or want to request a feature? Email [michael@producedbymkc.com](mailto:michael@producedbymkc.com). For bug reports, include:
 

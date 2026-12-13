@@ -1,7 +1,6 @@
 """Train causal DS-TCN voice classifier under silence-frozen EMA normalization (Phase 2b).
 
-Saves checkpoints and fitted training-set NormStats under:
-  /Users/michaelcurtis/.gemini/antigravity/brain/81ec3e5e-8a73-49f3-997c-464152f7d578/scratch/neural_vad_data/checkpoints/
+Saves checkpoints and fitted training-set NormStats under $NEURAL_VAD_DATA_DIR/checkpoints/.
 """
 
 from __future__ import annotations

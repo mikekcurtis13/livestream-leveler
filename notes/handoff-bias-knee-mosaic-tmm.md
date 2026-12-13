@@ -73,8 +73,8 @@ A first cloud pass used 0.55–0.85 and **failed** C++ walk-on/presenter tests (
 
 Google Drive (needed):
 
-- Mosaic: `/Users/michaelcurtis/Library/CloudStorage/GoogleDrive-michael@producedbymkc.com/My Drive/01 Projects/Livestream Leveler/Mosaic Recordings/Mosaic_Pre Leveler.wav`
-- TMM: `/Users/michaelcurtis/Library/CloudStorage/GoogleDrive-michael@producedbymkc.com/My Drive/01 Projects/Livestream Leveler/TMM Raw with Nats.wav`
+- Mosaic: `$STREAM_LEVELER_EVAL_DIR/Mosaic Recordings/Mosaic_Pre Leveler.wav`
+- TMM: `$STREAM_LEVELER_EVAL_DIR/TMM Raw with Nats.wav`
 
 Optional Aug 15 cuts (if `analysis/dialog_bias_bakeoff/out/` exists locally): `mosaic_aug15_a.wav` / `_b.wav` / `_c.wav`.
 
