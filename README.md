@@ -1,50 +1,70 @@
 # Livestream Leveler
 
-Keep your livestream audio clear and consistent no matter what's happening in the room.
+Livestream Leveler rides the level of a live mix as it moves between speech, music and applause. It combines automatic gain control, compression, saturation and true-peak limiting. At 48 kHz the plugin reports 168 samples of latency (3.5 ms).
 
-- AU, VST3, and Standalone for macOS and Windows.
+**Free and open source.** No account, activation key or trial. [Donations and feedback](https://producedbymkc.com) are welcome.
 
-- Low CPU automatic gain control and vari-mu style compression, 3.5ms latency, True Peak Limiting.
+| Platform | Download | Formats |
+|---|---|---|
+| macOS | [Installer (.pkg)](https://github.com/mikekcurtis13/livestream-leveler/releases/latest/download/LivestreamLeveler-macOS.pkg) | AU, VST3, Standalone |
+| Windows | [Installer (.exe)](https://github.com/mikekcurtis13/livestream-leveler/releases/latest/download/LivestreamLeveler-Windows-Setup.exe) | VST3, Standalone |
 
-- Open-source: the plugin and distributed binaries are licensed under [GNU AGPLv3](LICENSE) (as required when linking against JUCE 8 under AGPLv3); the standalone DSP code in [`source/dsp/`](source/dsp/LICENSE) is licensed under the **MIT License** (see [third-party notices](THIRD_PARTY_LICENSES.md)).
+[Releases and checksums](https://github.com/mikekcurtis13/livestream-leveler/releases) · [Operator manual](docs/manual.md) · [Code wiki](wiki/Home.md) · [Agent notes](AGENTS.md)
 
-**Download latest:** [macOS Installer (.pkg)](https://github.com/mikekcurtis13/livestream-leveler/releases/latest/download/LivestreamLeveler-macOS.pkg) · [Windows Installer (.exe)](https://github.com/mikekcurtis13/livestream-leveler/releases/latest/download/LivestreamLeveler-Windows-Setup.exe) · [All Releases & Checksums](https://github.com/mikekcurtis13/livestream-leveler/releases/latest)
-
-**Operator manual:** [`docs/manual.md`](docs/manual.md) · **Code wiki:** [`wiki/Home.md`](wiki/Home.md) · **Agent notes:** [`AGENTS.md`](AGENTS.md)
+**Before a gig**, start at 48 kHz and rehearse in your actual host with your usual interface and buffer size. Avoid 192 kHz with a 32-sample buffer for live use. [See the timing results and limitations below](#what-we-tested).
 
 ## Verify It With Your Own AI Agent
 
-Start with the [reproducible checks](#test) and compare your results with the [macOS](https://github.com/mikekcurtis13/livestream-leveler/actions/workflows/build-macos.yml) and [Windows](https://github.com/mikekcurtis13/livestream-leveler/actions/workflows/build-windows.yml) logs for the same commit.
+Clone the public repository, open the folder in your coding agent and paste the prompt below. You can also [run the checks yourself](#test).
 
-Clone this repository into your own AI coding tool (Claude Code, Codex, Gemini CLI, Cursor, OpenCode, or a local model) and have it audit the code and run the verification suite on your machine. You can find copyable audit prompts below.
+```sh
+git clone --branch v1.1.4 https://github.com/mikekcurtis13/livestream-leveler.git
+cd livestream-leveler
+git rev-parse HEAD
+```
 
-### Upfront Disclosure (What an Audit Will Notice)
+The command above checks out the **v1.1.4 release tag**. A detached HEAD is expected. Compare the printed commit with the [release page](https://github.com/mikekcurtis13/livestream-leveler/releases/tag/v1.1.4). To audit current development instead, omit `--branch v1.1.4`. This release includes [the expanded audit suite](https://github.com/mikekcurtis13/livestream-leveler/pull/44). Run `git diff v1.1.3..v1.1.4 -- source` to verify the only source change is a test-only accessor. The DSP and neural weights are unchanged.
 
-- **Dormant licensing code (`OFF` by default):** Legacy pre-open-source trial/activation headers remain in `source/` (and keygen CLIs in `source/tools/`) behind `STREAM_LEVELER_ENABLE_LICENSING=OFF` (default). In default builds, `PluginProcessor` unlocks immediately at startup, skips `getMachineId()` and trial disk writes, and compiles out the network activation workers (`#if STREAM_LEVELER_ENABLE_LICENSING`) — zero outbound HTTP requests and zero keyserver URLs in the binary.
-- **Localhost-only OSC (`127.0.0.1`):** `source/OscBridge.cpp` binds UDP `9000` and sends meter/status feedback to UDP `9001` strictly on loopback (`127.0.0.1`) for Bitfocus Companion. No LAN or external sockets are opened. Note: any local process on the same machine can send OSC commands to `127.0.0.1:9000` without authentication.
-- **Standalone Audio Settings patch:** At CMake configure time, [`scripts/patch_juce_standalone.py`](scripts/patch_juce_standalone.py) patches JUCE's fetched `juce_StandaloneFilterWindow.h` inside `build/_deps/` so **Options → Audio/MIDI Settings** opens `source/StandaloneAudioSettings.cpp` (a Mono-aware, input-first device panel). It does not touch DSP, networking, or AU/VST3 code.
-- **Pure C++20 Neural VAD:** `source/dsp/NeuralVad.h` runs causal inference on 39,755 compile-time `static constexpr float` weights (`source/dsp/NeuralVadWeights.h`) trained on permissive CC0/CC-BY datasets + synthetic audio via `analysis/neural_vad/`. No external ML runtime, no downloads, and no heap allocations.
-- **macOS Standalone permissions:** Standalone requests microphone access (starting with input muted to prevent feedback) and includes a legacy Bluetooth MIDI entitlement for hardened-runtime compatibility; AU/VST3 plugins have empty entitlements.
+### Copy this audit prompt
 
-### Copy-Paste Audit Prompts
-
-#### 1. Is it safe and private? (Network, Files, Permissions, Dormant Licensing)
-> Audit this repository under its default CMake build (`STREAM_LEVELER_ENABLE_LICENSING=OFF`, `STREAM_LEVELER_ENABLE_BETA_EXPIRY=OFF`). Check `CMakeLists.txt`, `scripts/patch_juce_standalone.py`, `source/PluginProcessor.cpp`, `source/PluginEditor.cpp`, `source/OscBridge.cpp`, `source/StandaloneDeviceLock.h`, and `.github/workflows/`.
-> Report with exact `file:line` citations:
-> 1. Whether any outbound internet request, machine-ID read, or licensing/trial code is reachable in the default build (and if built, confirm `strings` on the Release binary contains no `railway.app` keyserver URL).
-> 2. Every network socket opened, what interface/port it binds to, and what it accepts.
-> 3. Every file path read or written on disk, and every OS entitlement/permission requested.
-> 4. What `CMakeLists.txt` downloads or patches during configure.
-
-#### 2. Will it run stable in my DAW? (Real-Time Audio Thread & Crash Safety)
-> Audit `LivestreamLevelerProcessor::prepareToPlay`, `processBlock`, `processBlockBypassed`, `processInternal`, `tryApplyState`, and all headers in `source/dsp/`.
-> Check for heap allocations, locks/mutexes, blocking I/O, data races, denormal spikes, NaN/Inf handling, oversized buffer handling, and hostile state/preset restore risks.
-> Map each finding to existing test coverage in `tests/StreamLevelerTests.cpp` and `tests/StreamLevelerHostParity.cpp`, and flag any real risks or gaps for my OS and DAW.
-
-#### 3. Build and Verify on My Machine
-> Record the commit, CPU, OS, compiler and build configuration. Inspect `CMakeLists.txt` and `scripts/patch_juce_standalone.py`. Follow the README Test section in a fresh build directory with plugin copying disabled. Run the public suite, the hosted VST3 check and `StreamLevelerBench --live`. Keep system plugin folders untouched.
+> Independently review Livestream Leveler for use on my live audio rig. Record the commit, OS, CPU, compiler and build flags. Identify which findings apply to the released plugin and which apply only to tests or optional code.
 >
-> Report failures, skips and anything you couldn't verify. For each buffer size, compare detector-hop and between-hop timings with the callback budget. Repeat any outliers at idle. Distinguish offline timing excursions from audio dropouts observed in a host. Give a recommendation for my DAW and interface, with the strongest evidence against it and steps to reproduce any concerns.
+> 1. Before building, inspect CMakeLists.txt, the JUCE patch script and the release workflows. Trace network connections, file access, permissions, machine identification and licensing from the default plugin build.
+> 2. Follow the audio path from prepareToPlay and processBlock through bypass, state changes and the DSP. Look for allocations, blocking calls, races, non-finite samples, timing spikes and unexpected gain changes. Check what the tests actually assert.
+> 3. Follow the README Test section in a fresh build directory. Keep installed plugins untouched. Run verbose CTest, the hosted VST3 check and the live buffer benchmark. Compare detector-hop times with the buffer budget, including the worst cases. Repeat outliers with the machine idle.
+> 4. Report findings in order of severity with file and line references, reproduction steps and relevant test coverage. Separate observed failures from hypotheses. List skipped checks and anything you could not verify. Explain what still needs a live rehearsal in my DAW. If you cannot run a command, say so.
+
+### Check a downloaded installer
+
+Download the versioned installer and its platform’s `.sha256` file from the [same release](https://github.com/mikekcurtis13/livestream-leveler/releases/tag/v1.1.4). Run the command for your platform in the download folder and compare the full hash it prints with the line for that filename. If they differ, stop before installing.
+
+- macOS Terminal — `shasum -a 256 LivestreamLeveler-1.1.4.pkg`
+- Windows PowerShell — `Get-FileHash -Algorithm SHA256 LivestreamLeveler-1.1.4-windows-setup.exe`
+
+For a separate check of the build source, use GitHub CLI with `gh attestation verify <installer-path> --repo mikekcurtis13/livestream-leveler --source-ref refs/tags/v1.1.4`. Replace `<installer-path>` with the downloaded filename.
+
+### What we tested
+
+For the v1.1.4 builds and installer checks, see the [tagged workflows](https://github.com/mikekcurtis13/livestream-leveler/actions?query=branch%3Av1.1.4). The results below come from the pre-release verification suite. The [macOS audit run](https://github.com/mikekcurtis13/livestream-leveler/actions/runs/49410687482) and [Windows audit run](https://github.com/mikekcurtis13/livestream-leveler/actions/runs/49410687666) include the new **Exercise live buffer sizes and report callback timing** step.
+
+| Offline check | Result |
+|---|---|
+| 48 kHz, 32–512 samples, one instance | Windows recorded no callbacks over budget. macOS recorded two at 512 samples. |
+| 48 kHz, 64 samples, four instances in series | Both runners stayed within the buffer budget. |
+| 192 kHz, 32 samples | All 512 detector callbacks exceeded the 167 µs budget on Windows. macOS recorded five over-budget callbacks overall. |
+| Two hours of synthetic audio, 48 kHz/512 | [Local Apple M5 run](https://github.com/mikekcurtis13/livestream-leveler/pull/44) completed 675,000 callbacks without an overrun. Two outliers occurred in separate shorter runs at that setting. |
+
+**A passing build can still have timing outliers.** These offline measurements include OS scheduling delays. They cannot establish the dropout rate of a particular interface or DAW.
+
+**Detection limit.** In a recorded worship mix, a short spoken introduction over instruments was classified as singing before the song began. Voice Offset stayed at zero. A separate prayer over keys and a sermon both engaged Voice Offset. Check transitions like these with your own mixes.
+
+### Where to inspect the default build
+
+- [CMake configuration](CMakeLists.txt) and [JUCE patch](scripts/patch_juce_standalone.py). First configure fetches JUCE at a pinned commit and patches the fetched standalone settings header under `build/_deps/`.
+- [Processor](source/PluginProcessor.cpp). The default plugin bypasses trial and machine-ID reads and excludes activation workers. The test, render and benchmark executables compile licensing code with test hooks. Check the actual plugin target when auditing the distributed build.
+- [OSC bridge](source/OscBridge.cpp). Bitfocus Companion control listens on `127.0.0.1:9000` over UDP and sends feedback to `127.0.0.1:9001`. Other local processes can send commands without authentication. Close live sessions before running hosted tests.
+- [Neural detector](source/dsp/NeuralVad.h). Inference uses compiled weights and runs locally. Python training tools and external model downloads are unnecessary for inference.
+- [macOS permissions](CMakeLists.txt). The Standalone app requests microphone access. Check the entitlements and signing steps in the [macOS workflow](.github/workflows/build-macos.yml).
 
 ---
 
@@ -65,10 +85,10 @@ Input Trim → Loudness AGC → Vari-Mu Compressor → Harmonic Saturator → Tr
 
 ### Detector Circuit & Neural Classifier
 
-A standard broadband leveler treats a quiet speaker and a quiet acoustic song the same way — either dragging speech up until it's way louder than the band, or pumping on room tone and applause. Livestream Leveler solves this with a two-part **PhysicsHybrid** voice detector:
+The **PhysicsHybrid** detector combines acoustic measurements with a neural classifier to decide when to apply Voice Offset.
 
-- **Acoustic front-end (`source/dsp/SpectralFlatness.h` + `AgcLoop.h`):** Extracts spectral flatness, band energies, harmonicity, and modulation cues from the pre-AGC signal. Sustained tones (hums, feedback, flutes) and broadband applause are rejected or frozen rather than mistaken for speech.
-- **Pure-C++20 1D-TCN classifier (`source/dsp/NeuralVad.h`):** Runs a causal, depthwise-separable neural network (39,755 static float32 weights in `NeuralVadWeights.h`, zero allocations, no external ML runtime) on 35 streaming features per hop to separate **spoken voice** from **music and sung vocals** — even over ambient pads.
+- **Acoustic front-end (`source/dsp/SpectralFlatness.h` + `AgcLoop.h`):** Extracts spectral flatness, band energies, harmonicity, and modulation cues from the pre-AGC signal. These cues help suppress false speech detections on sustained tones and hold the gain during applause.
+- **Pure-C++20 1D-TCN classifier (`source/dsp/NeuralVad.h`):** Runs a causal, depthwise-separable neural network (39,755 static float32 weights in `NeuralVadWeights.h`, zero allocations, no external ML runtime) on 35 streaming features per hop to estimate the probabilities of speech, singing and applause.
 - **Voice Offset & Smooth Morphing:** When a spoken section latches, the AGC lowers its effective target by **Voice Offset** (default 7 LU) so a speaker sits at a natural perceived loudness relative to full-band music, and freezes the voice state across brief pauses between sentences. That same speech/music signal smoothly blends `VariComp` and `VariSaturator` between voice and music settings, with a fast 60 Hz low-frequency surge override so a sudden kick or bass entrance snaps immediately back to music behavior.
 
 For full DSP internals and tuning corners, see [`wiki/Signal-Chain.md`](wiki/Signal-Chain.md) and [`wiki/AGC.md`](wiki/AGC.md).
@@ -90,16 +110,18 @@ For full DSP internals and tuning corners, see [`wiki/Signal-Chain.md`](wiki/Sig
 
 ## Build
 
-Requires CMake 3.22+, a C++20 compiler, Python 3 (for `scripts/patch_juce_standalone.py`), and network access on first configure (JUCE `8.0.18-security` is fetched via `FetchContent`).
+Install Git, CMake 3.22 or newer, Python 3 and a C++20 toolchain. Use Xcode Command Line Tools on macOS or Visual Studio with **Desktop development with C++** on Windows. Linux source builds also need JUCE’s audio and GUI development libraries. First configure requires internet access to fetch JUCE `8.0.18-security`. Allow several minutes for the first build.
+
+For an audit, skip to [Test](#test). To build all formats locally, run
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release -DSTREAM_LEVELER_COPY_AFTER_BUILD=OFF
-cmake --build build --parallel
+cmake --build build --config Release --parallel 4
 ```
 
 Licensing (`STREAM_LEVELER_ENABLE_LICENSING`), beta expiry (`STREAM_LEVELER_ENABLE_BETA_EXPIRY`), and legacy `SLVL-` keys all default `OFF` — the plugin builds and runs unlocked out of the box with no trial prompt, activation server, or internet requirement.
 
-User-level local install on macOS (copies AU/VST3 into `~/Library/Audio/Plug-Ins/`):
+**Optional macOS install.** This copies the AU and VST3 into `~/Library/Audio/Plug-Ins/` and can replace installed versions. Skip this for an audit.
 
 ```bash
 cmake --build build --target StreamLeveler_InstallLocalMac
@@ -107,17 +129,31 @@ cmake --build build --target StreamLeveler_InstallLocalMac
 
 ## Test
 
-The public suite uses generated signals and a checked-in neural reference. No show recordings, Python ML environment or installed plugin are required. From a fresh clone on macOS or Linux, run
+The public suite uses generated signals and a checked-in neural reference. You can run it without installing the plugin, downloading show recordings or setting up Python ML tools. The hosted check needs a graphical desktop. Check the [build prerequisites](#build), then run the commands for your platform from the root of the fresh clone.
+
+### macOS or Linux
 
 ```bash
-cmake -B build -DCMAKE_BUILD_TYPE=Release -DSTREAM_LEVELER_COPY_AFTER_BUILD=OFF
-cmake --build build --config Release --parallel --target StreamLeveler_VST3 StreamLevelerTests StreamLevelerHostParity StreamLevelerBench
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSTREAM_LEVELER_COPY_AFTER_BUILD=OFF -DSTREAM_LEVELER_ENABLE_LICENSING=OFF -DSTREAM_LEVELER_ENABLE_BETA_EXPIRY=OFF -DSTREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS=OFF
+cmake --build build --config Release --parallel 4 --target StreamLeveler_VST3 StreamLevelerTests StreamLevelerHostParity StreamLevelerBench
 ctest --test-dir build -C Release --verbose
 build/StreamLevelerHostParity_artefacts/Release/StreamLevelerHostParity --vst3 "$PWD/build/StreamLeveler_artefacts/Release/VST3/Livestream Leveler.vst3"
 build/StreamLevelerBench_artefacts/Release/StreamLevelerBench --live
 ```
 
-On Windows, use the same CMake and CTest commands in PowerShell. Append `.exe` to the two program names. For a longer run, replace `--live` with `--soak`.
+### Windows x64 (PowerShell with the Visual Studio generator)
+
+```powershell
+cmake -S . -B build -A x64 -DCMAKE_BUILD_TYPE=Release -DSTREAM_LEVELER_COPY_AFTER_BUILD=OFF -DSTREAM_LEVELER_ENABLE_LICENSING=OFF -DSTREAM_LEVELER_ENABLE_BETA_EXPIRY=OFF -DSTREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS=OFF
+cmake --build build --config Release --parallel 4 --target StreamLeveler_VST3 StreamLevelerTests StreamLevelerHostParity StreamLevelerBench
+ctest --test-dir build -C Release --verbose
+.\build\StreamLevelerHostParity_artefacts\Release\StreamLevelerHostParity.exe --vst3 "$PWD\build\StreamLeveler_artefacts\Release\VST3\Livestream Leveler.vst3"
+.\build\StreamLevelerBench_artefacts\Release\StreamLevelerBench.exe --live
+```
+
+### Reading the results
+
+Stop and investigate any failed command. For the two-hour offline check, rerun the last command with `--soak` in place of `--live`.
 
 | Check | What to look for |
 |---|---|
@@ -137,6 +173,14 @@ Full macOS live-stability & hosted VST3/AU parity suite (`ctest` + `auval` + `pl
 ```
 
 Optional regression tests use private recordings with specific scene timings. Set the six WAV paths listed in `CMakeLists.txt` or export those names as environment variables. The separate six-section test uses the `STREAM_LEVELER_GOOGLE_STRESS_AUDIO` environment variable. Enable `STREAM_LEVELER_PRINT_AUDIO_METRICS=1` to see window measurements. Arbitrary recordings will not match these assertions. For your own recordings, use `StreamLevelerRender` with a new output path.
+
+## Reporting a problem
+
+[Open an issue](https://github.com/mikekcurtis13/livestream-leveler/issues) with the release or commit, OS, CPU, host, plugin format, sample rate, buffer size and steps to reproduce. Include the relevant log lines and what you heard. Remove private file paths and only share audio you have permission to publish.
+
+## License
+
+The plugin and distributed binaries are licensed under [GNU AGPLv3](LICENSE). The standalone DSP code in `source/dsp/` uses the [MIT License](source/dsp/LICENSE). See the [third-party notices](THIRD_PARTY_LICENSES.md).
 
 ## Layout
 
