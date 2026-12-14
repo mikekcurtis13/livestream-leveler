@@ -14,7 +14,7 @@ Keep your livestream audio clear and consistent no matter what's happening in th
 
 ## Verify It With Your Own AI Agent
 
-Livestream Leveler is open source so you or your agent can inspect the code and make sure it's rock solid on your machine.
+Start with the [reproducible checks](#test) and compare your results with the [macOS](https://github.com/mikekcurtis13/livestream-leveler/actions/workflows/build-macos.yml) and [Windows](https://github.com/mikekcurtis13/livestream-leveler/actions/workflows/build-windows.yml) logs for the same commit.
 
 Clone this repository into your own AI coding tool (Claude Code, Codex, Gemini CLI, Cursor, OpenCode, or a local model) and have it audit the code and run the verification suite on your machine. You can find copyable audit prompts below.
 
@@ -42,8 +42,9 @@ Clone this repository into your own AI coding tool (Claude Code, Codex, Gemini C
 > Map each finding to existing test coverage in `tests/StreamLevelerTests.cpp` and `tests/StreamLevelerHostParity.cpp`, and flag any real risks or gaps for my OS and DAW.
 
 #### 3. Build and Verify on My Machine
-> Inspect `CMakeLists.txt` and `scripts/patch_juce_standalone.py` first to confirm the build script is safe. Then configure with `-DSTREAM_LEVELER_COPY_AFTER_BUILD=OFF`, build `StreamLeveler_All`, `StreamLevelerTests`, and `StreamLevelerHostParity`, and run `ctest --test-dir build --output-on-failure`.
-> Run `StreamLevelerHostParity` directly against the built artifacts inside `build/StreamLeveler_artefacts/Release/` (so nothing in your system plugin folders is modified). Summarize what passed, what failed or was skipped, and whether you see any blockers to running this on a live machine.
+> Record the commit, CPU, OS, compiler and build configuration. Inspect `CMakeLists.txt` and `scripts/patch_juce_standalone.py`. Follow the README Test section in a fresh build directory with plugin copying disabled. Run the public suite, the hosted VST3 check and `StreamLevelerBench --live`. Keep system plugin folders untouched.
+>
+> Report failures, skips and anything you couldn't verify. For each buffer size, compare detector-hop and between-hop timings with the callback budget. Repeat any outliers at idle. Distinguish offline timing excursions from audio dropouts observed in a host. Give a recommendation for my DAW and interface, with the strongest evidence against it and steps to reproduce any concerns.
 
 ---
 
@@ -106,10 +107,28 @@ cmake --build build --target StreamLeveler_InstallLocalMac
 
 ## Test
 
+The public suite uses generated signals and a checked-in neural reference. No show recordings, Python ML environment or installed plugin are required. From a fresh clone on macOS or Linux, run
+
 ```bash
-cmake --build build --target StreamLevelerTests
-ctest --test-dir build --output-on-failure
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DSTREAM_LEVELER_COPY_AFTER_BUILD=OFF
+cmake --build build --config Release --parallel --target StreamLeveler_VST3 StreamLevelerTests StreamLevelerHostParity StreamLevelerBench
+ctest --test-dir build -C Release --verbose
+build/StreamLevelerHostParity_artefacts/Release/StreamLevelerHostParity --vst3 "$PWD/build/StreamLeveler_artefacts/Release/VST3/Livestream Leveler.vst3"
+build/StreamLevelerBench_artefacts/Release/StreamLevelerBench --live
 ```
+
+On Windows, use the same CMake and CTest commands in PowerShell. Append `.exe` to the two program names. For a longer run, replace `--live` with `--soak`.
+
+| Check | What to look for |
+|---|---|
+| CTest | Read the verbose log for individual assertions and optional recording skips. A configured recording that can't be opened fails the test. |
+| Hosted VST3 | The built plugin opens its editor, produces finite, non-silent stereo audio and recalls Target LUFS after a change. Adding a registered AU with `--au "AudioUnit:Effects/aufx,Slvl,MiCu"` on macOS also compares latency and samples. |
+| `--live` | 48 kHz at 32, 64, 128, 256 and 512 samples, four serial instances at 64, and 192 kHz at 32. Each group reports callback counts, percentiles, maximum time and callbacks exceeding the full buffer duration. |
+| `--soak` | Two hours of continuous synthetic program processed offline at 48 kHz/512, in one instance without resets. Both modes fail on non-finite output, samples above full scale, a channel silent for one second, or missing timing groups. |
+
+The benchmark measures wall time inside the processor, including OS preemption. At 192 kHz/32, only one callback in 128 completes a detector hop. Check the hop row even when the overall p99 looks good. For small groups, p99.99 can equal the maximum. Timing is diagnostic and does not determine the exit code. The host, drivers and other plugins share the same deadline.
+
+Before a gig, replay a representative program in your actual session with the editor open and closed. Monitor the host's dropout counter and record the output. Exercise bypass, snapshot recall and transitions between speech, music and applause. Compare against the same session without the plugin.
 
 Full macOS live-stability & hosted VST3/AU parity suite (`ctest` + `auval` + `pluginval` strictness 10 + hosted VST3/AU sample parity + Standalone launch — note: this script installs the built AU/VST3 bundles into `~/Library/Audio/Plug-Ins/` before validating):
 
@@ -117,7 +136,7 @@ Full macOS live-stability & hosted VST3/AU parity suite (`ctest` + `auval` + `pl
 ./scripts/test-live-hosts-mac.sh
 ```
 
-Optional golden-audio regression tests accept WAV paths via CMake cache variables (see `CMakeLists.txt`).
+Optional regression tests use private recordings with specific scene timings. Set the six WAV paths listed in `CMakeLists.txt` or export those names as environment variables. The separate six-section test uses the `STREAM_LEVELER_GOOGLE_STRESS_AUDIO` environment variable. Enable `STREAM_LEVELER_PRINT_AUDIO_METRICS=1` to see window measurements. Arbitrary recordings will not match these assertions. For your own recordings, use `StreamLevelerRender` with a new output path.
 
 ## Layout
 

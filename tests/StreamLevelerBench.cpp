@@ -13,6 +13,7 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -194,10 +195,115 @@ namespace
         params.dialogBias = 7.0f;
         return params;
     }
+    void reportCallbacks (const char* label, std::vector<double>& times, double budget)
+    {
+        if (times.empty())
+            return;
+        std::sort (times.begin(), times.end());
+        const auto percentile = [&] (double p)
+        {
+            return times[(size_t) std::ceil (p * (double) times.size()) - 1];
+        };
+        std::cout << "  " << label << " n=" << times.size()
+                  << " p99=" << percentile (0.99) << " p99.9=" << percentile (0.999)
+                  << " p99.99=" << percentile (0.9999) << " max=" << times.back()
+                  << " us overBudget=" << (times.end() - std::upper_bound (times.begin(), times.end(), budget))
+                  << '\n';
+    }
+
+    // Offline wall time includes preemption. Count deadline excursions, but
+    // only fail on invalid output or missing coverage, never on CPU speed.
+    bool runLiveCase (int rate, int size, int instances, int count)
+    {
+        std::vector<std::unique_ptr<LivestreamLevelerProcessor>> processors;
+        std::vector<juce::AudioBuffer<float>> buffers;
+        for (int i = 0; i < instances; ++i)
+        {
+            auto& proc = processors.emplace_back (std::make_unique<LivestreamLevelerProcessor>());
+            proc->setLicensedForTest (true);
+            proc->setRateAndBufferSizeDetails (rate, size);
+            proc->prepareToPlay (rate, size);
+            buffers.emplace_back (2, size);
+        }
+        std::vector<juce::AudioBuffer<float>> source;
+        for (int i = 0; i < kSourceBlocks; ++i)
+            fillProgramBlock (source.emplace_back (2, size), i, rate);
+
+        juce::MidiBuffer midi;
+        std::vector<double> all, hops, other;
+        for (auto* times : { &all, &hops, &other })
+            times->reserve ((size_t) count);
+        // Continuous input on both channels. Catch a muted output
+        // even if every sample remains finite. Allow for startup latency.
+        std::vector<int> silentSamples (buffers.size() * 2);
+        float peak = 0.0f;
+        const double budget = 1.0e6 * size / rate;
+        std::cout << rate << " Hz / " << size << " samples / " << instances
+                  << " instance(s), budget=" << budget << " us" << std::endl;
+        for (int b = 0; b < count; ++b)
+        {
+            for (auto& buffer : buffers)
+                buffer.makeCopyOf (source[(size_t) b % source.size()], true);
+            const bool hop = processors.front()->samplesUntilDetectorHopForTest() <= size;
+            const auto start = std::chrono::steady_clock::now();
+            for (size_t i = 0; i < processors.size(); ++i)
+                processors[i]->processBlock (buffers[i], midi);
+            const auto elapsed = std::chrono::steady_clock::now() - start;
+            all.push_back (std::chrono::duration<double, std::micro> (elapsed).count());
+            (hop ? hops : other).push_back (all.back());
+
+            for (size_t i = 0; i < buffers.size(); ++i)
+            {
+                for (int ch = 0; ch < 2; ++ch)
+                {
+                    auto& quiet = silentSamples[2 * i + (size_t) ch];
+                    const auto* samples = buffers[i].getReadPointer (ch);
+                    for (int n = 0; n < size; ++n)
+                    {
+                        const float x = std::abs (samples[n]);
+                        quiet = x < 1.0e-6f ? quiet + 1 : 0;
+                        if (! std::isfinite (x) || x > 1.0f || quiet >= rate)
+                        {
+                            std::cerr << "Invalid output at block " << b << " instance " << i
+                                      << " channel " << ch << " magnitude " << x
+                                      << " silent samples " << quiet << std::endl;
+                            return false;
+                        }
+                        peak = std::max (peak, x);
+                    }
+                }
+            }
+        }
+        std::cout << "  sample peak=" << peak << '\n';
+        reportCallbacks ("all", all, budget);
+        reportCallbacks ("detector hop", hops, budget);
+        reportCallbacks ("between hops", other, budget);
+        if (hops.empty() || other.empty())
+        {
+            std::cerr << "Missing detector timing group" << std::endl;
+            return false;
+        }
+        return true;
+    }
 }
 
-int main()
+int main (int argc, char** argv)
 {
+    if (argc == 2 && std::string (argv[1]) == "--live")
+    {
+        for (int size : { 32, 64, 128, 256, 512 })
+            if (! runLiveCase (48000, size, 1, 16384))
+                return 1;
+        return runLiveCase (48000, 64, 4, 16384)
+            && runLiveCase (192000, 32, 1, 65536) ? 0 : 1;
+    }
+    if (argc == 2 && std::string (argv[1]) == "--soak")
+        return runLiveCase (48000, 512, 1, 48000 * 7200 / 512) ? 0 : 1;
+    if (argc != 1)
+    {
+        std::cerr << "Usage: StreamLevelerBench [--live|--soak]\n";
+        return 2;
+    }
     const auto cleanBlocks = makeSourceBlocks (false);
     const auto unsafeBlocks = makeSourceBlocks (true);
 

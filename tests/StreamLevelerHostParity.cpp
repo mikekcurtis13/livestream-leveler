@@ -115,7 +115,7 @@ namespace
     {
         FormatRunResult out;
 
-        // 1) Verify bus layout negotiation (stereo & mono).
+        // 1) Verify stereo bus layout negotiation.
         juce::AudioProcessor::BusesLayout stereo;
         stereo.inputBuses.add (juce::AudioChannelSet::stereo());
         stereo.outputBuses.add (juce::AudioChannelSet::stereo());
@@ -138,6 +138,7 @@ namespace
 
         // 2) Open and close the real GUI editor while prepared (exercises font loading,
         //    timers, OscBridge coexistence, and LookAndFeel teardown).
+        CHECK (instance.hasEditor());
         if (instance.hasEditor())
         {
             std::unique_ptr<juce::AudioProcessorEditor> editor (instance.createEditorAndMakeActive());
@@ -172,10 +173,31 @@ namespace
             }
         }
 
+        // Two silent formats would otherwise pass the sample parity check.
+        for (const auto* samples : { &out.leftSamples, &out.rightSamples })
+            CHECK (std::any_of (samples->begin(), samples->end(),
+                                [] (float x) { return std::abs (x) > 0.001f; }));
+
         instance.getStateInformation (out.stateBlob);
         CHECK (out.stateBlob.getSize() > 0);
 
         instance.releaseResources();
+
+        // Check that each host wrapper actually restores a changed parameter.
+        bool checkedTarget = false;
+        for (auto* param : instance.getParameters())
+        {
+            if (! param->getName (64).equalsIgnoreCase ("Target LUFS"))
+                continue;
+            const float original = param->getValue();
+            param->setValueNotifyingHost (original > 0.5f ? 0.0f : 1.0f);
+            CHECK (std::abs (param->getValue() - original) > 0.4f);
+            instance.setStateInformation (out.stateBlob.getData(), (int) out.stateBlob.getSize());
+            CHECK (std::abs (param->getValue() - original) < 1.0e-5f);
+            checkedTarget = true;
+            break;
+        }
+        CHECK (checkedTarget);
         return out;
     }
 }
@@ -240,8 +262,8 @@ int main (int argc, char* argv[])
             std::cout << "[Parity] VST3 vs AU max sample delta = " << maxDiff << '\n';
             CHECK (maxDiff < 1.0e-5f);
 
-            // 3) Cross-format state portability: state saved from VST3 must load cleanly
-            //    into the AU instance (and vice versa).
+            // 3) Foreign wrapper blobs are a robustness probe only. Each wrapper
+            //    may reject the other format's container without restoring it.
             auInstance->setStateInformation (vst3Result.stateBlob.getData(),
                                              (int) vst3Result.stateBlob.getSize());
             vst3Instance->setStateInformation (auResult.stateBlob.getData(),

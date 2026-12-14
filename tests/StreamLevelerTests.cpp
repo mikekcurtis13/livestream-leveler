@@ -6779,6 +6779,24 @@ namespace
         int measuredBlocks = 0;
     };
 
+    // Match processInternalChunk: a prediction only affects samples after its hop.
+    float processReferenceBlock (mkc::dsp::SpectralFlatness& flatness, mkc::dsp::AgcLoop& agc,
+                                 juce::AudioBuffer<float>& buffer, int count)
+    {
+        float gr = 0.0f;
+        for (int offset = 0; offset < count;)
+        {
+            const int span = std::min (count - offset, flatness.samplesUntilNextHop());
+            float* io[2] { buffer.getWritePointer (0, offset), buffer.getWritePointer (1, offset) };
+            agc.setSpectralFlatness (flatness.getFlatness(), flatness.getContrast());
+            agc.setNeuralVoiceProbs (flatness.getNeuralProbs());
+            flatness.process (io, span, 2);
+            gr = agc.process (io, span);
+            offset += span;
+        }
+        return gr;
+    }
+
     AudioWindowMetrics processAudioWindow (juce::AudioFormatReader& reader,
                                        double processStartSec,
                                        double measureStartSec,
@@ -6806,17 +6824,17 @@ namespace
         {
             const int todo = (int) std::min<juce::int64> (kBlockSize, endSample - pos);
             buffer.clear();
-            reader.read (&buffer, 0, todo, pos, true, true);
+            if (! reader.read (&buffer, 0, todo, pos, true, true))
+            {
+                CHECK (false && "Audio reference read failed");
+                return {};
+            }
             if (reader.numChannels == 1)
                 buffer.copyFrom (1, 0, buffer, 0, 0, todo);
             if (inputTrimDb != 0.0f)
                 buffer.applyGain (0, todo, dbToGain (inputTrimDb));
 
-            float* io[2] = { buffer.getWritePointer (0), buffer.getWritePointer (1) };
-            flatness.process (io, todo);
-            agc.setSpectralFlatness (flatness.getFlatness(), flatness.getContrast());
-            agc.setNeuralVoiceProbs (flatness.getNeuralProbs());
-            const float gr = agc.process (io, todo);
+            const float gr = processReferenceBlock (flatness, agc, buffer, todo);
 
             if (pos + todo > measureStartSample)
             {
@@ -7229,15 +7247,15 @@ namespace
         {
             const int todo = (int) std::min<juce::int64> (kBlockSize, endSample - pos);
             buffer.clear();
-            reader->read (&buffer, 0, todo, pos, true, true);
+            if (! reader->read (&buffer, 0, todo, pos, true, true))
+            {
+                CHECK (false && "Audio reference read failed");
+                return;
+            }
             if (reader->numChannels == 1)
                 buffer.copyFrom (1, 0, buffer, 0, 0, todo);
             buffer.applyGain (0, todo, dbToGain (1.0f));
-            float* io[2] = { buffer.getWritePointer (0), buffer.getWritePointer (1) };
-            flatness.process (io, todo);
-            agc.setSpectralFlatness (flatness.getFlatness(), flatness.getContrast());
-            agc.setNeuralVoiceProbs (flatness.getNeuralProbs());
-            const float gr = agc.process (io, todo);
+            const float gr = processReferenceBlock (flatness, agc, buffer, todo);
             if (pos + todo <= traceStartSample)
                 continue;
             if (pos >= hopStart + hop)
@@ -7363,7 +7381,8 @@ namespace
         }
 
         const juce::File file (wavPath);
-        if (! file.existsAsFile() || file.getSize() < 10 * 1024 * 1024)
+        CHECK (file.existsAsFile());
+        if (! file.existsAsFile())
             return;
 
         juce::AudioFormatManager formats;
@@ -7379,6 +7398,7 @@ namespace
         CHECK_GT (reader->sampleRate, 0.0);
 
         const double durationSec = (double) reader->lengthInSamples / reader->sampleRate;
+        CHECK (durationSec >= 60.0);
         if (durationSec < 60.0)
             return;
 

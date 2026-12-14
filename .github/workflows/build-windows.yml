@@ -60,10 +60,13 @@ jobs:
         run: cmake --build build --config Release --target StreamLeveler_Standalone --parallel
 
       - name: Build tests
-        run: cmake --build build --config Release --target StreamLevelerTests StreamLevelerHostParity --parallel
+        run: cmake --build build --config Release --target StreamLevelerTests StreamLevelerHostParity StreamLevelerBench --parallel
 
       - name: Run tests
-        run: ctest --test-dir build -C Release --output-on-failure
+        run: ctest --test-dir build -C Release --verbose
+
+      - name: Exercise live buffer sizes and report callback timing
+        run: ./build/StreamLevelerBench_artefacts/Release/StreamLevelerBench.exe --live
 
       # pluginval is the only automated thing that exercises the editor
       # (open/close cycles, parameter sweeps, state round-trips) — the
