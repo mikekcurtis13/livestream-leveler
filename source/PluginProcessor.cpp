@@ -1,8 +1,15 @@
 #include "PluginProcessor.h"
-#include "ActivationConfig.h"
 #include "OscBridge.h"
 #include "dsp/DspSafety.h"
 #include "TruePeakCeilings.h"
+
+#ifndef STREAM_LEVELER_ENABLE_LICENSING
+ #define STREAM_LEVELER_ENABLE_LICENSING 0
+#endif
+
+#if STREAM_LEVELER_ENABLE_LICENSING
+ #include "ActivationConfig.h"
+#endif
 
 #ifndef STREAM_LEVELER_PROCESSOR_TEST
  #define STREAM_LEVELER_PROCESSOR_TEST 0
@@ -142,6 +149,7 @@ namespace
 #endif
 }
 
+#if STREAM_LEVELER_ENABLE_LICENSING
 // Owned network-activation worker. The MKCL- POST, token verification, and
 // license-file writes run here, off the message thread. The processor OWNS it
 // (not juce::Thread::launch, which is detached and unjoinable): a detached
@@ -369,6 +377,13 @@ private:
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DeactivationWorker)
 };
+#else
+// Dormant in default open-source builds (STREAM_LEVELER_ENABLE_LICENSING=0).
+// Empty complete types keep std::unique_ptr members in PluginProcessor.h
+// valid without compiling any HTTP/keyserver worker code or URLs.
+class LivestreamLevelerProcessor::ActivationWorker {};
+class LivestreamLevelerProcessor::DeactivationWorker {};
+#endif
 
 LivestreamLevelerProcessor::LivestreamLevelerProcessor()
     : AudioProcessor (BusesProperties()
@@ -379,10 +394,6 @@ LivestreamLevelerProcessor::LivestreamLevelerProcessor()
     createInternalParams();
     cacheAudioParamPointers();
     refreshBetaExpiration();
-
-   #ifndef STREAM_LEVELER_ENABLE_LICENSING
-    #define STREAM_LEVELER_ENABLE_LICENSING 1
-   #endif
 
    #if STREAM_LEVELER_ENABLE_LICENSING
     loadTrialState();
@@ -488,6 +499,7 @@ LivestreamLevelerProcessor::LivestreamLevelerProcessor()
 
 LivestreamLevelerProcessor::~LivestreamLevelerProcessor()
 {
+   #if STREAM_LEVELER_ENABLE_LICENSING
     // Unbounded join after cancel: a timed-out delete of a live Thread
     // crashes the host. Cancel already aborted the WebInputStream, so
     // this should return quickly; if it does not, freeze the destructor
@@ -500,26 +512,35 @@ LivestreamLevelerProcessor::~LivestreamLevelerProcessor()
     for (auto& w : abandonedDeactivationWorkers)
         if (w != nullptr)
             w->cancelAndJoin (-1);
+   #endif
 }
 
 void LivestreamLevelerProcessor::stopActivationWorker (int timeoutMs)
 {
+   #if STREAM_LEVELER_ENABLE_LICENSING
     if (activationWorker == nullptr)
         return;
     if (activationWorker->cancelAndJoin (timeoutMs))
         activationWorker.reset();
     else
         abandonedActivationWorkers.push_back (std::move (activationWorker));
+   #else
+    (void) timeoutMs;
+   #endif
 }
 
 void LivestreamLevelerProcessor::stopDeactivationWorker (int timeoutMs)
 {
+   #if STREAM_LEVELER_ENABLE_LICENSING
     if (deactivationWorker == nullptr)
         return;
     if (deactivationWorker->cancelAndJoin (timeoutMs))
         deactivationWorker.reset();
     else
         abandonedDeactivationWorkers.push_back (std::move (deactivationWorker));
+   #else
+    (void) timeoutMs;
+   #endif
 }
 
 juce::File LivestreamLevelerProcessor::getLicenseFile()
@@ -826,6 +847,7 @@ bool LivestreamLevelerProcessor::activateLocally (const juce::String& enteredKey
         return true;
     }
 
+   #if STREAM_LEVELER_ENABLE_LICENSING
     // Paid (MKCL-) key — needs the network stage. Resolve the machine id
     // HERE, on the message thread: cachedMachineId is a non-atomic member
     // the worker must never touch.
@@ -840,6 +862,13 @@ bool LivestreamLevelerProcessor::activateLocally (const juce::String& enteredKey
     slugOut  = local->slug;
     nonceOut = local->nonce;
     return false;
+   #else
+    (void) slugOut;
+    (void) nonceOut;
+    result.ok = false;
+    result.errorMessage = "Licensing is disabled in this build.";
+    return true;
+   #endif
 }
 
 void LivestreamLevelerProcessor::applyActivationResult (const ActivationResult& result)
@@ -852,6 +881,7 @@ void LivestreamLevelerProcessor::applyActivationResult (const ActivationResult& 
     seatLimit.store (result.seatLimit, std::memory_order_relaxed);
 }
 
+#if STREAM_LEVELER_ENABLE_LICENSING
 void LivestreamLevelerProcessor::startActivation (
         const juce::String& enteredKey,
         std::function<void (const ActivationResult&)> completion)
@@ -1225,6 +1255,18 @@ LivestreamLevelerProcessor::performNetworkActivation (juce::String trimmedKey,
 
     return result;
 }
+#else
+void LivestreamLevelerProcessor::startActivation (
+        const juce::String&,
+        std::function<void (const ActivationResult&)>)
+{
+}
+
+void LivestreamLevelerProcessor::startDeactivation (
+        std::function<void (const DeactivationResult&)>)
+{
+}
+#endif
 
 int LivestreamLevelerProcessor::sanitizeSeatField (const juce::var& value, int fallback) noexcept
 {

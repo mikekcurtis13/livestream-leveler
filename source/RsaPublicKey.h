@@ -1,19 +1,18 @@
 #pragma once
 
-// RSA-2048 public key for verifying MKCL- (paid) license keys.
+// RSA-2048 public verification key for the dormant MKCL- licensing path.
 //
-// **DO NOT COMMIT A REAL PUBLIC KEY HERE WITHOUT REGENERATING THE PRIVATE.**
+// Dormant in default open-source builds (STREAM_LEVELER_ENABLE_LICENSING=OFF).
+// Committing the public modulus/exponent here is intentional — the matching
+// private signing key is NOT in this repository.
 //
-// Generate a fresh pair locally with:
+// If someone enables STREAM_LEVELER_ENABLE_LICENSING=ON with their own keypair,
+// generate a fresh pair locally with:
 //
 //     ./build/StreamLevelerInitKeys_artefacts/Release/stream-leveler-init-keys
 //
-// The tool writes the private key to ~/.streamleveler-keyserver/private.key
-// (gitignored path) and prints the public key components to stdout. Paste
-// the modulus + exponent into the constants below.
-//
-// Until that's done, MKCL- validation is disabled by isPublicKeyConfigured()
-// and only SLVL- beta keys validate.
+// That tool writes the private key to ~/.streamleveler-keyserver/private.key
+// (gitignored) and prints public key components to paste below.
 
 namespace mkc::rsa
 {

@@ -22,63 +22,12 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(JUCE)
 
-# Point Options → Audio/MIDI Settings at our Mono-aware panel (inputs
-# first; one in / one out when Mono is on). Idempotent across reconfigure
-# and undoes a previous unpair-all patch of the stock selector.
+# Point Options -> Audio/MIDI Settings at our Mono-aware panel (inputs
+# first; one in / one out when Mono is on). Idempotent across reconfigure.
 set(_sl_standalone_h
     "${juce_SOURCE_DIR}/modules/juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h")
-set(_sl_patch_py "${CMAKE_CURRENT_BINARY_DIR}/patch_standalone_audio_settings.py")
-file(WRITE "${_sl_patch_py}" [=[
-from pathlib import Path
-import sys
-
-path = Path(sys.argv[1])
-text = path.read_text(encoding="utf-8")
-
-text = text.replace(
-    "(pluginHolder.processor.get() != nullptr && pluginHolder.processor->producesMidi()),\n                              false, false),",
-    "(pluginHolder.processor.get() != nullptr && pluginHolder.processor->producesMidi()),\n                              true, false),",
-)
-
-if "launchStandaloneAudioSettings" not in text:
-    needle = "namespace juce\n{"
-    idx = text.find(needle)
-    if idx < 0:
-        raise SystemExit("standalone header: namespace juce not found")
-    fwd = (
-        "namespace juce { class StandalonePluginHolder; }\n"
-        "namespace mkc { void launchStandaloneAudioSettings (juce::StandalonePluginHolder&); }\n\n"
-    )
-    text = text[:idx] + fwd + text[idx:]
-
-if "mkc::launchStandaloneAudioSettings" not in text:
-    start = text.find("    void showAudioSettingsDialog()")
-    if start < 0:
-        raise SystemExit("standalone header: showAudioSettingsDialog not found")
-    brace = text.find("{", start)
-    depth = 0
-    end = None
-    for i, ch in enumerate(text[brace:], brace):
-        if ch == "{":
-            depth += 1
-        elif ch == "}":
-            depth -= 1
-            if depth == 0:
-                end = i + 1
-                break
-    if end is None:
-        raise SystemExit("standalone header: unmatched braces in showAudioSettingsDialog")
-    replacement = (
-        "    void showAudioSettingsDialog()\n"
-        "    {\n"
-        "        mkc::launchStandaloneAudioSettings (*this);\n"
-        "    }"
-    )
-    text = text[:start] + replacement + text[end:]
-
-path.write_text(text, encoding="utf-8")
-print("Standalone Audio Settings: Mono checkbox + input-first layout")
-]=])
+set(_sl_patch_py "${CMAKE_CURRENT_SOURCE_DIR}/scripts/patch_juce_standalone.py")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_sl_patch_py}")
 find_program(_sl_python NAMES python3 python)
 if(EXISTS "${_sl_standalone_h}" AND NOT _sl_python)
     message(FATAL_ERROR "python3 is required to patch standalone Audio Settings")
@@ -269,58 +218,59 @@ if(APPLE)
         COMMENT "Installing local AU/VST3 bundles for DAW testing")
 endif()
 
-# ── Keygen CLI ────────────────────────────────────────────────────────────
-# Tiny standalone tool that prints a beta key for a given tester name.
-# Shares LicenseGate.h with the plugin so the algorithm is single-source.
-juce_add_console_app(StreamLevelerKeygen
-    PRODUCT_NAME "stream-leveler-keygen"
-)
+# ── Legacy Licensing CLIs (only built when STREAM_LEVELER_ENABLE_LICENSING=ON) ─
+if(STREAM_LEVELER_ENABLE_LICENSING)
+    # Tiny standalone tool that prints a legacy beta key for a given tester name.
+    # Shares LicenseGate.h with the plugin so the algorithm is single-source.
+    juce_add_console_app(StreamLevelerKeygen
+        PRODUCT_NAME "stream-leveler-keygen"
+    )
 
-target_sources(StreamLevelerKeygen PRIVATE
-    source/StreamLevelerKeygen.cpp
-)
+    target_sources(StreamLevelerKeygen PRIVATE
+        source/tools/StreamLevelerKeygen.cpp
+    )
 
-target_include_directories(StreamLevelerKeygen PRIVATE source)
+    target_include_directories(StreamLevelerKeygen PRIVATE source)
 
-target_compile_definitions(StreamLevelerKeygen PRIVATE
-    JUCE_USE_CURL=0
-    JUCE_WEB_BROWSER=0
-)
+    target_compile_definitions(StreamLevelerKeygen PRIVATE
+        JUCE_USE_CURL=0
+        JUCE_WEB_BROWSER=0
+    )
 
-target_link_libraries(StreamLevelerKeygen PRIVATE
-    juce::juce_core
-    juce::juce_cryptography
-PUBLIC
-    juce::juce_recommended_config_flags
-    juce::juce_recommended_warning_flags
-)
+    target_link_libraries(StreamLevelerKeygen PRIVATE
+        juce::juce_core
+        juce::juce_cryptography
+    PUBLIC
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_warning_flags
+    )
 
-# ── InitKeys CLI ──────────────────────────────────────────────────────────
-# One-shot RSA-2048 keypair generator. Writes the private key to
-# ~/.streamleveler-keyserver/private.key and prints the public key
-# components to stdout for pasting into source/RsaPublicKey.h.
-juce_add_console_app(StreamLevelerInitKeys
-    PRODUCT_NAME "stream-leveler-init-keys"
-)
+    # One-shot RSA-2048 keypair generator. Writes the private key to
+    # ~/.streamleveler-keyserver/private.key and prints the public key
+    # components to stdout for pasting into source/RsaPublicKey.h.
+    juce_add_console_app(StreamLevelerInitKeys
+        PRODUCT_NAME "stream-leveler-init-keys"
+    )
 
-target_sources(StreamLevelerInitKeys PRIVATE
-    source/StreamLevelerInitKeys.cpp
-)
+    target_sources(StreamLevelerInitKeys PRIVATE
+        source/tools/StreamLevelerInitKeys.cpp
+    )
 
-target_include_directories(StreamLevelerInitKeys PRIVATE source)
+    target_include_directories(StreamLevelerInitKeys PRIVATE source)
 
-target_compile_definitions(StreamLevelerInitKeys PRIVATE
-    JUCE_USE_CURL=0
-    JUCE_WEB_BROWSER=0
-)
+    target_compile_definitions(StreamLevelerInitKeys PRIVATE
+        JUCE_USE_CURL=0
+        JUCE_WEB_BROWSER=0
+    )
 
-target_link_libraries(StreamLevelerInitKeys PRIVATE
-    juce::juce_core
-    juce::juce_cryptography
-PUBLIC
-    juce::juce_recommended_config_flags
-    juce::juce_recommended_warning_flags
-)
+    target_link_libraries(StreamLevelerInitKeys PRIVATE
+        juce::juce_core
+        juce::juce_cryptography
+    PUBLIC
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_warning_flags
+    )
+endif()
 
 # ── Smoke tests ──────────────────────────────────────────────────────────
 # Tiny no-framework executable for DSP/license sanity checks. Golden-audio

@@ -2675,7 +2675,7 @@ juce::Rectangle<int> LivestreamLevelerEditor::licensedTagBounds()
 bool LivestreamLevelerEditor::isPaidLicenseActive() const
 {
    #ifndef STREAM_LEVELER_ENABLE_LICENSING
-    #define STREAM_LEVELER_ENABLE_LICENSING 1
+    #define STREAM_LEVELER_ENABLE_LICENSING 0
    #endif
    #if ! STREAM_LEVELER_ENABLE_LICENSING
     return false;
