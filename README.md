@@ -1,12 +1,20 @@
 # Livestream Leveler
 
-Broadcast loudness leveling for live stream feeds — AU, VST3, and Standalone for macOS and Windows. Open-source ([GNU AGPLv3](LICENSE), see [third-party notices](THIRD_PARTY_LICENSES.md)) and unlocked out of the box.
+Keep your livestream audio clear and consistent no matter what's happening in the room.
+
+- AU, VST3, and Standalone for macOS and Windows.
+
+- Low CPU automatic gain control and vari-mu style compression, 3.5ms latency, True Peak Limiting.
+
+- Open-source ([GNU AGPLv3](LICENSE), see [third-party notices](THIRD_PARTY_LICENSES.md)).
 
 **Operator manual:** [`docs/manual.md`](docs/manual.md) · **Code wiki:** [`wiki/Home.md`](wiki/Home.md) · **Agent notes:** [`AGENTS.md`](AGENTS.md)
 
 ## Verify It With Your Own AI Agent
 
-Livestream Leveler is open source so you don't have to take anyone's word for it before putting it on a live broadcast rig. Clone this repository into your own AI coding tool (Claude Code, Codex, Gemini CLI, Cursor, OpenCode, or a local model) and have it audit the code and run the verification suite on your machine.
+Livestream Leveler is open source so you or your agent can inspect the code and make sure it's rock solid on your machine.
+
+Clone this repository into your own AI coding tool (Claude Code, Codex, Gemini CLI, Cursor, OpenCode, or a local model) and have it audit the code and run the verification suite on your machine. You can find copyable audit prompts below.
 
 ### Upfront Disclosure (What an Audit Will Notice)
 
@@ -34,6 +42,33 @@ Livestream Leveler is open source so you don't have to take anyone's word for it
 #### 3. Build and Verify on My Machine
 > Inspect `CMakeLists.txt` and `scripts/patch_juce_standalone.py` first to confirm the build script is safe. Then configure with `-DSTREAM_LEVELER_COPY_AFTER_BUILD=OFF`, build `StreamLeveler_All`, `StreamLevelerTests`, and `StreamLevelerHostParity`, and run `ctest --test-dir build --output-on-failure`.
 > Run `StreamLevelerHostParity` directly against the built artifacts inside `build/StreamLeveler_artefacts/Release/` (so nothing in your system plugin folders is modified). Summarize what passed, what failed or was skipped, and whether you see any blockers to running this on a live machine.
+
+---
+
+## How Does It Work?
+
+### Signal Flow
+
+```text
+Input Trim → Loudness AGC → Vari-Mu Compressor → Harmonic Saturator → True-Peak Limiter
+                                 ↑                        ↑
+                     [Hybrid Speech / Music Detector + Neural Classifier]
+```
+
+1. **Input Trim** sets the static landing level (manual or via the 10-second **Learn** calibration) so typical full-band program hits near your target before the AGC works.
+2. **Loudness AGC (`source/dsp/AgcLoop.h`)** rides long-term program loudness toward **Target LUFS** using an ITU-R BS.1770-4 K-weighted detector. A **Floor** noise gate (with hysteresis) freezes the gain integrator during silence or low room tone so HVAC/ambience isn't pulled up between cues.
+3. **Adaptive Compressor (`source/dsp/VariComp.h`) & Saturator (`source/dsp/VariSaturator.h`)** add gentle broadcast glue and phone-speaker bass translation, automatically morphing their character between voice and music based on what the detector hears.
+4. **True-Peak Limiter (`source/dsp/TruePeakLimiter.h`)** is a 4× linear-phase oversampled brickwall with 1 ms lookahead (~3.5 ms total reported latency) that catches inter-sample peaks cleanly at your chosen ceiling (`−1` to `−6 dBTP`). Bypass crossfades against a latency-matched dry delay while keeping the detectors warm.
+
+### Detector Circuit & Neural Classifier
+
+A standard broadband leveler treats a quiet speaker and a quiet acoustic song the same way — either dragging speech up until it's way louder than the band, or pumping on room tone and applause. Livestream Leveler solves this with a two-part **PhysicsHybrid** voice detector:
+
+- **Acoustic front-end (`source/dsp/SpectralFlatness.h` + `AgcLoop.h`):** Extracts spectral flatness, band energies, harmonicity, and modulation cues from the pre-AGC signal. Sustained tones (hums, feedback, flutes) and broadband applause are rejected or frozen rather than mistaken for speech.
+- **Pure-C++20 1D-TCN classifier (`source/dsp/NeuralVad.h`):** Runs a causal, depthwise-separable neural network (39,755 static float32 weights in `NeuralVadWeights.h`, zero allocations, no external ML runtime) on 35 streaming features per hop to separate **spoken voice** from **music and sung vocals** — even over ambient pads.
+- **Voice Offset & Smooth Morphing:** When a spoken section latches, the AGC lowers its effective target by **Voice Offset** (default 7 LU) so a speaker sits at a natural perceived loudness relative to full-band music, and freezes the voice state across brief pauses between sentences. That same speech/music signal smoothly blends `VariComp` and `VariSaturator` between voice and music settings, with a fast 60 Hz low-frequency surge override so a sudden kick or bass entrance snaps immediately back to music behavior.
+
+For full DSP internals and tuning corners, see [`wiki/Signal-Chain.md`](wiki/Signal-Chain.md) and [`wiki/AGC.md`](wiki/AGC.md).
 
 ---
 
