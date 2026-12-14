@@ -56,6 +56,7 @@ jobs:
           -A x64
           -DCMAKE_BUILD_TYPE=Release
           -DSTREAM_LEVELER_COPY_AFTER_BUILD=OFF
+          -DSTREAM_LEVELER_ENABLE_LICENSING=OFF
           -DSTREAM_LEVELER_ENABLE_BETA_EXPIRY=OFF
           -DSTREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS=OFF
 
@@ -261,7 +262,6 @@ jobs:
           }
 
           Get-ChildItem -Path installer-output -Recurse | Select-Object FullName, Length
-          Get-FileHash -Algorithm SHA256 $installer | Format-List
 
       - name: Sign Windows installer
         if: startsWith(github.ref, 'refs/tags/v')
@@ -285,6 +285,10 @@ jobs:
           $installer = "installer-output\LivestreamLeveler-${{ steps.version.outputs.version }}-windows-setup.exe"
           & $signtool.FullName verify /pa $installer
           if ($LASTEXITCODE -ne 0) { throw "Installer signature verification failed" }
+          $hash = (Get-FileHash -Algorithm SHA256 $installer).Hash.ToLowerInvariant()
+          "$hash  LivestreamLeveler-${{ steps.version.outputs.version }}-windows-setup.exe" |
+            Out-File -Encoding ascii -FilePath "installer-output/LivestreamLeveler-${{ steps.version.outputs.version }}-windows.sha256"
+          Write-Host "Signed installer SHA-256: $hash"
 
       - name: Upload Installer artifact
         if: startsWith(github.ref, 'refs/tags/v')
@@ -296,21 +300,17 @@ jobs:
           retention-days: 30
 
       # ── Release flow (tag pushes only) ─────────────────────────────
-      # On any v* tag we zip the Windows VST3 and Standalone artifacts
-      # and attach them, plus the combined Windows installer, to a
-      # GitHub Release named after the tag, marked as prerelease while
-      # the product is in beta. The release lives in the PUBLIC
-      # livestream-leveler-dist repo (this source repo is private, so its
-      # own release assets 404 for anonymous customers). The macOS job
-      # publishes its .pkg to the same tag. Customers get stable, public
-      # download URLs the license page can link to.
+      # On any v* tag, zip the signed Windows VST3 and Standalone artifacts
+      # (with LICENSE + THIRD_PARTY_LICENSES.md) and attach them, plus the
+      # signed Windows installer and SHA-256 file, directly to this repo's
+      # GitHub Release. The macOS job publishes its .pkg to the same tag.
 
       - name: Zip VST3 bundle for release
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
           $zipName = "LivestreamLeveler-${{ steps.version.outputs.version }}-windows-vst3.zip"
-          Compress-Archive -Path "stage/Livestream Leveler.vst3" -DestinationPath $zipName
+          Compress-Archive -Path "stage/Livestream Leveler.vst3", "LICENSE", "THIRD_PARTY_LICENSES.md" -DestinationPath $zipName
           Write-Host "Created $zipName"
 
       - name: Zip Standalone app for release
@@ -318,41 +318,35 @@ jobs:
         shell: pwsh
         run: |
           $zipName = "LivestreamLeveler-${{ steps.version.outputs.version }}-windows-standalone.zip"
-          Compress-Archive -Path "stage-standalone/Livestream Leveler.exe" -DestinationPath $zipName
+          Compress-Archive -Path "stage-standalone/Livestream Leveler.exe", "LICENSE", "THIRD_PARTY_LICENSES.md" -DestinationPath $zipName
           Write-Host "Created $zipName"
 
       - name: Stable-name the installer for release
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
-          # Fixed name so the license page can link a /releases/latest/download/
-          # URL that never needs updating per release.
+          # Fixed name so /releases/latest/download/ resolves cleanly.
           Copy-Item "installer-output/LivestreamLeveler-${{ steps.version.outputs.version }}-windows-setup.exe" `
                     "installer-output/LivestreamLeveler-Windows-Setup.exe"
 
-      - name: Publish to public download repo
+      - name: Publish to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          # Cross-repo publish: assets land in the PUBLIC dist repo, not
-          # this private one. Needs a PAT with contents:write on the dist
-          # repo (the default GITHUB_TOKEN only reaches this repo).
-          repository: mikekcurtis13/livestream-leveler-dist
-          token: ${{ secrets.RELEASES_REPO_TOKEN }}
+          token: ${{ secrets.GITHUB_TOKEN }}
           tag_name: ${{ github.ref_name }}
           name: Livestream Leveler ${{ github.ref_name }}
-          # Release notes can't auto-generate from the dist repo's history
-          # (the commits live here), so use a static body. The Mac job
-          # publishes to the same tag; whichever runs first creates the
-          # release, the other appends its assets.
-          body: "Livestream Leveler ${{ github.ref_name }} — macOS and Windows installers."
+          body: |
+            Livestream Leveler ${{ github.ref_name }} — open-source (GNU AGPLv3) macOS and Windows installers, unlocked out of the box.
+
+            - **Source commit:** `${{ github.sha }}`
+            - **Built with:** `STREAM_LEVELER_ENABLE_LICENSING=OFF`, `STREAM_LEVELER_ENABLE_BETA_EXPIRY=OFF`, `STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS=OFF`
           files: |
             LivestreamLeveler-${{ steps.version.outputs.version }}-windows-vst3.zip
             LivestreamLeveler-${{ steps.version.outputs.version }}-windows-standalone.zip
             installer-output/LivestreamLeveler-${{ steps.version.outputs.version }}-windows-setup.exe
             installer-output/LivestreamLeveler-Windows-Setup.exe
+            installer-output/LivestreamLeveler-${{ steps.version.outputs.version }}-windows.sha256
           draft: false
-          # rc/beta tags (v1.0.0-rc1) stay prereleases; a plain vX.Y.Z tag ships as
-          # the "latest" release so /releases/latest/download/ resolves for buyers.
           prerelease: ${{ contains(github.ref_name, '-') }}
-          generate_release_notes: false
+          generate_release_notes: true

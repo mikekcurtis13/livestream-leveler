@@ -1,7 +1,7 @@
 name: Build macOS
 
 # Tag pushes produce the signed + notarized macOS installer and publish
-# it to the PUBLIC livestream-leveler-dist repo (alongside the Windows
+# it directly to this repository's GitHub Release (alongside the Windows
 # assets the other workflow pushes to the same tag). workflow_dispatch
 # runs a no-secrets dry build so the macOS compile can be smoke-tested
 # without cutting a release. Per-commit macOS builds are intentionally
@@ -15,6 +15,7 @@ on:
       - 'source/**'
       - 'tests/**'
       - 'CMakeLists.txt'
+      - 'scripts/patch_juce_standalone.py'
       - '.github/workflows/build-macos.yml'
   workflow_dispatch:
 
@@ -22,10 +23,9 @@ jobs:
   build-macos:
     runs-on: macos-latest
 
-    # The release is published to a DIFFERENT repo via a PAT, so this
-    # job needs no write scope on the current repo.
+    # Tag pushes publish the signed .pkg directly to this repo's GitHub Release.
     permissions:
-      contents: read
+      contents: write
 
     steps:
       - name: Checkout
@@ -58,6 +58,7 @@ jobs:
           cmake -B build
           -DCMAKE_BUILD_TYPE=Release
           -DSTREAM_LEVELER_COPY_AFTER_BUILD=OFF
+          -DSTREAM_LEVELER_ENABLE_LICENSING=OFF
           -DSTREAM_LEVELER_ENABLE_BETA_EXPIRY=OFF
           -DSTREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS=OFF
 
@@ -122,6 +123,18 @@ jobs:
             --vst3 "$PWD/build/StreamLeveler_artefacts/Release/VST3/Livestream Leveler.vst3" \
             --au "AudioUnit:Effects/aufx,Slvl,MiCu"
 
+      - name: Verify zero dormant keyserver strings in Release binaries
+        run: |
+          for bin in \
+            "build/StreamLeveler_artefacts/Release/VST3/Livestream Leveler.vst3/Contents/MacOS/Livestream Leveler" \
+            "build/StreamLeveler_artefacts/Release/AU/Livestream Leveler.component/Contents/MacOS/Livestream Leveler" \
+            "build/StreamLeveler_artefacts/Release/Standalone/Livestream Leveler.app/Contents/MacOS/Livestream Leveler"; do
+            if strings "$bin" | grep -qi "railway\.app"; then
+              echo "::error::Found dormant keyserver URL in $bin"
+              exit 1
+            fi
+          done
+
       # ── Release flow (tag pushes only): sign, notarize, publish ──────
       # Everything below is gated on a v* tag. workflow_dispatch stops at
       # the build+test steps above (no signing secrets required).
@@ -166,6 +179,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           STREAM_LEVELER_LOAD_ENV: '0'
+          STREAM_LEVELER_ENABLE_LICENSING: 'OFF'
           DEVELOPER_ID_APP:        ${{ secrets.DEVELOPER_ID_APP }}
           DEVELOPER_ID_INSTALLER:  ${{ secrets.DEVELOPER_ID_INSTALLER }}
           NOTARY_PROFILE:          stream-leveler-notary
@@ -176,19 +190,21 @@ jobs:
         run: |
           pkg="dist/LivestreamLeveler-${{ steps.version.outputs.version }}.pkg"
           if [ ! -f "$pkg" ]; then echo "Expected installer not found: $pkg"; ls -la dist || true; exit 1; fi
-          shasum -a 256 "$pkg"
           # package-mac.sh keeps ad-hoc/unsigned fallbacks for LOCAL builds and
-          # only warns (exit 0) when the Developer ID secrets are empty — which
-          # they have been before (CERT_P12_BASE64/RELEASES_REPO_TOKEN since
-          # v0.9.1). A tag build must never publish a Gatekeeper-blocked pkg, so
-          # gate on the artifact itself: any of these failing fails the job
-          # before the publish step.
+          # only warns (exit 0) when the Developer ID secrets are empty.
+          # A tag build must never publish a Gatekeeper-blocked pkg, so gate on
+          # the artifact itself: any of these failing fails the job before publish.
           pkgutil --check-signature "$pkg"
           spctl -a -vvv -t install "$pkg"
           xcrun stapler validate "$pkg"
-          # Stable-named copy so the license page can link a fixed
-          # /releases/latest/download/ URL that never needs updating per release.
+          # Stable-named copy so /releases/latest/download/ resolves cleanly.
           cp "$pkg" "dist/LivestreamLeveler-macOS.pkg"
+          # Generate checksums using basenames so `shasum -a 256 -c` works directly
+          # in a user's Downloads folder.
+          (cd dist && shasum -a 256 \
+            "LivestreamLeveler-${{ steps.version.outputs.version }}.pkg" \
+            "LivestreamLeveler-macOS.pkg" \
+            | tee "LivestreamLeveler-${{ steps.version.outputs.version }}-macOS.sha256")
 
       # The packaging script re-signs the bundles after the pre-signing
       # pluginval/auval steps above, so the exact artefacts a customer
@@ -236,24 +252,22 @@ jobs:
           fi
           pkill -f "[L]ivestream Leveler.app/Contents/MacOS/Livestream Leveler" || true
 
-      - name: Publish to public download repo
+      - name: Publish to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          # Same cross-repo publish as the Windows workflow — assets land
-          # in the PUBLIC dist repo via a PAT. Same tag_name, so this
-          # appends the macOS .pkg to the release the Windows job creates
-          # (or creates it first if macOS finishes first).
-          repository: mikekcurtis13/livestream-leveler-dist
-          token: ${{ secrets.RELEASES_REPO_TOKEN }}
+          token: ${{ secrets.GITHUB_TOKEN }}
           tag_name: ${{ github.ref_name }}
           name: Livestream Leveler ${{ github.ref_name }}
-          body: "Livestream Leveler ${{ github.ref_name }} — macOS and Windows installers."
+          body: |
+            Livestream Leveler ${{ github.ref_name }} — open-source (GNU AGPLv3) macOS and Windows installers, unlocked out of the box.
+
+            - **Source commit:** `${{ github.sha }}`
+            - **Built with:** `STREAM_LEVELER_ENABLE_LICENSING=OFF`, `STREAM_LEVELER_ENABLE_BETA_EXPIRY=OFF`, `STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS=OFF`
           files: |
             dist/LivestreamLeveler-${{ steps.version.outputs.version }}.pkg
             dist/LivestreamLeveler-macOS.pkg
+            dist/LivestreamLeveler-${{ steps.version.outputs.version }}-macOS.sha256
           draft: false
-          # rc/beta tags (v1.0.0-rc1) stay prereleases; a plain vX.Y.Z tag ships as
-          # the "latest" release so /releases/latest/download/ resolves for buyers.
           prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: false
