@@ -71,10 +71,7 @@ ok "auval succeeded."
 
 # ── 4. Validate VST3 with pluginval at strictness level 10 ──────────────────
 say "Validating installed VST3 with pluginval (strictness level 10)..."
-PV_DIR="/private/var/folders/2g/ch403yzj19j0dpwckz3fp21h0000gn/T/opencode"
-if [[ ! -d "$PV_DIR" ]]; then
-    PV_DIR="$BUILD_DIR/pluginval-cache"
-fi
+PV_DIR="$BUILD_DIR/pluginval-cache"
 PV_BIN="$PV_DIR/pluginval.app/Contents/MacOS/pluginval"
 if [[ ! -x "$PV_BIN" ]]; then
     mkdir -p "$PV_DIR"

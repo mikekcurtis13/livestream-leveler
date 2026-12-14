@@ -13,6 +13,8 @@ tags: [audio-dsp, dialog-bias, sung-vocals, speech-detection, gap-depth, regress
 
 # Temporal hardening does not separate sung and spoken dialog-bias entries
 
+> **Historical design note (pre-v1.1.0):** Recorded before the `NeuralVad` (`PhysicsHybrid`) classifier was added in v1.1.0 (`source/dsp/NeuralVad.h`). Kept as a record of why heuristic temporal entry gates were rejected in `source/dsp/AgcLoop.h`.
+
 ## Context
 
 The Mixed-mode detector can classify some a-cappella singing as dialog. That
@@ -117,8 +119,5 @@ rejected temporal policies.
 
 ## Related
 
-- `analysis/dialog_bias_bakeoff.py`
-- `analysis/dialog_bias_bakeoff_scorecard.txt`
-- `analysis/dialog_detector.py`
-- `analysis/dialog_detector_gapatt.py`
 - `source/dsp/AgcLoop.h`
+- `source/dsp/NeuralVad.h` (v1.1.0 neural voice classifier that superseded scalar temporal heuristics)
