@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Michael Curtis (Produced by mkc)
 #pragma once
 
 #include <algorithm>

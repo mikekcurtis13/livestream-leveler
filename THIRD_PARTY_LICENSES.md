@@ -1,6 +1,6 @@
 # Third-Party Licenses & Notices
 
-Livestream Leveler is licensed under the **GNU Affero General Public License v3.0 (AGPLv3)** (see [`LICENSE`](LICENSE)). It incorporates or builds upon the following third-party components and datasets:
+Livestream Leveler (the plugin as a whole and its distributed binaries) is licensed under the **GNU Affero General Public License v3.0 (AGPLv3)** (see [`LICENSE`](LICENSE)), as required when linking against JUCE 8 under AGPLv3. The author's DSP source files in [`source/dsp/`](source/dsp/LICENSE) are independently licensed under the **MIT License**. It incorporates or builds upon the following third-party components and datasets:
 
 ---
 

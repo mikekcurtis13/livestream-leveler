@@ -6,7 +6,7 @@ Keep your livestream audio clear and consistent no matter what's happening in th
 
 - Low CPU automatic gain control and vari-mu style compression, 3.5ms latency, True Peak Limiting.
 
-- Open-source ([GNU AGPLv3](LICENSE), see [third-party notices](THIRD_PARTY_LICENSES.md)).
+- Open-source: the plugin and distributed binaries are licensed under [GNU AGPLv3](LICENSE) (as required when linking against JUCE 8 under AGPLv3); the standalone DSP code in [`source/dsp/`](source/dsp/LICENSE) is licensed under the **MIT License** (see [third-party notices](THIRD_PARTY_LICENSES.md)).
 
 **Download latest:** [macOS Installer (.pkg)](https://github.com/mikekcurtis13/livestream-leveler/releases/latest/download/LivestreamLeveler-macOS.pkg) · [Windows Installer (.exe)](https://github.com/mikekcurtis13/livestream-leveler/releases/latest/download/LivestreamLeveler-Windows-Setup.exe) · [All Releases & Checksums](https://github.com/mikekcurtis13/livestream-leveler/releases/latest)
 
@@ -124,7 +124,7 @@ Optional golden-audio regression tests accept WAV paths via CMake cache variable
 | Path | Purpose |
 |------|---------|
 | `source/` | Plugin processor, editor, presets, OSC bridge, standalone I/O, dormant licensing headers |
-| `source/dsp/` | Header-only AGC, C++20 `NeuralVad` + weights, compressor, saturator, limiter, meters |
+| `source/dsp/` | MIT-licensed header-only AGC, C++20 `NeuralVad` + weights, compressor, saturator, limiter, meters |
 | `source/tools/` | Dormant legacy keygen/init-keys CLIs (only built when `STREAM_LEVELER_ENABLE_LICENSING=ON`) |
 | `tests/` | Unit/RT-safety tests, offline render helper, DSP bench, hosted VST3/AU parity harness |
 | `docs/` | Operator manual (Markdown + HTML) and historical design notes |

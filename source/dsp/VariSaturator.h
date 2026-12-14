@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Michael Curtis (Produced by mkc)
+// Portions adapted from Airwindows (Copyright (c) Chris Johnson, MIT License)
 #pragma once
 
 #include "DspSafety.h"
