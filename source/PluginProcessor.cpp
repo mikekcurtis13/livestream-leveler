@@ -40,6 +40,7 @@ namespace
     constexpr auto pVariMode   = "variMode";  // 0 = Auto, 1 = Dialog, 2 = Music
     constexpr auto pVariSat    = "variSat";
     constexpr auto pBypass     = "bypass";
+    constexpr int  kMaxStateBytes = 64 * 1024;
     // Content mode — pins the voice/music scenario so operators don't
     // have to reason about Voice Bias on a voice-only or music-only
     // stream. 0 = Mixed (bias knob live), 1 = Voice Only, 2 = Music Only.
@@ -485,11 +486,15 @@ LivestreamLevelerProcessor::LivestreamLevelerProcessor()
             {
                 if (auto* p = findParameter ("bypass"))
                 {
-                    // Gesture-bracket so touch/latch automation registers the
-                    // Companion bypass toggle instead of reverting it.
-                    p->beginChangeGesture();
+                    // Gesture-bracket only when the parameter is attached to the
+                    // processor; internal parameters have parameterIndex == -1
+                    // and trip JUCE's debug jassert on beginChangeGesture().
+                    const bool hostExposed = (p->getParameterIndex() >= 0);
+                    if (hostExposed)
+                        p->beginChangeGesture();
                     p->setValueNotifyingHost (on ? 1.0f : 0.0f);
-                    p->endChangeGesture();
+                    if (hostExposed)
+                        p->endChangeGesture();
                 }
             });
     }
@@ -697,6 +702,10 @@ bool LivestreamLevelerProcessor::loadUserPreset (const juce::String& name)
 
     const auto file = getUserPresetDirectory().getChildFile (clean + kPresetExtension);
     if (! file.existsAsFile())
+        return false;
+
+    const auto fileSize = file.getSize();
+    if (fileSize <= 0 || fileSize > kMaxStateBytes)
         return false;
 
     juce::MemoryBlock data;
@@ -1545,6 +1554,8 @@ void LivestreamLevelerProcessor::prepareToPlay (double sampleRate, int blockSize
     dryDelayPos = 0;
     dryScratch.setSize (nch, safeBlockSize);
     dryScratch.clear();
+    dualMonoScratch.setSize (1, safeBlockSize);
+    dualMonoScratch.clear();
     bypassRamp = 0.0f;   // start in dry/passthrough until the chain settles
     freshStartPending = true;
 
@@ -1635,14 +1646,41 @@ void LivestreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buff
     // delay, meters, or detector filters can store unsafe state.
     sanitizeUnsafeSamples (buffer, numSamples);
 
-    const int nch = juce::jmin (buffer.getNumChannels(), dryScratch.getNumChannels());
-    if (nch < 1)
+    const int preparedCh = dryScratch.getNumChannels();
+    const int inCh = buffer.getNumChannels();
+    if (inCh < 1 || preparedCh < 1)
         return;
 
     const int maxChunkSamples = dryScratch.getNumSamples();
     if (maxChunkSamples <= 0)
         return;
 
+    // Defensive dual-mono expansion: if a host sends fewer channels than we
+    // prepared for (e.g. a 1-channel buffer into a stereo-prepared instance),
+    // duplicate channel 0 into a preallocated scratch channel so the AGC,
+    // compressor, saturator, and true-peak limiter still run instead of
+    // skipping and emitting an unlimited signal.
+    if (inCh < preparedCh)
+    {
+        const int chunkLimit = std::min (maxChunkSamples, dualMonoScratch.getNumSamples());
+        if (chunkLimit <= 0)
+            return;
+
+        float* ch0Base = buffer.getWritePointer (0);
+        float* scratch = dualMonoScratch.getWritePointer (0);
+        for (int offset = 0; offset < numSamples; offset += chunkLimit)
+        {
+            const int todo = std::min (chunkLimit, numSamples - offset);
+            float* ch0 = ch0Base + offset;
+            std::memcpy (scratch, ch0, sizeof (float) * (size_t) todo);
+            float* channels[2] { ch0, scratch };
+            juce::AudioBuffer<float> view (channels, 2, todo);
+            processInternalChunk (view, isBypassed);
+        }
+        return;
+    }
+
+    const int nch = preparedCh;
     float* channels[2] {};
     for (int ch = 0; ch < nch; ++ch)
         channels[ch] = buffer.getWritePointer (ch);
@@ -2190,19 +2228,55 @@ void LivestreamLevelerProcessor::setStateInformation (const void* data, int size
 bool LivestreamLevelerProcessor::stateNestingTooDeep (const void* data, int sizeInBytes)
 {
     const auto* bytes = static_cast<const unsigned char*> (data);
+
+    // JUCE's copyXmlToBinary prepends an 8-byte header (magic 0x21324356 LE +
+    // uint32 length). Skip it so a legitimate payload whose 4-byte length happens
+    // to contain "<!" (e.g. 0x0000213c = 8508 bytes) is not rejected as a comment.
+    int start = 0;
+    if (sizeInBytes > 8
+        && bytes[0] == 0x56 && bytes[1] == 0x43
+        && bytes[2] == 0x32 && bytes[3] == 0x21)
+    {
+        start = 8;
+    }
+
+    // Index just past the next occurrence of `term` at or after `from`, or sizeInBytes.
+    auto skipPast = [&] (int from, const char* term) noexcept
+    {
+        const int len = (int) std::strlen (term);
+        for (int j = from; j + len <= sizeInBytes; ++j)
+            if (std::memcmp (bytes + j, term, (size_t) len) == 0)
+                return j + len;
+        return sizeInBytes;
+    };
+
     int depth = 0;
-    for (int i = 0; i < sizeInBytes; ++i)
+    for (int i = start; i < sizeInBytes; ++i)
     {
         if (bytes[i] != (unsigned char) '<')
             continue;
         const unsigned char next = (i + 1 < sizeInBytes) ? bytes[i + 1] : 0;
+
+        // Comments, CDATA, and DOCTYPE never appear in our own state: reject
+        // fail-closed so "<!--</-->" cannot spoof closing tags.
+        if (next == (unsigned char) '!')
+            return true;
+
+        // Skip processing instructions (e.g. <?xml ...?>) all the way to "?>"
+        // so "</" inside a PI cannot decrement depth.
+        if (next == (unsigned char) '?')
+        {
+            i = skipPast (i + 2, "?>") - 1;
+            continue;
+        }
+
+        // Closing tag: decrement depth and advance past its '>'.
         if (next == (unsigned char) '/')
         {
             if (depth > 0) --depth;
+            i = skipPast (i + 2, ">") - 1;
             continue;
         }
-        if (next == (unsigned char) '!' || next == (unsigned char) '?')
-            continue;
         // Find the tag end, skipping quoted attribute values: a "/>" or ">"
         // inside quotes is not the end of the tag, and treating it as one
         // would let <a x="/>"> pass as self-closing while the parser nests.
@@ -2241,7 +2315,6 @@ bool LivestreamLevelerProcessor::tryApplyState (const void* data, int sizeInByte
     // deeply nested elements is a stack overflow, which is not catchable.
     // (1) Size cap: a legitimate state blob is ~1-2 KB; 64 KB is ~32x
     //     headroom and bounds the pre-scan below.
-    constexpr int kMaxStateBytes = 64 * 1024;
     if (sizeInBytes > kMaxStateBytes)
         return false;
     // (2) Nesting-depth pre-scan: byte size alone doesn't bound depth

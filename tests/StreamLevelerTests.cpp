@@ -6342,6 +6342,236 @@ namespace
         juce::MemoryBlock state;
         processor.getStateInformation (state);
         CHECK (! LivestreamLevelerProcessor::stateNestingTooDeep (state.getData(), (int) state.getSize()));
+
+        // Comments, CDATA, DOCTYPE, and processing instructions cannot spoof
+        // closing tags to bypass the nesting-depth guard.
+        CHECK (scan (nest ("<a><!--</-->", 5000)));
+        CHECK (scan (nest ("<a><?p </?>", 5000)));
+        CHECK (scan ("<a><![CDATA[</]]></a>"));
+        CHECK (scan ("<!DOCTYPE x><a/>"));
+
+        // Verify full setStateInformation path rejects both bypass payloads
+        // wrapped in JUCE's binary XML header without overflowing the stack.
+        const auto wrapBinaryXml = [] (const juce::String& payload)
+        {
+            juce::MemoryBlock block;
+            const auto* utf8 = payload.toRawUTF8();
+            const auto len = (juce::uint32) std::strlen (utf8);
+            const unsigned char header[8] = {
+                0x56, 0x43, 0x32, 0x21,
+                (unsigned char) (len & 0xffu),
+                (unsigned char) ((len >> 8) & 0xffu),
+                (unsigned char) ((len >> 16) & 0xffu),
+                (unsigned char) ((len >> 24) & 0xffu)
+            };
+            block.append (header, 8);
+            block.append (utf8, len);
+            return block;
+        };
+
+        setProcessorParameter (processor, "target", -18.0f);
+        const auto commentPayload = wrapBinaryXml (nest ("<a><!--</-->", 5000));
+        CHECK (commentPayload.getSize() < 64 * 1024);
+        processor.setStateInformation (commentPayload.getData(), (int) commentPayload.getSize());
+        CHECK (std::abs (readProcessorParameter (processor, "target", 0.0f) - (-18.0f)) < 0.01f);
+
+        const auto piPayload = wrapBinaryXml (nest ("<a><?p </?>", 5000));
+        CHECK (piPayload.getSize() < 64 * 1024);
+        processor.setStateInformation (piPayload.getData(), (int) piPayload.getSize());
+        CHECK (std::abs (readProcessorParameter (processor, "target", 0.0f) - (-18.0f)) < 0.01f);
+
+        // Regression guard: a binary XML payload whose 4-byte LE length is
+        // 0x0000213c (8508 bytes -> bytes '<', '!', 0, 0) must NOT trip the
+        // '<!' rejection because the 8-byte binary header is skipped.
+        juce::String paddedXml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><STATE>";
+        while ((int) std::strlen (paddedXml.toRawUTF8()) < 8508 - 8)
+            paddedXml << ' ';
+        paddedXml << "</STATE>";
+        const auto len8508 = wrapBinaryXml (paddedXml);
+        CHECK (len8508.getSize() == 8 + 8508);
+        CHECK (! LivestreamLevelerProcessor::stateNestingTooDeep (len8508.getData(), (int) len8508.getSize()));
+    }
+
+    void testLoudnessMeterWrapIsO1AndDriftFree()
+    {
+        // (1) Accuracy across multiple ring wraps: steady tone -> silence -> tone.
+        {
+            constexpr double sr = 48000.0;
+            constexpr int blockSize = 256;
+            mkc::dsp::LoudnessMeter st;
+            mkc::dsp::IntegratedLoudnessMeter integ;
+            st.prepare (sr, 2, 3.0);
+            integ.prepare (sr, 2);
+
+            juce::AudioBuffer<float> buf (2, blockSize);
+            double phase = 0.0;
+            const double inc = 2.0 * kPi * 1000.0 / sr;
+            const float amp = dbToGain (-14.0f);
+
+            const auto runToneSeconds = [&] (double seconds)
+            {
+                const int blocks = (int) std::round (seconds * sr / blockSize);
+                for (int b = 0; b < blocks; ++b)
+                {
+                    for (int n = 0; n < blockSize; ++n)
+                    {
+                        const float s = amp * (float) std::sin (phase);
+                        buf.setSample (0, n, s);
+                        buf.setSample (1, n, s);
+                        phase += inc;
+                    }
+                    const float* ptrs[2] = { buf.getReadPointer (0), buf.getReadPointer (1) };
+                    st.process (ptrs, blockSize);
+                    integ.process (ptrs, blockSize);
+                }
+            };
+
+            runToneSeconds (7.0);   // > 2 full 3-second wraps
+            const float lufsAfterWraps = st.getMomentaryLufs();
+            CHECK (std::isfinite (lufsAfterWraps));
+            CHECK (lufsAfterWraps > -16.0f && lufsAfterWraps < -12.0f);
+            CHECK (integ.getIntegratedLufs() > -16.0f && integ.getIntegratedLufs() < -12.0f);
+
+            // Feed > 3 s of silence: after a wrap, passSum must clear any residual
+            // subtraction drift so the meter returns cleanly to the noise floor.
+            buf.clear();
+            const float* zeroPtrs[2] = { buf.getReadPointer (0), buf.getReadPointer (1) };
+            const int silenceBlocks = (int) std::round (3.5 * sr / blockSize);
+            for (int b = 0; b < silenceBlocks; ++b)
+                st.process (zeroPtrs, blockSize);
+            CHECK_LT (st.getMomentaryLufs(), -90.0f);
+        }
+
+        // (2) Worst-case wrap timing at 192 kHz / 32-sample blocks across 3 wraps.
+        // The old O(windowSamples) re-sum did 576k dependent double adds per meter
+        // on each wrap; the O(1) passSum replacement has no wrap spike.
+        {
+            constexpr double sr = 192000.0;
+            constexpr int blockSize = 32;
+            constexpr int wrapBlock = (int) (sr * 3.0) / blockSize;   // 18000
+            mkc::dsp::LoudnessMeter stOut;
+            mkc::dsp::LoudnessMeter stIn;
+            stOut.prepare (sr, 2, 3.0);
+            stIn.prepare (sr, 2, 3.0);
+
+            std::vector<float> ms ((size_t) blockSize, 0.05f);
+            double minWrapUs = 1.0e9;
+
+            for (int wrap = 0; wrap < 3; ++wrap)
+            {
+                for (int b = 0; b < wrapBlock; ++b)
+                {
+                    if (b == wrapBlock - 1)
+                    {
+                        const auto t0 = std::chrono::steady_clock::now();
+                        stOut.processPreWeighted (ms.data(), blockSize);
+                        stIn.processPreWeighted (ms.data(), blockSize);
+                        const auto t1 = std::chrono::steady_clock::now();
+                        const double us = std::chrono::duration<double, std::micro> (t1 - t0).count();
+                        minWrapUs = std::min (minWrapUs, us);
+                    }
+                    else
+                    {
+                        stOut.processPreWeighted (ms.data(), blockSize);
+                        stIn.processPreWeighted (ms.data(), blockSize);
+                    }
+                }
+            }
+
+            // Budget at 192 kHz / 32 samples is 166.7 us; O(1) wrap takes < 5 us.
+            CHECK_LT (minWrapUs, 150.0);
+        }
+    }
+
+    void testProcessorLimitsWhenHostSendsFewerChannelsThanPrepared()
+    {
+        LivestreamLevelerProcessor processor;
+        processor.setPlayConfigDetails (2, 2, 48000.0, 256);
+        processor.prepareToPlay (48000.0, 256);
+
+        setProcessorParameter (processor, "inTrim", 12.0f);
+        setProcessorParameter (processor, "truePeak", 2.0f); // -1.0 dBTP
+
+        const float ceilingLin = dbToGain (-1.0f);
+        juce::MidiBuffer midi;
+        float maxPeak = 0.0f;
+        double phase = 0.0;
+        const double inc = 2.0 * kPi * 1000.0 / 48000.0;
+
+        // Exercise both normal (256) and oversized (640) 1-channel buffers on a
+        // stereo-prepared processor.
+        const int blockSizes[] = { 256, 256, 256, 640, 256, 256 };
+        for (int bs : blockSizes)
+        {
+            juce::AudioBuffer<float> mono (1, bs);
+            for (int n = 0; n < bs; ++n)
+            {
+                mono.setSample (0, n, 0.9f * (float) std::sin (phase));
+                phase += inc;
+            }
+            processor.processBlock (mono, midi);
+            for (int n = 0; n < bs; ++n)
+            {
+                const float s = mono.getSample (0, n);
+                CHECK (std::isfinite (s));
+                maxPeak = std::max (maxPeak, std::abs (s));
+            }
+        }
+
+        // Without dual-mono expansion, +12 dB trim on a 0.9 sine would hit ~3.58.
+        CHECK_LE (maxPeak, ceilingLin * 1.05f);
+        CHECK_GT (processor.getLimiterGrDb(), 1.0f);
+    }
+
+    void testProcessorImpulseLandsAtReportedLatency()
+    {
+        for (const double sr : { 48000.0, 96000.0 })
+        {
+            for (const bool bypassed : { true, false })
+            {
+                LivestreamLevelerProcessor processor;
+                processor.setPlayConfigDetails (2, 2, sr, 256);
+                processor.prepareToPlay (sr, 256);
+                setProcessorParameter (processor, "bypass", bypassed ? 1.0f : 0.0f);
+                setProcessorParameter (processor, "inTrim", 0.0f);
+                setProcessorParameter (processor, "variComp", 0.0f);
+                setProcessorParameter (processor, "variSat", 0.0f);
+                setProcessorParameter (processor, "agcRange", 0.0f);
+                setProcessorParameter (processor, "pull", 0.0f);
+
+                const int reported = processor.getLatencySamples();
+                CHECK_GT (reported, 0);
+
+                const int totalSamples = reported + 512;
+                juce::AudioBuffer<float> buf (2, 256);
+                juce::MidiBuffer midi;
+                int peakIdx = -1;
+                float peakVal = 0.0f;
+
+                for (int offset = 0; offset < totalSamples; offset += 256)
+                {
+                    buf.clear();
+                    if (offset == 0)
+                    {
+                        buf.setSample (0, 0, 0.25f);
+                        buf.setSample (1, 0, 0.25f);
+                    }
+                    processor.processBlock (buf, midi);
+                    for (int n = 0; n < 256; ++n)
+                    {
+                        const float v = std::abs (buf.getSample (0, n));
+                        if (v > peakVal)
+                        {
+                            peakVal = v;
+                            peakIdx = offset + n;
+                        }
+                    }
+                }
+
+                CHECK_GT (peakVal, 0.05f);
+                CHECK (peakIdx == reported);
+            }
+        }
     }
 
     void testUserPresetNamesAreSanitizedToThePresetFolder()
@@ -8513,6 +8743,9 @@ int main()
     testUserPresetSaveLoadRoundtrip();
     testUserPresetRejectsCorruptFiles();
     testStateNestingScanSkipsQuotedTagEnds();
+    testLoudnessMeterWrapIsO1AndDriftFree();
+    testProcessorLimitsWhenHostSendsFewerChannelsThanPrepared();
+    testProcessorImpulseLandsAtReportedLatency();
     testUserPresetNamesAreSanitizedToThePresetFolder();
     testUserPresetUniqueDefaultName();
     testProcessorParameterIdsAreCurrent();

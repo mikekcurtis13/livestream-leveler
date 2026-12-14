@@ -1506,6 +1506,8 @@ private:
         const float c2 = reducing ? c2att : c2rel;
         gainDbStage1 = smoothToward (gainDbStage1, c2, gainClamped);
         gainDb       = smoothToward (gainDb,       c2, gainDbStage1);
+        if (! std::isfinite (gainDb) || ! std::isfinite (gainDbStage1))
+            gainDb = gainDbStage1 = 0.0f;
     }
 
     DialogScoreFrame updateDialogScoreState() noexcept

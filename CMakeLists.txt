@@ -17,8 +17,7 @@ include(FetchContent)
 FetchContent_Declare(
     JUCE
     GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
-    GIT_TAG        8.0.18-security
-    GIT_SHALLOW    TRUE
+    GIT_TAG        e929d107f59a7d14d826236bbe66fcc4ee46fdc8 # 8.0.18-security
 )
 FetchContent_MakeAvailable(JUCE)
 
@@ -53,10 +52,10 @@ else()
     set(STREAM_LEVELER_FORMATS VST3 Standalone)
 endif()
 
-# Default ON for local dev so the plugin lands in the system folder; CI passes OFF
-# to skip the post-build copy (it would either need admin or fail).
+# Default OFF so a bare `cmake -B build` never writes into system plugin
+# folders. Pass -DSTREAM_LEVELER_COPY_AFTER_BUILD=ON locally if desired.
 if(NOT DEFINED STREAM_LEVELER_COPY_AFTER_BUILD)
-    set(STREAM_LEVELER_COPY_AFTER_BUILD TRUE)
+    set(STREAM_LEVELER_COPY_AFTER_BUILD FALSE)
 endif()
 
 # Open-source / donationware default: trial and license activation gates are

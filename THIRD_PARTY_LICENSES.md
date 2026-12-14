@@ -159,3 +159,12 @@ DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE FONT SOFTWARE.
 ```
+
+---
+
+## 5. Steinberg VST3 SDK (GPLv3 / Proprietary Dual License)
+
+VST3 plugin builds incorporate the Steinberg VST3 SDK headers bundled with JUCE (`modules/juce_audio_processors/format_types/VST3_SDK`), used under the GNU General Public License v3.0 (compatible with this project's AGPLv3 license).
+
+- VST is a trademark of Steinberg Media Technologies GmbH, registered in Europe and other countries.
+- https://www.steinberg.net/developers/

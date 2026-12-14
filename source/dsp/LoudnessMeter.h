@@ -33,6 +33,7 @@ public:
         buffer.assign ((size_t) windowSamples, 0.0f);
         writeIdx    = 0;
         sumSq       = 0.0;
+        passSum     = 0.0;
         samplesSeen = 0;
         currentLufs.store (-100.0f, std::memory_order_relaxed);
     }
@@ -94,16 +95,16 @@ public:
 private:
     void pushSample (float msSample, int windowSamples) noexcept
     {
-        sumSq -= buffer[(size_t) writeIdx];
+        sumSq   -= buffer[(size_t) writeIdx];
         buffer[(size_t) writeIdx] = msSample;
-        sumSq += msSample;
+        sumSq   += msSample;
+        passSum += msSample;
         if (samplesSeen < windowSamples) ++samplesSeen;
         if (++writeIdx >= windowSamples)
         {
             writeIdx = 0;
-            sumSq = 0.0;
-            for (int k = 0; k < windowSamples; ++k)
-                sumSq += (double) buffer[(size_t) k];
+            sumSq    = passSum;   // exact window sum: drift cleared at O(1) cost
+            passSum  = 0.0;
         }
     }
 
@@ -113,6 +114,7 @@ private:
     int    writeIdx    {0};
     int    samplesSeen {0};   // ramps to windowSamples so a half-filled ring isn't divided by the full window
     double sumSq       {0.0};
+    double passSum     {0.0};
     std::atomic<float> currentLufs {-100.0f};
 };
 
@@ -154,6 +156,7 @@ public:
         window.assign ((size_t) windowSamples, 0.0f);
         writeIdx    = 0;
         sumSq       = 0.0;
+        passSum     = 0.0;
         samplesSeen = 0;
         hopSamples  = std::max (1, (int) std::round (sampleRateHz * 0.1));
         hopCounter  = 0;
@@ -235,16 +238,16 @@ private:
 
     void pushSample (float msSample, int windowSamples) noexcept
     {
-        sumSq -= window[(size_t) writeIdx];
+        sumSq   -= window[(size_t) writeIdx];
         window[(size_t) writeIdx] = msSample;
-        sumSq += msSample;
+        sumSq   += msSample;
+        passSum += msSample;
         if (samplesSeen < windowSamples) ++samplesSeen;
         if (++writeIdx >= windowSamples)
         {
             writeIdx = 0;
-            sumSq = 0.0;
-            for (int k = 0; k < windowSamples; ++k)
-                sumSq += (double) window[(size_t) k];
+            sumSq    = passSum;   // exact window sum: drift cleared at O(1) cost
+            passSum  = 0.0;
         }
 
         if (++hopCounter >= hopSamples)
@@ -265,6 +268,7 @@ private:
         samplesSeen       = 0;
         writeIdx          = 0;
         sumSq             = 0.0;
+        passSum           = 0.0;
         std::fill (window.begin(), window.end(), 0.0f);
         kw.reset();   // process() path; processPreWeighted uses the caller's filter
     }
@@ -314,6 +318,7 @@ private:
     std::vector<float> window;
     int    writeIdx    {0};
     double sumSq       {0.0};
+    double passSum     {0.0};
     int    samplesSeen {0};
     int    hopSamples  {4800};
     int    hopCounter  {0};

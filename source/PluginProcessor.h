@@ -436,6 +436,7 @@ private:
     int   dryDelayPos    {0};
     int   dryDelayLength {0};
     juce::AudioBuffer<float> dryScratch;
+    juce::AudioBuffer<float> dualMonoScratch;
     float bypassRamp {0.0f};
 
     // Set on prepareToPlay. A fresh insert/re-prepare has no prior output to

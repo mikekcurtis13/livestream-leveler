@@ -104,6 +104,20 @@ jobs:
           & $exe.FullName --vst3 $vst3
           if ($LASTEXITCODE -ne 0) { throw "StreamLevelerHostParity failed" }
 
+      - name: Verify zero dormant keyserver strings in Release binaries
+        shell: pwsh
+        run: |
+          $bins = @(
+            "build/StreamLeveler_artefacts/Release/VST3/Livestream Leveler.vst3/Contents/x86_64-win/Livestream Leveler.vst3",
+            "build/StreamLeveler_artefacts/Release/Standalone/Livestream Leveler.exe"
+          )
+          foreach ($bin in $bins) {
+            if (-not (Test-Path $bin)) { throw "Binary not found: $bin" }
+            if (Select-String -Path $bin -Pattern "railway.app" -SimpleMatch -Quiet) {
+              throw "Found dormant keyserver URL in $bin"
+            }
+          }
+
       - name: Stage VST3 bundle
         shell: pwsh
         run: |

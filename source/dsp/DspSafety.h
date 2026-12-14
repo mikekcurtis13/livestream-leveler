@@ -7,6 +7,8 @@ namespace mkc::dsp
 {
 inline double sanitizeSampleRate (double sampleRate) noexcept
 {
+    // Supported sample-rate range is 8–384 kHz; rates outside this range
+    // (including non-finite inputs) are clamped so filter/window sizing stays bounded.
     constexpr double kFallbackSampleRate = 48000.0;
     constexpr double kMinSampleRate = 8000.0;
     constexpr double kMaxSampleRate = 384000.0;

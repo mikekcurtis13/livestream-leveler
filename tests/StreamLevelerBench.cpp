@@ -107,24 +107,36 @@ namespace
         double elapsedSec = 0.0;
         double realtimeFactor = 0.0;
         double usPerBlock = 0.0;
+        double p99UsPerBlock = 0.0;
+        double maxUsPerBlock = 0.0;
         double nsPerFrame = 0.0;
     };
 
     template <typename ProcessBlock>
     BenchResult runBench (const std::string& name,
                           const std::vector<juce::AudioBuffer<float>>& sourceBlocks,
-                          ProcessBlock&& processBlock)
+                          ProcessBlock&& processBlock,
+                          double sampleRate = kSampleRate,
+                          int repeats = kRepeats)
     {
-        juce::AudioBuffer<float> work (2, kBlockSize);
+        const int blockSize = sourceBlocks.empty() ? kBlockSize : sourceBlocks.front().getNumSamples();
+        juce::AudioBuffer<float> work (2, blockSize);
         double sink = 0.0;
 
+        const size_t totalBlocks = (size_t) repeats * sourceBlocks.size();
+        std::vector<double> blockUs;
+        blockUs.reserve (totalBlocks);
+
         const auto start = std::chrono::steady_clock::now();
-        for (int repeat = 0; repeat < kRepeats; ++repeat)
+        for (int repeat = 0; repeat < repeats; ++repeat)
         {
             for (const auto& source : sourceBlocks)
             {
                 work.makeCopyOf (source, true);
+                const auto b0 = std::chrono::steady_clock::now();
                 processBlock (work);
+                const auto b1 = std::chrono::steady_clock::now();
+                blockUs.push_back (std::chrono::duration<double, std::micro> (b1 - b0).count());
                 sink += work.getSample (0, 0);
             }
         }
@@ -133,14 +145,26 @@ namespace
         gSink += sink;
 
         const auto elapsed = std::chrono::duration<double> (stop - start).count();
-        const double processedFrames = (double) kRepeats * (double) sourceBlocks.size() * (double) kBlockSize;
-        const double processedSec = processedFrames / kSampleRate;
+        const double processedFrames = (double) totalBlocks * (double) blockSize;
+        const double processedSec = processedFrames / sampleRate;
+
+        double p99Us = 0.0;
+        double maxUs = 0.0;
+        if (! blockUs.empty())
+        {
+            std::sort (blockUs.begin(), blockUs.end());
+            const size_t p99Idx = std::min (blockUs.size() - 1, (blockUs.size() * 99) / 100);
+            p99Us = blockUs[p99Idx];
+            maxUs = blockUs.back();
+        }
 
         BenchResult result;
         result.name = name;
         result.elapsedSec = elapsed;
         result.realtimeFactor = processedSec / elapsed;
-        result.usPerBlock = elapsed * 1.0e6 / ((double) kRepeats * (double) sourceBlocks.size());
+        result.usPerBlock = elapsed * 1.0e6 / (double) std::max<size_t> (1, totalBlocks);
+        result.p99UsPerBlock = p99Us;
+        result.maxUsPerBlock = maxUs;
         result.nsPerFrame = elapsed * 1.0e9 / processedFrames;
         return result;
     }
@@ -149,7 +173,9 @@ namespace
     {
         std::cout << r.name
                   << ": " << r.realtimeFactor << "x realtime"
-                  << ", " << r.usPerBlock << " us/block"
+                  << ", avg " << r.usPerBlock << " us/block"
+                  << ", p99 " << r.p99UsPerBlock << " us"
+                  << ", max " << r.maxUsPerBlock << " us"
                   << ", " << r.nsPerFrame << " ns/stereo-frame"
                   << '\n';
     }
@@ -341,6 +367,38 @@ int main()
 
     runFullProcessor ("Full processor (processBlock + meters + dry delay)", cleanBlocks);
     runFullProcessor ("Full processor + unsafe spikes", unsafeBlocks);
+
+    // Worst-case low-latency high-rate check: 192 kHz / 32-sample blocks for
+    // > 4 s of audio (crosses the 3 s short-term loudness meter wrap).
+    {
+        constexpr double kHighRate = 192000.0;
+        constexpr int kSmallBlock = 32;
+        constexpr int kPoolBlocks = 64;
+        constexpr int kHighRepeats = 400;   // 64 * 400 * 32 / 192000 = 4.27 s
+
+        std::vector<juce::AudioBuffer<float>> hiBlocks;
+        hiBlocks.reserve (kPoolBlocks);
+        for (int i = 0; i < kPoolBlocks; ++i)
+        {
+            hiBlocks.emplace_back (2, kSmallBlock);
+            fillProgramBlock (hiBlocks.back(), i);
+        }
+
+        LivestreamLevelerProcessor processor;
+        processor.setLicensedForTest (true);
+        processor.setRateAndBufferSizeDetails (kHighRate, kSmallBlock);
+        processor.prepareToPlay (kHighRate, kSmallBlock);
+        juce::MidiBuffer midi;
+
+        printResult (runBench ("Full processor 192kHz/32-sample (4.3 s, crosses 3 s wrap)",
+                               hiBlocks,
+                               [&] (juce::AudioBuffer<float>& buffer)
+                               {
+                                   processor.processBlock (buffer, midi);
+                               },
+                               kHighRate,
+                               kHighRepeats));
+    }
 
     std::cout << "sink=" << gSink << '\n';
     return 0;
