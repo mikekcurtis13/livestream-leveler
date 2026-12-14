@@ -10,21 +10,14 @@ on:
 jobs:
   build-windows:
     runs-on: windows-latest
-    # Pins Azure OIDC to one Entra FIC for both main and v* tags.
-    # Subject: repo:mikekcurtis13/livestream-leveler:environment:windows-signing
-    # Do not add required reviewers — that would gate every Windows CI run
-    # (tests now also run on pull_request). Signing steps below are tag-only.
-    environment: windows-signing
-
-    # Tag pushes need write access to create the Release. id-token:write
-    # is required for Azure OIDC (Artifact Signing) — no client secret.
     permissions:
-      contents: write
-      id-token: write
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Read version from CMakeLists.txt
         id: version
@@ -89,6 +82,11 @@ jobs:
         shell: pwsh
         run: |
           Invoke-WebRequest -Uri "https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_Windows.zip" -OutFile pluginval.zip
+          $expectedHash = "c08e61ce3b96db41636f8ec7e76f4c7e2c13ebdac7fa1b5a1f52b4f32ec715ab"
+          $actualHash = (Get-FileHash -Algorithm SHA256 pluginval.zip).Hash.ToLowerInvariant()
+          if ($actualHash -ne $expectedHash) {
+            throw "pluginval_Windows.zip SHA-256 mismatch: expected $expectedHash, got $actualHash"
+          }
           Expand-Archive pluginval.zip -DestinationPath pluginval
           $vst3 = "build/StreamLeveler_artefacts/Release/VST3/Livestream Leveler.vst3"
           & "pluginval/pluginval.exe" --strictness-level 10 --timeout-ms 120000 --validate $vst3 2>&1 | Tee-Object -FilePath pluginval.log
@@ -144,16 +142,62 @@ jobs:
           Copy-Item -Path $src -Destination stage-standalone
           Get-ChildItem -Path stage-standalone -Recurse | Select-Object FullName, Length
 
+      - name: Upload staged VST3 artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: LivestreamLeveler-${{ steps.version.outputs.version }}-windows-vst3-staged
+          path: stage
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload staged Standalone artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: LivestreamLeveler-${{ steps.version.outputs.version }}-windows-standalone-staged
+          path: stage-standalone
+          if-no-files-found: error
+          retention-days: 7
+
+  # ── Release job (tag pushes only): sign, package, attest, publish ───
+  # Separated from build-windows so the `windows-signing` environment can
+  # enforce deployment tag rules (v* only) and/or required reviewers
+  # without ever gating pull_request or main CI builds.
+  # Entra FIC subject: repo:mikekcurtis13/livestream-leveler:environment:windows-signing
+  release-windows:
+    needs: build-windows
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    environment: windows-signing
+
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Download staged VST3 artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: LivestreamLeveler-${{ needs.build-windows.outputs.version }}-windows-vst3-staged
+          path: stage
+
+      - name: Download staged Standalone artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: LivestreamLeveler-${{ needs.build-windows.outputs.version }}-windows-standalone-staged
+          path: stage-standalone
+
       # ── Authenticode via Azure Artifact Signing (OIDC) ───────────────
       # Publisher identity: movement-brands-llc / mkc-public (East US).
       # Signs the staged standalone EXE + VST3 binary here, then the
       # Inno setup EXE after compile. Needs AZURE_{CLIENT,TENANT,SUBSCRIPTION}_ID
       # secrets and an Entra federated credential whose subject is
-      # repo:mikekcurtis13/livestream-leveler:environment:windows-signing
-      # (not refs/heads/main or refs/tags/v*).
+      # repo:mikekcurtis13/livestream-leveler:environment:windows-signing.
       - name: Azure login (OIDC)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: azure/login@v3
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
@@ -162,7 +206,6 @@ jobs:
       # artifact-signing-action installs its PowerShell module from PSGallery;
       # some windows-latest images ship without that repository registered.
       - name: Ensure PowerShell Gallery
-        if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
           [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -172,8 +215,7 @@ jobs:
           Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
 
       - name: Sign Windows binaries
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: azure/artifact-signing-action@v2
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2
         with:
           endpoint: https://eus.codesigning.azure.net/
           signing-account-name: movement-brands-llc
@@ -186,7 +228,6 @@ jobs:
             ${{ github.workspace }}\stage\Livestream Leveler.vst3\Contents\x86_64-win\Livestream Leveler.vst3
 
       - name: Verify Windows binary signatures
-        if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
           $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
@@ -202,24 +243,23 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "signature verification failed on $t" }
           }
 
-      - name: Upload VST3 artifact
-        uses: actions/upload-artifact@v4
+      - name: Upload signed VST3 artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: LivestreamLeveler-${{ steps.version.outputs.version }}-windows-vst3
+          name: LivestreamLeveler-${{ needs.build-windows.outputs.version }}-windows-vst3
           path: stage
           if-no-files-found: error
           retention-days: 30
 
-      - name: Upload Standalone artifact
-        uses: actions/upload-artifact@v4
+      - name: Upload signed Standalone artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: LivestreamLeveler-${{ steps.version.outputs.version }}-windows-standalone
+          name: LivestreamLeveler-${{ needs.build-windows.outputs.version }}-windows-standalone
           path: stage-standalone
           if-no-files-found: error
           retention-days: 30
 
       - name: Ensure Inno Setup
-        if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
           if (Get-Command ISCC.exe -ErrorAction SilentlyContinue) {
@@ -227,7 +267,7 @@ jobs:
             exit 0
           }
 
-          choco install innosetup --no-progress -y
+          choco install innosetup --version=6.7.1 --no-progress -y
 
           $candidatePaths = @(
             "${env:ProgramFiles(x86)}\Inno Setup 6",
@@ -249,12 +289,11 @@ jobs:
           }
 
       - name: Build Windows installer
-        if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path installer-output -Force | Out-Null
 
-          $version = "${{ steps.version.outputs.version }}"
+          $version = "${{ needs.build-windows.outputs.version }}"
           $standalone = (Resolve-Path "stage-standalone/Livestream Leveler.exe").Path
           $vst3 = (Resolve-Path "stage/Livestream Leveler.vst3").Path
           $output = (Resolve-Path "installer-output").Path
@@ -278,8 +317,7 @@ jobs:
           Get-ChildItem -Path installer-output -Recurse | Select-Object FullName, Length
 
       - name: Sign Windows installer
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: azure/artifact-signing-action@v2
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2
         with:
           endpoint: https://eus.codesigning.azure.net/
           signing-account-name: movement-brands-llc
@@ -287,65 +325,62 @@ jobs:
           file-digest: SHA256
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
-          files: ${{ github.workspace }}\installer-output\LivestreamLeveler-${{ steps.version.outputs.version }}-windows-setup.exe
+          files: ${{ github.workspace }}\installer-output\LivestreamLeveler-${{ needs.build-windows.outputs.version }}-windows-setup.exe
 
       - name: Verify Windows installer signature
-        if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
           $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
             Sort-Object FullName -Descending | Select-Object -First 1
           if (-not $signtool) { throw "signtool.exe not found in the Windows SDK." }
-          $installer = "installer-output\LivestreamLeveler-${{ steps.version.outputs.version }}-windows-setup.exe"
+          $installer = "installer-output\LivestreamLeveler-${{ needs.build-windows.outputs.version }}-windows-setup.exe"
           & $signtool.FullName verify /pa $installer
           if ($LASTEXITCODE -ne 0) { throw "Installer signature verification failed" }
           $hash = (Get-FileHash -Algorithm SHA256 $installer).Hash.ToLowerInvariant()
-          "$hash  LivestreamLeveler-${{ steps.version.outputs.version }}-windows-setup.exe" |
-            Out-File -Encoding ascii -FilePath "installer-output/LivestreamLeveler-${{ steps.version.outputs.version }}-windows.sha256"
+          "$hash  LivestreamLeveler-${{ needs.build-windows.outputs.version }}-windows-setup.exe" |
+            Out-File -Encoding ascii -FilePath "installer-output/LivestreamLeveler-${{ needs.build-windows.outputs.version }}-windows.sha256"
           Write-Host "Signed installer SHA-256: $hash"
 
       - name: Upload Installer artifact
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: LivestreamLeveler-${{ steps.version.outputs.version }}-windows-installer
+          name: LivestreamLeveler-${{ needs.build-windows.outputs.version }}-windows-installer
           path: installer-output/*.exe
           if-no-files-found: error
           retention-days: 30
 
-      # ── Release flow (tag pushes only) ─────────────────────────────
-      # On any v* tag, zip the signed Windows VST3 and Standalone artifacts
-      # (with LICENSE + THIRD_PARTY_LICENSES.md) and attach them, plus the
-      # signed Windows installer and SHA-256 file, directly to this repo's
-      # GitHub Release. The macOS job publishes its .pkg to the same tag.
-
       - name: Zip VST3 bundle for release
-        if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
-          $zipName = "LivestreamLeveler-${{ steps.version.outputs.version }}-windows-vst3.zip"
+          $zipName = "LivestreamLeveler-${{ needs.build-windows.outputs.version }}-windows-vst3.zip"
           Compress-Archive -Path "stage/Livestream Leveler.vst3", "LICENSE", "THIRD_PARTY_LICENSES.md" -DestinationPath $zipName
           Write-Host "Created $zipName"
 
       - name: Zip Standalone app for release
-        if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
-          $zipName = "LivestreamLeveler-${{ steps.version.outputs.version }}-windows-standalone.zip"
+          $zipName = "LivestreamLeveler-${{ needs.build-windows.outputs.version }}-windows-standalone.zip"
           Compress-Archive -Path "stage-standalone/Livestream Leveler.exe", "LICENSE", "THIRD_PARTY_LICENSES.md" -DestinationPath $zipName
           Write-Host "Created $zipName"
 
       - name: Stable-name the installer for release
-        if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
           # Fixed name so /releases/latest/download/ resolves cleanly.
-          Copy-Item "installer-output/LivestreamLeveler-${{ steps.version.outputs.version }}-windows-setup.exe" `
+          Copy-Item "installer-output/LivestreamLeveler-${{ needs.build-windows.outputs.version }}-windows-setup.exe" `
                     "installer-output/LivestreamLeveler-Windows-Setup.exe"
 
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-path: |
+            LivestreamLeveler-${{ needs.build-windows.outputs.version }}-windows-vst3.zip
+            LivestreamLeveler-${{ needs.build-windows.outputs.version }}-windows-standalone.zip
+            installer-output/LivestreamLeveler-${{ needs.build-windows.outputs.version }}-windows-setup.exe
+            installer-output/LivestreamLeveler-Windows-Setup.exe
+
       - name: Publish to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           tag_name: ${{ github.ref_name }}
@@ -356,11 +391,11 @@ jobs:
             - **Source commit:** `${{ github.sha }}`
             - **Built with:** `STREAM_LEVELER_ENABLE_LICENSING=OFF`, `STREAM_LEVELER_ENABLE_BETA_EXPIRY=OFF`, `STREAM_LEVELER_ENABLE_LEGACY_BETA_KEYS=OFF`
           files: |
-            LivestreamLeveler-${{ steps.version.outputs.version }}-windows-vst3.zip
-            LivestreamLeveler-${{ steps.version.outputs.version }}-windows-standalone.zip
-            installer-output/LivestreamLeveler-${{ steps.version.outputs.version }}-windows-setup.exe
+            LivestreamLeveler-${{ needs.build-windows.outputs.version }}-windows-vst3.zip
+            LivestreamLeveler-${{ needs.build-windows.outputs.version }}-windows-standalone.zip
+            installer-output/LivestreamLeveler-${{ needs.build-windows.outputs.version }}-windows-setup.exe
             installer-output/LivestreamLeveler-Windows-Setup.exe
-            installer-output/LivestreamLeveler-${{ steps.version.outputs.version }}-windows.sha256
+            installer-output/LivestreamLeveler-${{ needs.build-windows.outputs.version }}-windows.sha256
           draft: false
           prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true

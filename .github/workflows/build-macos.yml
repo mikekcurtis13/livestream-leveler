@@ -23,13 +23,16 @@ jobs:
   build-macos:
     runs-on: macos-latest
 
-    # Tag pushes publish the signed .pkg directly to this repo's GitHub Release.
+    # Tag pushes publish the signed .pkg directly to this repo's GitHub Release
+    # and attach SLSA build-provenance attestations (id-token + attestations).
     permissions:
       contents: write
+      id-token: write
+      attestations: write
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Read version from CMakeLists.txt
         id: version
@@ -84,6 +87,7 @@ jobs:
         run: |
           curl -fsSL -o pluginval.zip \
             https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_macOS.zip
+          echo "3c4c533bda0c5059eea3ddaea752d757ee2025041f0f47e6bcb0e87f6082b29f  pluginval.zip" | shasum -a 256 -c -
           unzip -q pluginval.zip
           pluginval.app/Contents/MacOS/pluginval \
             --strictness-level 10 --timeout-ms 120000 \
@@ -252,9 +256,17 @@ jobs:
           fi
           pkill -f "[L]ivestream Leveler.app/Contents/MacOS/Livestream Leveler" || true
 
+      - name: Attest build provenance
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-path: |
+            dist/LivestreamLeveler-${{ steps.version.outputs.version }}.pkg
+            dist/LivestreamLeveler-macOS.pkg
+
       - name: Publish to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           tag_name: ${{ github.ref_name }}

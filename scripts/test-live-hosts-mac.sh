@@ -77,6 +77,8 @@ if [[ ! -x "$PV_BIN" ]]; then
     mkdir -p "$PV_DIR"
     curl -fsSL -o "$PV_DIR/pluginval.zip" \
         https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_macOS.zip
+    echo "3c4c533bda0c5059eea3ddaea752d757ee2025041f0f47e6bcb0e87f6082b29f  $PV_DIR/pluginval.zip" \
+        | shasum -a 256 -c -
     unzip -q -o "$PV_DIR/pluginval.zip" -d "$PV_DIR"
 fi
 
