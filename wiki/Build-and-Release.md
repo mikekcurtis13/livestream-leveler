@@ -47,6 +47,6 @@ Optional golden-audio tests take WAV paths as CMake cache variables (`STREAM_LEV
 
 `.github/workflows/build-windows.yml` runs tests on pull requests and on `main`. Signing and the installer are tag-only.
 
-`.github/workflows/build-macos.yml` runs on `v*` tags, PRs touching source/tests/CMake, and `workflow_dispatch`. A tag must match `project(StreamLeveler VERSION …)` in `CMakeLists.txt` (`v1.1.1` or `v1.1.1-rc1`). Signed, notarized macOS installers and signed Windows installers/ZIPs publish directly to this repository's GitHub Releases with SHA-256 checksums.
+`.github/workflows/build-macos.yml` runs on `v*` tags, PRs touching source/tests/CMake, and `workflow_dispatch`. A tag must match `project(StreamLeveler VERSION …)` in `CMakeLists.txt` (`v1.1.2` or `v1.1.2-rc1`). Signed, notarized macOS installers and signed Windows installers/ZIPs publish directly to this repository's GitHub Releases with SHA-256 checksums.
 
 Local macOS post-build also ad-hoc signs each bundle after swapping `Icon.icns`, and stamps a Bluetooth usage string on the Standalone `Info.plist`. That seal is what lets microphone permission persist across relaunch.
