@@ -230,6 +230,7 @@ public:
     void setLicensedForTest (bool b) noexcept { licensed.store (b, std::memory_order_relaxed); }
     void forceDemoExpiredForTest()   noexcept { forceTrialExpiredForTest = true; }
     void setTrialTamperedForTest (bool b) noexcept { trialTampered.store (b, std::memory_order_relaxed); }
+    int samplesUntilDetectorHopForTest() const noexcept { return flatness.samplesUntilNextHop(); }
     // Offline renderer only: pin AGC max boost without changing Range/cut.
     // Negative leaves the Range × 2.0 mapping in place.
     void setOfflineMaxBoostDb (float db) noexcept { offlineMaxBoostDb = db; }
