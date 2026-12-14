@@ -378,7 +378,7 @@
 <h2 class="section" id="install"><span class="accent"></span>Install</h2>
 
 <ol>
-  <li>Run the installer from the <code>.dmg</code> (macOS) or the Windows setup <code>.exe</code>. The macOS installer puts AU/VST3 in the standard system locations and the Standalone app in <code>/Applications</code>; the Windows installer puts the app in Program Files and the VST3 in the common VST3 folder.</li>
+  <li>Run the installer <code>.pkg</code> (macOS) or the Windows setup <code>.exe</code>. The macOS installer puts AU/VST3 in the standard system locations and the Standalone app in <code>/Applications</code>; the Windows installer puts the app in Program Files and the VST3 in the common VST3 folder.</li>
   <li>Restart your DAW or rescan plugins. Livestream Leveler shows up under <strong>Michael Curtis</strong> and runs unlocked out of the box — no license key, account, or internet connection required.</li>
 </ol>
 
@@ -605,7 +605,7 @@
   <dt><code>/ll/1/knob/truePeak</code></dt><dd>dBTP: −1.0 to −6.0 in 0.5 steps</dd>
 </dl>
 
-<p>Outbound (feedback, 10 Hz): <code>/ll/1/agc/gr</code> (AGC gain, dB, positive = cutting), <code>/ll/1/meter/lufsS</code> (short-term LUFS), <code>/ll/1/meter/limGr</code> (limiter GR, dB), <code>/ll/1/alarm/agc</code> (0/1 — engages when the limiter has been working hard over the last 10 s), and <code>/ll/1/license/state</code> (<code>pending</code> / <code>demo</code> / <code>licensed</code> / <code>expired</code>). Knob values echo back on change to the same <code>/ll/1/knob/…</code> addresses.</p>
+<p>Outbound (feedback, 10 Hz): <code>/ll/1/agc/gr</code> (AGC gain, dB, positive = cutting), <code>/ll/1/meter/lufsS</code> (short-term LUFS), <code>/ll/1/meter/limGr</code> (limiter GR, dB), <code>/ll/1/alarm/agc</code> (0/1 — engages when the limiter has been working hard over the last 10 s), and <code>/ll/1/license/state</code> (legacy compatibility field — always emits <code>licensed</code> in open-source builds). Knob values echo back on change to the same <code>/ll/1/knob/…</code> addresses.</p>
 
 <p>Values are plain floats (int accepted inbound) in real units, not normalized.</p>
 
@@ -646,7 +646,7 @@
   <li>A short audio example if you can capture one</li>
 </ul>
 
-<p>Updates are pushed through the same installer — check <a href="https://producedbymkc.com">producedbymkc.com</a> for the latest build.</p>
+<p>Updates are published through <a href="https://github.com/mikekcurtis13/livestream-leveler/releases">GitHub Releases</a> and <a href="https://producedbymkc.com">producedbymkc.com</a> using the same installer.</p>
 
 <h2 class="section" id="credits"><span class="accent"></span>Acknowledgments</h2>
 

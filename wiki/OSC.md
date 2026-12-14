@@ -18,7 +18,7 @@ A second plugin instance will fail to bind 9000 and silently drop inbound. Outbo
 | `/ll/1/agc/gr` | 10 Hz | Signed dB. Positive is cut, negative is boost. |
 | `/ll/1/meter/lufsS` | 10 Hz | Short-term LUFS |
 | `/ll/1/meter/limGr` | 10 Hz | Limiter GR, ≥ 0 |
-| `/ll/1/license/state` | on change | `licensed`, `demo`, `pending`, or `expired` |
+| `/ll/1/license/state` | on change | Legacy compatibility field — always emits `licensed` in default open-source builds |
 | `/ll/1/alarm/agc` | on change | 0 or 1. Limiter engaged ≥ 2 s cumulative inside 10 s. |
 | `/ll/1/knob/<name>` | on change | Real parameter value, not 0…1 |
 

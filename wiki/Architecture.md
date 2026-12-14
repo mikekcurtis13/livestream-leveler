@@ -2,7 +2,7 @@
 
 [Home](Home.md) · [Signal chain](Signal-Chain.md)
 
-`LivestreamLevelerProcessor` (`source/PluginProcessor.h`) owns the audio path, license state, and the editor. DSP classes live as values on the processor. `OscBridge` is a `unique_ptr` so the processor header can forward-declare it.
+`LivestreamLevelerProcessor` (`source/PluginProcessor.h`) owns the audio path, presets, OSC bridge, and the editor. DSP classes live as values on the processor. `OscBridge` is a `unique_ptr` so the processor header can forward-declare it. (In default open-source builds, `STREAM_LEVELER_ENABLE_LICENSING=OFF`, so the processor starts unlocked with no trial or network activation.)
 
 ```mermaid
 flowchart TB
@@ -12,24 +12,24 @@ flowchart TB
     subgraph proc [LivestreamLevelerProcessor]
         Internal[internalParams — engine knobs]
         Chain[processInternalChunk]
-        License[license + trial atomics]
+        Presets[FactoryPresets + .slvp user presets]
         OSC[OscBridge]
     end
     subgraph dsp [source/dsp]
-        Flat[SpectralFlatness]
+        Flat[SpectralFlatness + NeuralVad]
         AGC[AgcLoop]
         VC[VariComp]
         VS[VariSaturator]
         Lim[TruePeakLimiter]
         Meters[LoudnessMeter x3 + input short-term]
     end
-    Editor[LivestreamLevelerEditor]
+    Editor[LivestreamLevelerEditor + PresetBar]
     APVTS --> Chain
     Internal --> Chain
+    Presets --> APVTS
     Chain --> Flat --> AGC --> VC --> VS --> Lim
     Lim --> Meters
     Chain --> Editor
-    License --> Chain
     OSC --> APVTS
     proc --> Editor
 ```
@@ -76,8 +76,8 @@ Reported latency equals the true-peak limiter (`4×` oversampling plus 1 ms look
 
 ## Editor
 
-`PluginEditor.cpp` is the meters, the three knobs, Learn, Show Mode, the trial/activate overlay, and standalone input mute. Unit tests compile the processor with `STREAM_LEVELER_PROCESSOR_TEST`, and `createEditor()` returns null in that build. The test binary also forces `licensed = true` after load so DSP tests are not stuck in passthrough.
+`PluginEditor.cpp` is the meters, the three knobs, Learn, Show Mode, `PresetBar`, standalone input mute, and (only when `STREAM_LEVELER_ENABLE_LICENSING=ON`) the dormant trial/activate overlay. Unit tests compile the processor with `STREAM_LEVELER_PROCESSOR_TEST`, and `createEditor()` returns null in that build.
 
 ## Standalone
 
-On macOS, CMake patches JUCE's `juce_StandaloneFilterWindow.h` so Audio/MIDI Settings calls `mkc::launchStandaloneAudioSettings`. That panel is mono-aware: one input and one output when Mono is on. The standalone app starts with input muted. Post-build copies a hand-built `Icon.icns` and ad-hoc signs the bundle so microphone permission sticks.
+On all platforms, CMake runs `scripts/patch_juce_standalone.py` against JUCE's fetched `juce_StandaloneFilterWindow.h` so Audio/MIDI Settings calls `mkc::launchStandaloneAudioSettings` (`source/StandaloneAudioSettings.cpp`). That panel is mono-aware: one input and one output when Mono is on. `source/StandaloneDeviceLock.h` pins the chosen I/O device and logs device events to `~/Library/Logs/Livestream Leveler/io-lock.log`. The standalone app starts with input muted. On macOS, post-build copies a hand-built `Icon.icns` and ad-hoc signs the bundle so microphone permission sticks.

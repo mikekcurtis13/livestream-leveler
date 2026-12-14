@@ -6,12 +6,10 @@
 
 ```mermaid
 flowchart TD
-    A[Sanitize input] --> B{Licensed or active trial?}
-    B -->|no, ramp already dry| P[Memcpy latency-matched dry and return]
-    B -->|yes, or still fading| C[Capture dry delay]
+    A[Sanitize input] --> C[Capture dry delay]
     C --> D[Input Trim ramp]
     D --> E[Input short-term LUFS]
-    E --> F[Spectral flatness]
+    E --> F[SpectralFlatness + NeuralVad]
     F --> G[AgcLoop]
     G --> H[LF surge detector]
     H --> I[Vari Comp]
@@ -25,19 +23,15 @@ flowchart TD
 
 ## Passthrough
 
-Audio is dry when any of these is true:
+In default open-source builds (`STREAM_LEVELER_ENABLE_LICENSING=OFF`, `STREAM_LEVELER_ENABLE_BETA_EXPIRY=OFF`), the plugin is always unlocked and never enters license/trial passthrough.
 
-- A beta build is past the date in `BetaConfig.h` (paid builds compile this gate off).
-- Unlicensed and the 14-day trial was never started.
-- Unlicensed and the trial has expired or the clock was rolled back.
-
-The cheap memcpy path runs only after the 50 ms bypass ramp has landed on dry. Expiry mid-stream fades out instead of jumping. While that fade runs, the wet chain still processes. Once the memcpy path is taken, `wetChainStale` is set. The next activation resets AGC, flatness, comp, sat, and limiter, pre-rolls about 0.5 s with the output held dry, then fades in. Host bypass does not take this path — the chain stays warm.
+If built with the dormant legacy licensing or beta-expiry flags turned `ON`, audio is dry when the beta date in `BetaConfig.h` has passed or the 14-day trial is not active/expired. In that legacy mode, the cheap memcpy path runs only after the 50 ms bypass ramp has landed on dry, and `wetChainStale` resets and pre-rolls the chain on activation. Host bypass never takes the stale-chain path — the wet detectors stay warm so un-bypassing does not re-attack the AGC from unity.
 
 ## Stages
 
 **Input Trim.** Static gain, −24 … +24 dB, ramped across the block. Dry delay is captured before it, so bypass is the untrimmed input. The input short-term meter taps here, post-trim and pre-AGC, which is the IN half of the LUFS bar.
 
-**Spectral flatness** (`SpectralFlatness`) runs on the pre-gain-into-AGC buffer and is pushed into `AgcLoop::setSpectralFlatness` before `process`. A pure tone reads collapsed; speech reads flatter. The offline renderer computes this from real audio. Unit tests can inject it.
+**Spectral flatness & Neural VAD** (`SpectralFlatness`, `NeuralVad`) run on the pre-gain-into-AGC buffer and push spectral flatness plus `NeuralVad` speech/music/singing probabilities into `AgcLoop` before `process`. A pure tone reads collapsed; speech reads flatter. The offline renderer computes both from real audio. Unit tests can also inject flatness directly.
 
 **AGC** (`AgcLoop`). K-weighted detector, smoothed mean-square, dB ballistics, gain. Speed 0 is about 5 s attack / 8 s release. Speed 10 is about 200 ms / 700 ms. Default speed 5 sits on that log map. Floor freezes the integrator below `gateLufs` so room tone is not lifted. Detail is [AGC and voice](AGC.md).
 

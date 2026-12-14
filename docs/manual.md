@@ -38,7 +38,7 @@ While you mix FOH, Livestream Leveler helps you wrangle:
 
 ## Install
 
-1. Run the installer from the `.dmg` (macOS) or the Windows setup `.exe`. The macOS installer puts AU/VST3 in the standard system locations and the Standalone app in `/Applications`; the Windows installer puts the app in Program Files and the VST3 in the common VST3 folder.
+1. Run the installer `.pkg` (macOS) or the Windows setup `.exe`. The macOS installer puts AU/VST3 in the standard system locations and the Standalone app in `/Applications`; the Windows installer puts the app in Program Files and the VST3 in the common VST3 folder.
 2. Restart your DAW or rescan plugins. Livestream Leveler shows up under **Michael Curtis** and runs unlocked out of the box — no license key, account, or internet connection required.
 
 > **Standalone first launch:** the app starts with audio input muted to prevent accidental speaker feedback. Pick your input/output device from **Options → Audio/MIDI Settings**, then click **Unmute Input** when your routing is safe. See [Standalone notes](#standalone-notes).
@@ -209,7 +209,7 @@ Inbound (control):
 | `/ll/1/knob/floor` | LUFS, −60 to −20 |
 | `/ll/1/knob/truePeak` | dBTP: −1.0 to −6.0 in 0.5 steps |
 
-Outbound (feedback, 10 Hz): `/ll/1/agc/gr` (AGC gain, dB, positive = cutting), `/ll/1/meter/lufsS` (short-term LUFS), `/ll/1/meter/limGr` (limiter GR, dB), `/ll/1/alarm/agc` (0/1 — engages when the limiter has been working hard over the last 10 s), and `/ll/1/license/state` (`pending` / `demo` / `licensed` / `expired`). Knob values echo back on change to the same `/ll/1/knob/…` addresses.
+Outbound (feedback, 10 Hz): `/ll/1/agc/gr` (AGC gain, dB, positive = cutting), `/ll/1/meter/lufsS` (short-term LUFS), `/ll/1/meter/limGr` (limiter GR, dB), `/ll/1/alarm/agc` (0/1 — engages when the limiter has been working hard over the last 10 s), and `/ll/1/license/state` (legacy compatibility field — always emits `licensed` in open-source builds). Knob values echo back on change to the same `/ll/1/knob/…` addresses.
 
 Values are plain floats (int accepted inbound) in real units, not normalized.
 
@@ -252,7 +252,7 @@ Found something weird, have a workflow question, or want to request a feature? E
 - What the chain looked like before / after
 - A short audio example if you can capture one
 
-Updates are pushed through the same installer — check [producedbymkc.com](https://producedbymkc.com) for the latest build.
+Updates are published through [GitHub Releases](https://github.com/mikekcurtis13/livestream-leveler/releases) and [producedbymkc.com](https://producedbymkc.com) using the same installer.
 
 ---
 

@@ -12,7 +12,9 @@ Voice Offset (parameter `voiceBias`, default 7, range 0…10) is the maximum dia
 
 ## What counts as voice
 
-The detector is modulation and spectrum, not level. Quiet speech still scores as voice. The processor's FFT supplies spectral flatness; tests call `AgcLoop::setSpectralFlatness` directly (~0.15 reads as speech, ~0.01 as a tone).
+Since v1.1.0, voice detection combines a causal pure-C++20 1D-TCN classifier (`source/dsp/NeuralVad.h`, static weights in `source/dsp/NeuralVadWeights.h`, trained via `analysis/neural_vad/`) with the scalar acoustic detector (`PhysicsHybrid` inside `source/dsp/AgcLoop.h`). `SpectralFlatness` computes both the 35-feature frame for `NeuralVad` and spectral flatness, pushing probabilities and flatness into `AgcLoop` before `process()`. At ultrasonic sample rates (352.8/384 kHz), `NeuralVad` falls back gracefully to the scalar detector.
+
+The scalar detector is modulation and spectrum, not level. Quiet speech still scores as voice. Unit tests that drive `AgcLoop` directly can inject spectral flatness via `AgcLoop::setSpectralFlatness` (~0.15 reads as speech, ~0.01 as a tone).
 
 Speech-band crest factor is not part of the voice score. It only scales how deep a music bed is allowed to go. A high-crest sine will not take the dialog path. Harmonicity also suppresses sustained tones, so a flute or a hum gets almost no lift: no Voice Bias, no dialog floor, and the music-quiet reductions still apply.
 

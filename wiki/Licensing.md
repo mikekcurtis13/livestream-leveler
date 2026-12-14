@@ -1,8 +1,12 @@
-# Licensing and trial
+# Licensing and trial (dormant legacy path)
 
 [Home](Home.md) · [Architecture](Architecture.md)
 
-Audio processing never waits on the network. Activation and deactivation do. Until a machine is licensed or a trial is started, the chain is the dry passthrough in [Signal chain](Signal-Chain.md).
+> **Default open-source builds (`STREAM_LEVELER_ENABLE_LICENSING=OFF`, `STREAM_LEVELER_ENABLE_BETA_EXPIRY=OFF`) do NOT use any of the machinery below.** The plugin starts immediately unlocked (`licensed = true`), skips `getMachineId()` and trial disk writes, compiles out the network activation workers in `source/PluginProcessor.cpp`, and requires no license key or internet connection.
+>
+> The documentation below is retained only as a reference for the dormant `#if STREAM_LEVELER_ENABLE_LICENSING` code still present in the repository (and exercised by `StreamLevelerTests`).
+
+Audio processing never waits on the network. When compiled with `STREAM_LEVELER_ENABLE_LICENSING=ON`, activation and deactivation run on off-audio worker threads, and until a machine is licensed or a trial is started, the chain is the dry passthrough in [Signal chain](Signal-Chain.md).
 
 ```mermaid
 stateDiagram-v2
