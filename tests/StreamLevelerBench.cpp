@@ -38,15 +38,15 @@ namespace
         return (float) shifted * (1.0f / 8388608.0f);
     }
 
-    void fillProgramBlock (juce::AudioBuffer<float>& buffer, int blockIndex)
+    void fillProgramBlock (juce::AudioBuffer<float>& buffer, int blockIndex, double sampleRate = kSampleRate)
     {
         static double musicPhase = 0.0;
         static double speechPhase = 0.0;
         static uint32_t noiseState = 0x12345678u;
 
-        const double musicInc = 2.0 * kPi * 997.0 / kSampleRate;
-        const double bassInc = 2.0 * kPi * 73.0 / kSampleRate;
-        const double speechInc = 2.0 * kPi * 181.0 / kSampleRate;
+        const double musicInc = 2.0 * kPi * 997.0 / sampleRate;
+        const double bassInc = 2.0 * kPi * 73.0 / sampleRate;
+        const double speechInc = 2.0 * kPi * 181.0 / sampleRate;
 
         const bool speechLike = (blockIndex % 7) >= 4;
         const float gain = speechLike ? dbToGain (-24.0f) : dbToGain (-12.0f);
@@ -381,7 +381,7 @@ int main()
         for (int i = 0; i < kPoolBlocks; ++i)
         {
             hiBlocks.emplace_back (2, kSmallBlock);
-            fillProgramBlock (hiBlocks.back(), i);
+            fillProgramBlock (hiBlocks.back(), i, kHighRate);
         }
 
         LivestreamLevelerProcessor processor;

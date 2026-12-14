@@ -6343,15 +6343,18 @@ namespace
         processor.getStateInformation (state);
         CHECK (! LivestreamLevelerProcessor::stateNestingTooDeep (state.getData(), (int) state.getSize()));
 
-        // Comments, CDATA, DOCTYPE, and processing instructions cannot spoof
-        // closing tags to bypass the nesting-depth guard.
+        // Comments, CDATA, DOCTYPE, processing instructions, whitespace after '<',
+        // and unclosed quotes cannot spoof closing tags or swallow opening tags.
         CHECK (scan (nest ("<a><!--</-->", 5000)));
         CHECK (scan (nest ("<a><?p </?>", 5000)));
         CHECK (scan ("<a><![CDATA[</]]></a>"));
         CHECK (scan ("<!DOCTYPE x><a/>"));
+        CHECK (scan (nest ("< <!-- > </-->a>", 600)));
+        CHECK (scan ("<r><a '>" + nest ("<a>", 600)));
 
-        // Verify full setStateInformation path rejects both bypass payloads
-        // wrapped in JUCE's binary XML header without overflowing the stack.
+        // End-to-end control: a valid shallow state updates `target`, whereas
+        // the exact same shallow state with a comment inserted is rejected by
+        // stateNestingTooDeep() before JUCE's parser ever runs.
         const auto wrapBinaryXml = [] (const juce::String& payload)
         {
             juce::MemoryBlock block;
@@ -6369,7 +6372,27 @@ namespace
             return block;
         };
 
+        setProcessorParameter (processor, "target", -20.0f);
+        juce::MemoryBlock validState;
+        processor.getStateInformation (validState);
+        juce::String validXmlStr;
+        if (auto parsed = LivestreamLevelerProcessor::getXmlFromBinary (validState.getData(), (int) validState.getSize()))
+            validXmlStr = parsed->toString();
+        CHECK (validXmlStr.isNotEmpty());
+
+        // Control: unmodified shallow state DOES change target from -18 -> -20.
         setProcessorParameter (processor, "target", -18.0f);
+        const auto plainShallow = wrapBinaryXml (validXmlStr);
+        processor.setStateInformation (plainShallow.getData(), (int) plainShallow.getSize());
+        CHECK (std::abs (readProcessorParameter (processor, "target", 0.0f) - (-20.0f)) < 0.01f);
+
+        // Guarded: same shallow state with a comment inserted is rejected (-18 stays -18).
+        setProcessorParameter (processor, "target", -18.0f);
+        const auto commentedShallow = wrapBinaryXml (validXmlStr + "<!--comment-->");
+        processor.setStateInformation (commentedShallow.getData(), (int) commentedShallow.getSize());
+        CHECK (std::abs (readProcessorParameter (processor, "target", 0.0f) - (-18.0f)) < 0.01f);
+
+        // Deep comment & PI payloads also rejected without stack overflow.
         const auto commentPayload = wrapBinaryXml (nest ("<a><!--</-->", 5000));
         CHECK (commentPayload.getSize() < 64 * 1024);
         processor.setStateInformation (commentPayload.getData(), (int) commentPayload.getSize());
@@ -6479,6 +6502,8 @@ namespace
             }
 
             // Budget at 192 kHz / 32 samples is 166.7 us; O(1) wrap takes < 5 us.
+            CHECK (std::isfinite (stOut.getMomentaryLufs()));
+            CHECK (std::isfinite (stIn.getMomentaryLufs()));
             CHECK_LT (minWrapUs, 150.0);
         }
     }
@@ -6490,7 +6515,7 @@ namespace
         processor.prepareToPlay (48000.0, 256);
 
         setProcessorParameter (processor, "inTrim", 12.0f);
-        setProcessorParameter (processor, "truePeak", 2.0f); // -1.0 dBTP
+        setTruePeakDb (processor, -1.0f);
 
         const float ceilingLin = dbToGain (-1.0f);
         juce::MidiBuffer midi;

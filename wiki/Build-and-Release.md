@@ -18,7 +18,7 @@ Open-source unlocked defaults: `STREAM_LEVELER_ENABLE_LICENSING`, `STREAM_LEVELE
 -DSTREAM_LEVELER_COPY_AFTER_BUILD=OFF
 ```
 
-`COPY_AFTER_BUILD` defaults on for local dev so the plugin lands in the system folder. CI passes off. On macOS, `cmake --build build --target StreamLeveler_InstallLocalMac` copies AU and VST3 after a build. Formats are VST3, AU, and Standalone on Apple; VST3 and Standalone elsewhere. Deployment target 10.15, universal `arm64;x86_64`.
+`COPY_AFTER_BUILD` defaults off so a bare configure never writes into system plugin folders. Pass `-DSTREAM_LEVELER_COPY_AFTER_BUILD=ON` locally if desired, or on macOS run `cmake --build build --target StreamLeveler_InstallLocalMac` to copy AU and VST3 after a build. Formats are VST3, AU, and Standalone on Apple; VST3 and Standalone elsewhere. Deployment target 10.15, universal `arm64;x86_64`.
 
 On Linux images where `c++` is clang and libstdc++ will not link, configure with `CC=gcc CXX=g++`.
 

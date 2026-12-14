@@ -704,15 +704,18 @@ bool LivestreamLevelerProcessor::loadUserPreset (const juce::String& name)
     if (! file.existsAsFile())
         return false;
 
-    const auto fileSize = file.getSize();
-    if (fileSize <= 0 || fileSize > kMaxStateBytes)
+    // Open once and read at most kMaxStateBytes + 1 bytes so a concurrent
+    // file replacement cannot trigger an unbounded heap allocation.
+    juce::FileInputStream stream (file);
+    if (! stream.openedOk())
         return false;
 
-    juce::MemoryBlock data;
-    if (! file.loadFileAsData (data) || data.isEmpty())
+    std::vector<char> buffer ((size_t) kMaxStateBytes + 1);
+    const int bytesRead = stream.read (buffer.data(), kMaxStateBytes + 1);
+    if (bytesRead <= 0 || bytesRead > kMaxStateBytes)
         return false;
 
-    return tryApplyState (data.getData(), (int) data.getSize());
+    return tryApplyState (buffer.data(), bytesRead);
 }
 
 bool LivestreamLevelerProcessor::deleteUserPreset (const juce::String& name)
@@ -2227,6 +2230,9 @@ void LivestreamLevelerProcessor::setStateInformation (const void* data, int size
 
 bool LivestreamLevelerProcessor::stateNestingTooDeep (const void* data, int sizeInBytes)
 {
+    if (data == nullptr || sizeInBytes <= 0)
+        return false;
+
     const auto* bytes = static_cast<const unsigned char*> (data);
 
     // JUCE's copyXmlToBinary prepends an 8-byte header (magic 0x21324356 LE +
@@ -2257,9 +2263,14 @@ bool LivestreamLevelerProcessor::stateNestingTooDeep (const void* data, int size
             continue;
         const unsigned char next = (i + 1 < sizeInBytes) ? bytes[i + 1] : 0;
 
-        // Comments, CDATA, and DOCTYPE never appear in our own state: reject
-        // fail-closed so "<!--</-->" cannot spoof closing tags.
-        if (next == (unsigned char) '!')
+        // Comments, CDATA, DOCTYPE, and whitespace immediately after '<' never
+        // appear in our own state: reject fail-closed so "<!--</-->" or
+        // "< <!-- > </-->a>" cannot spoof closing tags or desync the scanner.
+        if (next == (unsigned char) '!'
+            || next == (unsigned char) ' '
+            || next == (unsigned char) '\t'
+            || next == (unsigned char) '\r'
+            || next == (unsigned char) '\n')
             return true;
 
         // Skip processing instructions (e.g. <?xml ...?>) all the way to "?>"
@@ -2296,6 +2307,10 @@ bool LivestreamLevelerProcessor::stateNestingTooDeep (const void* data, int size
                 break;
             ++j;
         }
+        // Unclosed quote inside a tag (e.g. "<a '><a>...") is malformed XML
+        // and would let subsequent opening tags hide inside the quote state.
+        if (quote != 0)
+            return true;
         // self-closing ("/>") doesn't nest
         const bool selfClosing = j < sizeInBytes && bytes[j - 1] == (unsigned char) '/';
         if (! selfClosing && ++depth > 512)
