@@ -1,6 +1,8 @@
 # Livestream Leveler
 
-Livestream Leveler rides the level of a live mix as it moves between speech, music and applause. It combines automatic gain control, compression, saturation and true-peak limiting. At 48 kHz the plugin reports 168 samples of latency (3.5 ms).
+Keep your livestream audio levels clear and consistent no matter what's happening in the room.
+
+It combines a custom tuned automatic gain control, vari-mu style broadcast compressor, and true peak limiting to keep any stream feed, mix minus, or record bus in check.
 
 **Free and open source.** No account, activation key or trial. [Donations and feedback](https://producedbymkc.com) are welcome.
 
