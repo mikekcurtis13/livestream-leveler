@@ -8,6 +8,8 @@ Keep your livestream audio clear and consistent no matter what's happening in th
 
 - Open-source ([GNU AGPLv3](LICENSE), see [third-party notices](THIRD_PARTY_LICENSES.md)).
 
+**Download latest:** [macOS Installer (.pkg)](https://github.com/mikekcurtis13/livestream-leveler/releases/latest/download/LivestreamLeveler-macOS.pkg) · [Windows Installer (.exe)](https://github.com/mikekcurtis13/livestream-leveler/releases/latest/download/LivestreamLeveler-Windows-Setup.exe) · [All Releases & Checksums](https://github.com/mikekcurtis13/livestream-leveler/releases/latest)
+
 **Operator manual:** [`docs/manual.md`](docs/manual.md) · **Code wiki:** [`wiki/Home.md`](wiki/Home.md) · **Agent notes:** [`AGENTS.md`](AGENTS.md)
 
 ## Verify It With Your Own AI Agent
