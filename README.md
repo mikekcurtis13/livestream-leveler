@@ -52,7 +52,7 @@ For the v1.1.4 builds and installer checks, see the [tagged workflows](https://g
 | Offline check | Result |
 |---|---|
 | 48 kHz, 32–512 samples, one instance | Windows recorded no callbacks over budget. macOS recorded two at 512 samples. |
-| 48 kHz, 64 samples, four instances in series | Both runners stayed within the buffer budget. |
+| 48 kHz, 64 samples, four instances on one thread | Both runners stayed within the buffer budget. |
 | 192 kHz, 32 samples | All 512 detector callbacks exceeded the 167 µs budget on Windows. macOS recorded five over-budget callbacks overall. |
 | Two hours of synthetic audio, 48 kHz/512 | [Local Apple M5 run](https://github.com/mikekcurtis13/livestream-leveler/pull/44) completed 675,000 callbacks without an overrun. Two outliers occurred in separate shorter runs at that setting. |
 
@@ -161,7 +161,7 @@ Stop and investigate any failed command. For the two-hour offline check, rerun t
 |---|---|
 | CTest | Read the verbose log for individual assertions and optional recording skips. A configured recording that can't be opened fails the test. |
 | Hosted VST3 | The built plugin opens its editor, produces finite, non-silent stereo audio and recalls Target LUFS after a change. Adding a registered AU with `--au "AudioUnit:Effects/aufx,Slvl,MiCu"` on macOS also compares latency and samples. |
-| `--live` | 48 kHz at 32, 64, 128, 256 and 512 samples, four serial instances at 64, and 192 kHz at 32. Each group reports callback counts, percentiles, maximum time and callbacks exceeding the full buffer duration. |
+| `--live` | 48 kHz at 32, 64, 128, 256 and 512 samples, four instances on one thread at 64, and 192 kHz at 32. Each group reports callback counts, percentiles, maximum time and callbacks exceeding the full buffer duration. |
 | `--soak` | Two hours of continuous synthetic program processed offline at 48 kHz/512, in one instance without resets. Both modes fail on non-finite output, samples above full scale, a channel silent for one second, or missing timing groups. |
 
 The benchmark measures wall time inside the processor, including OS preemption. At 192 kHz/32, only one callback in 128 completes a detector hop. Check the hop row even when the overall p99 looks good. For small groups, p99.99 can equal the maximum. Timing is diagnostic and does not determine the exit code. The host, drivers and other plugins share the same deadline.
