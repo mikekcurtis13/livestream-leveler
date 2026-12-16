@@ -13,7 +13,9 @@ It combines a custom tuned automatic gain control, vari-mu style broadcast compr
 | macOS | [Installer (.pkg)](https://github.com/mikekcurtis13/livestream-leveler/releases/latest/download/LivestreamLeveler-macOS.pkg) | AU, VST3, Standalone |
 | Windows | [Installer (.exe)](https://github.com/mikekcurtis13/livestream-leveler/releases/latest/download/LivestreamLeveler-Windows-Setup.exe) | VST3, Standalone |
 
-[Launch Video](https://youtu.be/CTMulWBl894) · [Releases and checksums](https://github.com/mikekcurtis13/livestream-leveler/releases) · [Operator manual](docs/manual.md) · [Code wiki](wiki/Home.md) · [Agent notes](AGENTS.md)
+[Launch Video](https://youtu.be/CTMulWBl894) · [Releases and checksums](https://github.com/mikekcurtis13/livestream-leveler/releases) · [Changelog](CHANGELOG.md) · [Discussions](https://github.com/mikekcurtis13/livestream-leveler/discussions) · [Operator manual](docs/manual.md) · [Code wiki](wiki/Home.md) · [Agent notes](AGENTS.md)
+
+**Release alerts:** Click **Watch → Custom → Releases** at the top of this repository to get notified when updates ship — the plugin itself makes no network connections.
 
 **Before a gig**, start at 48 kHz and rehearse in your actual host with your usual interface and buffer size. Avoid 192 kHz with a 32-sample buffer for live use. [See the timing results and limitations below](#what-we-tested).
 
@@ -180,7 +182,9 @@ Optional regression tests use private recordings with specific scene timings. Se
 
 ## Reporting a problem
 
-[Open an issue](https://github.com/mikekcurtis13/livestream-leveler/issues) with the release or commit, OS, CPU, host, plugin format, sample rate, buffer size and steps to reproduce. Include the relevant log lines and what you heard. Remove private file paths and only share audio you have permission to publish.
+[Open an issue](https://github.com/mikekcurtis13/livestream-leveler/issues/new/choose) using the bug report or DSP/detection edge-case form, and include the release or commit, OS, CPU, host, plugin format, sample rate, buffer size and steps to reproduce. Include relevant log lines and what you heard. Remove private file paths and only share audio you have permission to publish.
+
+For DAW/OBS routing questions, presets, or general discussion, post in [GitHub Discussions](https://github.com/mikekcurtis13/livestream-leveler/discussions). For code contributions, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

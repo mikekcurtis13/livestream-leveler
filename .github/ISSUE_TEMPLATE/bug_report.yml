@@ -1,0 +1,110 @@
+name: Bug Report
+description: Report a crash, audio dropout, UI glitch, installer problem, or host compatibility issue.
+title: "[Bug]: "
+labels: ["bug", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue! Fill in as much of your rig info as you can — audio plugin bugs often depend on the exact host, format, and buffer size.
+        If you have a general setup or routing question instead of a bug, please post in **Discussions**.
+
+  - type: input
+    id: version
+    attributes:
+      label: Release or commit
+      description: Version shown in the plugin / installer (or `git rev-parse --short HEAD` if built from source).
+      placeholder: "e.g. v1.1.4"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      options:
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Windows 11 (x64)
+        - Windows 10 (x64)
+        - Linux (built from source)
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: os_cpu
+    attributes:
+      label: OS version & CPU
+      placeholder: "e.g. macOS 15.3 on M3 Pro, or Windows 11 24H2 on Ryzen 7 7800X3D"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: format
+    attributes:
+      label: Plugin Format
+      options:
+        - VST3
+        - Audio Unit (AU)
+        - Standalone App
+        - Installer / Packaging
+        - CLI / Build from Source
+    validations:
+      required: true
+
+  - type: input
+    id: host
+    attributes:
+      label: DAW / Host & Audio Interface
+      description: Which host loaded the plugin, and what interface/driver (CoreAudio, ASIO, WASAPI, Dante, etc.)?
+      placeholder: "e.g. Reaper 7.25 + Dante Virtual Soundcard, or OBS 31 + Scarlett 2i2"
+    validations:
+      required: true
+
+  - type: input
+    id: audio_settings
+    attributes:
+      label: Sample Rate & Buffer Size
+      placeholder: "e.g. 48 kHz, 128 samples"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe what you heard or saw, and what you expected to happen instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to Reproduce
+      description: How can someone trigger this reliably?
+      placeholder: |
+        1. Insert Livestream Leveler on the stream bus
+        2. Set Target to -14 LUFS and Voice Offset to 7 LU
+        3. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs, crash report, or audio clip
+      description: Paste relevant log lines or link a short audio clip. Remove private file paths and only share audio you have permission to publish.
+      render: text
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Quick checks
+      options:
+        - label: I searched existing Issues and Discussions to make sure this isn't a duplicate.
+          required: false
+        - label: I checked the known limitations in README.md (e.g. 192 kHz / 32-sample buffers).
+          required: false

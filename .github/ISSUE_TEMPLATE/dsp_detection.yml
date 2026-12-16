@@ -1,0 +1,67 @@
+name: DSP / Voice Detection Edge Case
+description: Report a mix where Voice Offset, AGC riding, applause hold, or compression behaved unexpectedly.
+title: "[DSP]: "
+labels: ["dsp/detection", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Real-world mixes are the best way to improve the speech/music/applause detector and AGC ballistics.
+        Please share what was happening in the room/mix and how the meters responded.
+
+  - type: input
+    id: version
+    attributes:
+      label: Release or commit
+      placeholder: "e.g. v1.1.4"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: scenario
+    attributes:
+      label: Program Type / Scenario
+      options:
+        - Spoken intro over music bed / pad
+        - Singing misclassified as speech
+        - Speech misclassified as music / singing
+        - Applause / crowd noise pumping or holding too long
+        - Silence / room tone / HVAC pulled up between cues
+        - Sudden band / kick / bass entrance
+        - Podcast / talking heads / conference
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: settings
+    attributes:
+      label: Plugin Settings
+      description: List your Target LUFS, Voice Offset, Floor, Ceiling, and Input Trim (or whether Learn was used).
+      placeholder: "e.g. Target -14 LUFS, Voice Offset 7 LU, Floor -40 dB, Ceiling -1 dBTP, Trim +2 dB (Learn)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: observed
+    attributes:
+      label: What did the plugin do vs. what you expected?
+      description: Mention whether the Voice indicator engaged/disengaged, how much AGC gain moved, and how it sounded on the stream.
+    validations:
+      required: true
+
+  - type: input
+    id: env
+    attributes:
+      label: Host, Format & Sample Rate
+      placeholder: "e.g. Logic Pro, AU, 48 kHz / 128 samples"
+    validations:
+      required: false
+
+  - type: textarea
+    id: audio_sample
+    attributes:
+      label: Optional audio sample (pre-plugin)
+      description: If you have a short 15–60 second clip you have permission to share publicly, drop a link or attach it here. Only upload audio you own or have permission to publish.
+    validations:
+      required: false

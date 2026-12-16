@@ -1,0 +1,32 @@
+changelog:
+  exclude:
+    labels:
+      - ignore-for-release
+    authors:
+      - dependabot
+  categories:
+    - title: Bug Fixes
+      labels:
+        - bug
+    - title: DSP & Voice Detection
+      labels:
+        - dsp/detection
+    - title: New Features & Enhancements
+      labels:
+        - enhancement
+    - title: Host & Platform Compatibility
+      labels:
+        - host-compatibility
+        - macos
+        - windows
+        - linux
+        - standalone
+    - title: Documentation
+      labels:
+        - documentation
+    - title: Maintenance & CI
+      labels:
+        - ci/build
+    - title: Other Changes
+      labels:
+        - "*"

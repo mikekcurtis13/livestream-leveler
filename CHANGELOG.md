@@ -1,0 +1,57 @@
+# Changelog
+
+All notable changes to Livestream Leveler are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Pre-built signed installers and SHA-256 checksums for each tag are published on [GitHub Releases](https://github.com/mikekcurtis13/livestream-leveler/releases).
+
+## [Unreleased]
+
+### Added
+- Structured GitHub issue forms (bug reports, DSP/detection edge cases, feature requests), Discussions routing, `FUNDING.yml`, `release.yml`, `CONTRIBUTING.md`, and `CHANGELOG.md`.
+
+## [1.1.4] - 2026-12-14
+
+### Added
+- Expanded real-time verification suite (`#44`): live buffer callback timing benchmark (`StreamLevelerBench --live`), two-hour offline soak test (`--soak`), and stronger hosted VST3/AU and recorded-audio checks.
+- Reproducible AI-agent audit instructions, verified checksum/attestation steps, and documented live-use timing & detection limitations in `README.md`.
+
+### Changed
+- DSP algorithms and compiled neural weights are unchanged from `v1.1.3` (only a test-only accessor was added in `source/`).
+
+## [1.1.3] - 2026-12-14
+
+### Changed
+- Dual-licensed standalone DSP headers under `source/dsp/` with the MIT License while keeping the plugin and distributed binaries under GNU AGPLv3.
+- Hardened CI supply chain: pinned GitHub Actions to commit SHAs, split Windows signing, verified `pluginval` in CI, and added GitHub build provenance attestations.
+
+### Fixed
+- Hardened preset XML depth guard, bounded preset file reads, and fixed XML parsing edge cases.
+- Eliminated a meter wrap spike and added regression tests.
+
+## [1.1.2] - 2026-12-14
+
+### Changed
+- Guarded dormant licensing workers behind opt-in CMake flags, extracted `scripts/patch_juce_standalone.py`, and moved legacy keygen tools to `source/tools/`.
+- Updated installer copy, `THIRD_PARTY_LICENSES.md`, and public-repo macOS/Windows release workflows.
+- Synced `README.md`, Operator Manual (`docs/manual.md`), code wiki (`wiki/`), and `AGENTS.md`.
+
+## [1.1.1] - 2026-12-13
+
+### Changed
+- First unlocked open-source release under GNU AGPLv3 with licensing, trial, and beta expiry disabled by default.
+- Updated Voice Offset UI label (`OFFSET`).
+
+### Fixed
+- Fixed `musicAnchor` handoff behavior during speech/music transitions.
+
+## [1.1.0] - 2026-12-13
+
+### Added
+- Pure-C++20 `NeuralVad` 1D-TCN voice, singing, and applause classifier (`source/dsp/NeuralVad.h`, 39,755 static weights, zero heap allocations, no external ML runtime) integrated with the acoustic front-end (`PhysicsHybrid` in `AgcLoop.h`).
+
+[Unreleased]: https://github.com/mikekcurtis13/livestream-leveler/compare/v1.1.4...HEAD
+[1.1.4]: https://github.com/mikekcurtis13/livestream-leveler/compare/v1.1.3...v1.1.4
+[1.1.3]: https://github.com/mikekcurtis13/livestream-leveler/compare/v1.1.2...v1.1.3
+[1.1.2]: https://github.com/mikekcurtis13/livestream-leveler/compare/v1.1.1...v1.1.2
+[1.1.1]: https://github.com/mikekcurtis13/livestream-leveler/compare/v1.1.0...v1.1.1
+[1.1.0]: https://github.com/mikekcurtis13/livestream-leveler/releases/tag/v1.1.0

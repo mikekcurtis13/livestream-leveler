@@ -1,0 +1,48 @@
+name: Feature Request
+description: Suggest a new feature, workflow improvement, OSC control, or preset idea.
+title: "[Feature]: "
+labels: ["enhancement", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have an idea for Livestream Leveler? Focus on the real-world live/broadcast problem first — that helps keep the UI clean and live-safe.
+        For open-ended brainstorming, feel free to start in **Discussions → Ideas**.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem are you trying to solve?
+      description: Describe the live stream, broadcast, or mix workflow situation where something feels missing or awkward.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: How would you expect this to work?
+    validations:
+      required: true
+
+  - type: textarea
+    id: workaround
+    attributes:
+      label: Current workaround
+      description: How are you handling this today (extra plugin, Companion macro, manual fader ride, etc.)?
+    validations:
+      required: false
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - DSP / AGC / Limiter
+        - UI / Metering / Presets
+        - Bitfocus Companion / OSC
+        - Standalone App / Routing
+        - Installer / Platform Support
+        - Documentation / Other
+    validations:
+      required: false
