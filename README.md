@@ -4,7 +4,7 @@ Keep your livestream audio levels clear and consistent no matter what's happenin
 
 It combines a custom tuned automatic gain control, vari-mu style broadcast compressor, and true peak limiting to keep any stream feed, mix minus, or record bus in check.
 
-**Free and open source.** No account, activation key or trial. [Donations and feedback](https://producedbymkc.com) are welcome.
+**Free and open source.** No account, activation key or trial. [Donations](https://www.producedbymkc.com/livestream-leveler-donate) and feedback are welcome.
 
 | Platform | Download | Formats |
 |---|---|---|

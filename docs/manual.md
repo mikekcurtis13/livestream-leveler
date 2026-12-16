@@ -179,7 +179,7 @@ Use it during a live show to prevent accidental bumps. Click again to release. S
 
 ## Open source & licensing
 
-Livestream Leveler is open source (GNU AGPLv3) and runs **fully unlocked out of the box** — no license key, no 14-day trial, no account, and no internet connection required. If it saves you time on Sunday mornings or live broadcasts, optional donations and feedback are always welcome at [producedbymkc.com](https://producedbymkc.com).
+Livestream Leveler is open source (GNU AGPLv3) and runs **fully unlocked out of the box** — no license key, no 14-day trial, no account, and no internet connection required. If it saves you time on Sunday mornings or live broadcasts, optional [donations](https://www.producedbymkc.com/livestream-leveler-donate) and feedback are always welcome.
 
 ---
 
