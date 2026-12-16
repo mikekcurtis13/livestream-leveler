@@ -2,6 +2,8 @@
 
 Keep your livestream audio levels clear and consistent no matter what's happening in the room.
 
+![Livestream Leveler plugin interface](docs/screenshots/main-ui.png)
+
 It combines a custom tuned automatic gain control, vari-mu style broadcast compressor, and true peak limiting to keep any stream feed, mix minus, or record bus in check.
 
 **Free and open source.** No account, activation key or trial. [Donations](https://www.producedbymkc.com/livestream-leveler-donate) and feedback are welcome.
@@ -11,7 +13,7 @@ It combines a custom tuned automatic gain control, vari-mu style broadcast compr
 | macOS | [Installer (.pkg)](https://github.com/mikekcurtis13/livestream-leveler/releases/latest/download/LivestreamLeveler-macOS.pkg) | AU, VST3, Standalone |
 | Windows | [Installer (.exe)](https://github.com/mikekcurtis13/livestream-leveler/releases/latest/download/LivestreamLeveler-Windows-Setup.exe) | VST3, Standalone |
 
-[Releases and checksums](https://github.com/mikekcurtis13/livestream-leveler/releases) · [Operator manual](docs/manual.md) · [Code wiki](wiki/Home.md) · [Agent notes](AGENTS.md)
+[Launch Video](https://youtu.be/CTMulWBl894) · [Releases and checksums](https://github.com/mikekcurtis13/livestream-leveler/releases) · [Operator manual](docs/manual.md) · [Code wiki](wiki/Home.md) · [Agent notes](AGENTS.md)
 
 **Before a gig**, start at 48 kHz and rehearse in your actual host with your usual interface and buffer size. Avoid 192 kHz with a 32-sample buffer for live use. [See the timing results and limitations below](#what-we-tested).
 
