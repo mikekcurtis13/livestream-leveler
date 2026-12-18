@@ -12,7 +12,7 @@ While you mix FOH, Livestream Leveler helps you wrangle:
 - Corporate Keynote pin-drop moment --> Enter Sandman Walk-On Stinger
 - WAY TOO EXCITED ANNOUNCEMENT GIRL --> way too many charts guy
 
-**Three knobs, one job.** Input Trim lands the source, Target LUFS says where the feed should sit, and Voice Offset is how far the voice reading sits under the music, so a person doesn't jump out of the band. Everything else — the adaptive compressor, the saturation stage, the true-peak limiter — is tuned under the hood and just works.
+**Three knobs, one job.** Input Trim lands the source, Target LUFS says where the feed should sit, and Voice Offset is how far the voice reading sits under the music, so a person doesn't jump out of the band. Everything else — the adaptive compressor, the saturation stage, and the Zero Latency / True Peak limiter — is tuned under the hood and just works.
 
 ---
 ## Contents
@@ -101,15 +101,16 @@ The dashed sage **VOICE** line on the LUFS meter is where that person is landing
 The chain is fixed and tuned — nothing here needs (or takes) adjustment, but it helps to know what's working for you:
 
 ```
-Input Trim → Loudness AGC → Adaptive Compressor → Saturation → True-Peak Limiter
+Input Trim → Loudness AGC → Adaptive Compressor → Saturation → Limiter (Zero Latency or True Peak)
 ```
 
 - **The AGC** drives long-term loudness toward your target and absorbs erratic swings. Its detector distinguishes a person out front from music (that's what Voice Offset rides on), and a harmonicity gate keeps solo tonal instruments — a flute line, a sustained synth — from being mistaken for voice. It also stops chasing during dead silence, so it never pulls a noise floor up to target between sets.
 - **The adaptive compressor** handles short-term dynamics, vari-mu style — its detector tuning shifts between a music character and a voice character based on what the leveler hears, so it keeps punch on the chorus and presence on the voice.
 - **The saturation stage** blends in subtle harmonics so the low end still reads on phones, laptops, and car dashboards that can't reproduce the fundamental.
-- **The true-peak limiter** is the brickwall at the end — 4× oversampled with about a millisecond of lookahead, catching inter-sample peaks per ITU-R BS.1770-4 Annex 2. Loud snare hits, presenters clapping into their lavs, dropped mics: no clip shall pass.
-
-Because of the limiter's lookahead and oversampling, the plugin reports a few milliseconds of latency to the host, which your DAW compensates automatically.
+- **The limiter** is the brickwall at the end and has two modes, picked in the **CEILING** menu:
+  - **True Peak (default)** is a 4× oversampled brickwall with about a millisecond of lookahead, catching inter-sample peaks per ITU-R BS.1770-4 Annex 2. The ceiling is in dBTP. It reports about 3.5 ms of latency at 48 kHz, which your DAW compensates automatically. Loud snare hits, presenters clapping into their lavs, dropped mics: no clip shall pass.
+  - **Zero Latency** reports 0 samples to the host and adds no delay — useful for live monitoring, parallel buses, non-PDC hosts, or tight CPU budgets. It is a stereo-linked, instant-attack sample-peak clamp with a 60 ms release and a dBFS ceiling. Because it clamps sample peaks rather than reconstructed inter-sample peaks (a 4× overdriven torture signal measured +4.35 dBTP at −1 dBFS), drop the ceiling to −2 or −3 dBFS if feeding a lossy encoder sensitive to inter-sample peaks.
+- Limiter mode is a per-session setting: DAW sessions save and restore it, while factory and user presets leave your active limiter mode alone so recalling a preset mid-show never shifts latency. Switching modes updates reported host latency automatically.
 
 ---
 
@@ -138,8 +139,8 @@ The two big numbers below the meters. **SHORT TERM** (sage, 3 s) is the operator
 
 - **AGC** — live leveler gain. Sage up = boosting, coral down = cutting.
 - **OFFSET** — how much of Voice Offset is applied right now, 0–10 LU. Stays at 0 on music.
-- **LIM** — true-peak limiter gain reduction. Occasional flickers are normal; if it's constantly active, the AGC target is asking more than the ceiling allows — lower Target LUFS.
-- **PEAK** — output peak with hold. The dashed coral line is the true-peak brickwall. Click **CEILING** on the Gain Activity banner to pick −1.0 to −6.0 dBTP in 0.5 dB steps (default −1).
+- **LIM** — limiter gain reduction. Occasional flickers are normal; if it's constantly active, the AGC target is asking more than the ceiling allows — lower Target LUFS.
+- **PEAK** — output peak with hold. The dashed coral line is the active ceiling. Click **CEILING** on the Gain Activity banner to pick a ceiling from −1.0 to −6.0 in 0.5 dB steps (default −1), or switch between the True Peak and Zero Latency limiters. The menu and pill show dBTP in True Peak mode and dBFS in Zero Latency mode.
 
 ### Gain Activity panel
 
@@ -165,7 +166,7 @@ Learn is the fast path for the whole setup: insert, Learn on a medium chorus, co
 
 ### BYPASS
 
-Passes audio through untouched. The chain keeps running internally so the detectors stay warm, and the output is bit-perfect dry (latency-matched) — the crossfade on toggle won't pop.
+Passes audio through untouched. The chain keeps running internally so the detectors stay warm, and the output is bit-perfect dry, aligned to the active limiter mode (same-sample in Zero Latency, delay-matched in True Peak) — the crossfade on toggle won't pop.
 
 ### SHOW MODE
 
@@ -207,7 +208,7 @@ Inbound (control):
 | `/ll/1/knob/target` | LUFS, −32 to −8 |
 | `/ll/1/knob/voiceBias` | LU, 0 to 10 |
 | `/ll/1/knob/floor` | LUFS, −60 to −20 |
-| `/ll/1/knob/truePeak` | dBTP: −1.0 to −6.0 in 0.5 steps |
+| `/ll/1/knob/truePeak` | Ceiling: −1.0 to −6.0 in 0.5 dB steps (values are dB in both modes; the editor labels them dBFS in Zero Latency and dBTP in True Peak) |
 
 Outbound (feedback, 10 Hz): `/ll/1/agc/gr` (AGC gain, dB, positive = cutting), `/ll/1/meter/lufsS` (short-term LUFS), `/ll/1/meter/limGr` (limiter GR, dB), `/ll/1/alarm/agc` (0/1 — engages when the limiter has been working hard over the last 10 s), and `/ll/1/license/state` (legacy compatibility field — always emits `licensed` in open-source builds). Knob values echo back on change to the same `/ll/1/knob/…` addresses.
 
@@ -224,9 +225,9 @@ Values are plain floats (int accepted inbound) in real units, not normalized.
 | Sample rates | 44.1 – 192 kHz (runs at the host rate) |
 | Internal processing | 32-bit float |
 | Loudness measurement | ITU-R BS.1770-4 (K-weighted): short-term, gated integrated |
-| True-peak limiting | 4× oversampled, inter-sample peaks per BS.1770-4 Annex 2 |
-| Host-mappable parameters | Input Trim, Target LUFS, Floor, Voice Offset, Ceiling (−1 to −6 dBTP) |
-| Latency | A few milliseconds (limiter lookahead + oversampling), reported to the host and compensated automatically |
+| Limiting | True Peak (default): 4× oversampled, inter-sample peaks per BS.1770-4 Annex 2, about 3.5 ms at 48 kHz, dBTP ceiling. Zero Latency: stereo-linked sample-peak clamp, 0 samples latency, dBFS ceiling |
+| Host-mappable parameters | Input Trim, Target LUFS, Floor, Voice Offset, Ceiling (−1 to −6 dB) |
+| Latency | about 3.5 ms in True Peak mode (default) at 48 kHz, reported to the host and compensated automatically; 0 samples in Zero Latency mode |
 | System requirements | macOS 10.15+ (Apple Silicon & Intel, universal) · Windows 10+ (x64) |
 | License | Open source (GNU AGPLv3), unlocked — no activation, trial, or internet required |
 
@@ -240,7 +241,7 @@ Values are plain floats (int accepted inbound) in real units, not normalized.
 
 **Quiet speech isn't coming up.** Look at Gain Activity. A sage wash behind the AGC lane means Floor is holding the ride. Drag FLOOR down (default is −40 LUFS) until the wash clears on that speech — if the wash is there, the loop isn't allowed to boost.
 
-**The LIM meter is always working.** Your target is asking for more level than the true-peak ceiling allows on this material. Lower Target LUFS.
+**The LIM meter is always working.** Your target is asking for more level than the ceiling allows on this material. Lower Target LUFS.
 
 **Standalone shows a red screen.** The pinned audio device disappeared. Reconnect it and the app resumes automatically, or pick a different device in Options → Audio/MIDI Settings.
 

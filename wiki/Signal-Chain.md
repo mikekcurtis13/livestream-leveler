@@ -6,7 +6,7 @@
 
 ```mermaid
 flowchart TD
-    A[Sanitize input] --> C[Capture dry delay]
+    A[Sanitize input] --> C[Capture dry for bypass]
     C --> D[Input Trim ramp]
     D --> E[Input short-term LUFS]
     E --> F[SpectralFlatness + NeuralVad]
@@ -15,7 +15,7 @@ flowchart TD
     H --> I[Vari Comp]
     I --> J[Vari Sat]
     J --> K[Output Trim ramp]
-    K --> L[True-peak limiter]
+    K --> L[Limiter: Zero Latency or True Peak]
     L --> M[50 ms bypass crossfade]
     M --> N[Sanitize output]
     N --> O[Peak hold + M / S / integrated LUFS]
@@ -29,7 +29,7 @@ If built with the dormant legacy licensing or beta-expiry flags turned `ON`, aud
 
 ## Stages
 
-**Input Trim.** Static gain, −24 … +24 dB, ramped across the block. Dry delay is captured before it, so bypass is the untrimmed input. The input short-term meter taps here, post-trim and pre-AGC, which is the IN half of the LUFS bar.
+**Input Trim.** Static gain, −24 … +24 dB, ramped across the block. Dry input is captured before it, so bypass is the untrimmed input. The input short-term meter taps here, post-trim and pre-AGC, which is the IN half of the LUFS bar.
 
 **Spectral flatness & Neural VAD** (`SpectralFlatness`, `NeuralVad`) run on the pre-gain-into-AGC buffer and push spectral flatness plus `NeuralVad` speech/music/singing probabilities into `AgcLoop` before `process`. A pure tone reads collapsed; speech reads flatter. The offline renderer computes both from real audio. Unit tests can also inject flatness directly.
 
@@ -43,10 +43,10 @@ The surge needs all three: LF peak at least 12 dB over a 1.5 s baseline, LF peak
 
 **Vari Sat** (`VariSaturator`). After the comp, before the limiter. Asymmetric 2nd-harmonic residue so bass still reads on a phone. Amount 0 is a short-circuit. Default 3 is a light assist. The same `dbiasNorm` backs the shaper off on voice. Drive scales with Target so a hotter target is not automatically more distorted.
 
-**Output Trim.** −12 … +12 dB, ramped, applied before the brickwall so the operator can buy headroom the limiter will still respect.
+**Output Trim.** −12 … +12 dB, ramped, applied before the limiter so the operator can buy headroom the limiter will still respect.
 
-**True-peak limiter** (`TruePeakLimiter`). 4× linear-phase oversampling, 1 ms lookahead, 60 ms release. Ceiling is one of the discrete values in `TruePeakCeilings` (−1.0 down to −6.0 dBTP). Latency reported to the host is oversampler latency plus lookahead.
+**Limiter.** The internal `limiterMode` parameter selects one of two limiters (session-scoped; preserved across preset recalls). Switching modes or restoring session state updates `setLatencySamples` and hands the transition off atomically at the top of `processInternal` with zero audio-thread allocations (`dryDelayBuf` is preallocated in `prepareToPlay`). **True Peak** (default, `TruePeakLimiter`) is 4× linear-phase oversampling with 1 ms lookahead and 60 ms release, and reports oversampler latency plus lookahead (about 3.5 ms at 48 kHz). **Zero Latency** (`ZeroLatencyLimiter`) is a strictly causal, stereo-linked, instant-attack sample-peak clamp with a 60 ms exponential release. It reports 0 samples of latency, adds no delay, is block-size invariant, and guarantees `|output| <= ceiling` at every sample; inter-sample peaks are not bounded. In both modes the ceiling is one of the discrete values in `TruePeakCeilings` (−1.0 down to −6.0 dB): a sample-peak ceiling in dBFS in Zero Latency mode, a true-peak ceiling in dBTP in True Peak mode.
 
-**Bypass crossfade.** 50 ms linear mix against the dry delay. When the ramp has already landed, the per-sample loop is skipped.
+**Bypass crossfade.** 50 ms linear mix against the mode-aligned dry copy: same-sample in Zero Latency, delayed by the limiter latency in True Peak. When the ramp has already landed, the per-sample loop is skipped.
 
 **Meters.** One K-weight pass feeds momentary (400 ms), short-term (3 s), and gated integrated. Output peak is a sample peak with instant attack and about 1 dB/s release. These atomics are what the editor and OSC read. They are not the audio.

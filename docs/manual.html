@@ -341,7 +341,7 @@
   <h1>Livestream Leveler <span class="version">v1.1.1</span></h1>
   <p class="tagline">Bumper-bowling for stream feeds. Holds the loudness target without mangling tone.</p>
   <p>Built for live stream feeds across the spectrum — church services, corporate keynotes, sports broadcasts, and large-format productions. Anywhere a single bus has to balance presenters, music, and unpredictable transitions for a listener who isn't in the room.</p>
-  <p><strong>Three knobs, one job.</strong> Input Trim lands the source, Target LUFS says where the feed should sit, and Voice Offset is how far the voice reading sits under the music, so a person doesn't jump out of the band. Everything else — the adaptive compressor, the saturation stage, the true-peak limiter — is tuned under the hood and just works.</p>
+  <p><strong>Three knobs, one job.</strong> Input Trim lands the source, Target LUFS says where the feed should sit, and Voice Offset is how far the voice reading sits under the music, so a person doesn't jump out of the band. Everything else — the adaptive compressor, the saturation stage, and the Zero Latency / True Peak limiter — is tuned under the hood and just works.</p>
 </header>
 
 <nav class="toc" aria-label="Table of contents">
@@ -371,8 +371,8 @@
 
 <div class="callout teal">
   <p><strong>Signal flow.</strong></p>
-  <pre style="margin:8px 0 0;font-size:14px;line-height:1.6;color:var(--cream);"><code>Input Trim → Loudness AGC → Adaptive Compressor → Saturation → True-Peak Limiter</code></pre>
-  <p style="margin-top:10px;">Read it left to right and that's the order each sample sees. Input Trim is a static landing gain. The AGC drives long-term loudness, and its detector tells a person out front from music — that's what the Voice Offset knob rides on. The adaptive compressor and saturation stage are fixed and tuned; they shift together between a music character and a voice character based on what the leveler hears. The true-peak limiter is the brickwall.</p>
+  <pre style="margin:8px 0 0;font-size:14px;line-height:1.6;color:var(--cream);"><code>Input Trim → Loudness AGC → Adaptive Compressor → Saturation → Limiter (Zero Latency or True Peak)</code></pre>
+  <p style="margin-top:10px;">Read it left to right and that's the order each sample sees. Input Trim is a static landing gain. The AGC drives long-term loudness, and its detector tells a person out front from music — that's what the Voice Offset knob rides on. The adaptive compressor and saturation stage are fixed and tuned; they shift together between a music character and a voice character based on what the leveler hears. The limiter at the end is the ceiling: Zero Latency mode clamps sample peaks with 0 samples of latency, while True Peak mode adds a 4× oversampled brickwall.</p>
 </div>
 
 <h2 class="section" id="install"><span class="accent"></span>Install</h2>
@@ -454,11 +454,17 @@
   <li><strong>The AGC</strong> drives long-term loudness toward your target and absorbs erratic swings. Its detector distinguishes a person out front from music (that's what Voice Offset rides on), and a harmonicity gate keeps solo tonal instruments — a flute line, a sustained synth — from being mistaken for voice. It also stops chasing during dead silence, so it never pulls a noise floor up to target between sets.</li>
   <li><strong>The adaptive compressor</strong> handles short-term dynamics, vari-mu style — its detector tuning shifts between a music character and a voice character based on what the leveler hears, so it keeps punch on the chorus and presence on the voice.</li>
   <li><strong>The saturation stage</strong> blends in subtle harmonics so the low end still reads on phones, laptops, and car dashboards that can't reproduce the fundamental.</li>
-  <li><strong>The true-peak limiter</strong> is the brickwall at the end — 4× oversampled with about a millisecond of lookahead, catching inter-sample peaks per ITU-R BS.1770-4 Annex 2. Loud snare hits, presenters clapping into their lavs, dropped mics: no clip shall pass.</li>
+  <li><strong>The limiter</strong> is the brickwall at the end and has two modes, picked in the <strong>CEILING</strong> menu:
+    <ul>
+      <li><strong>True Peak (default)</strong> is a 4× oversampled brickwall with about a millisecond of lookahead, catching inter-sample peaks per ITU-R BS.1770-4 Annex 2. The ceiling is in dBTP. It reports about 3.5 ms of latency at 48 kHz, which the host compensates automatically. Loud snare hits, presenters clapping into their lavs, dropped mics: no clip shall pass.</li>
+      <li><strong>Zero Latency</strong> reports 0 samples to the host and adds no delay — useful for live monitoring, parallel buses, non-PDC hosts, or tight CPU budgets. It is a stereo-linked, instant-attack sample-peak clamp with a 60 ms release and a dBFS ceiling. Because it clamps sample peaks rather than reconstructed inter-sample peaks (a 4× overdriven torture signal measured +4.35 dBTP at −1 dBFS), drop the ceiling to −2 or −3 dBFS if feeding a lossy encoder sensitive to inter-sample peaks.</li>
+    </ul>
+  </li>
+  <li>Limiter mode is a per-session setting: DAW sessions save and restore it, while factory and user presets leave your active limiter mode alone so recalling a preset mid-show never shifts latency. Switching modes updates reported host latency automatically.</li>
 </ul>
 
 <div class="callout tan">
-  <p>Because of the limiter's lookahead and oversampling, the plugin reports a few milliseconds of latency to the host, which your DAW compensates automatically.</p>
+  <p>Zero Latency adds no delay and reports 0 samples to the host; True Peak reports about 3.5 ms at 48 kHz, which your DAW compensates automatically.</p>
 </div>
 
 <h2 class="section meters" id="meters"><span class="accent"></span>Reading the meters</h2>
@@ -519,7 +525,7 @@
     <div class="range">limiter gain reduction</div>
   </div>
   <div class="body">
-    <p>True-peak limiter gain reduction. Occasional flickers are normal; if it's constantly active, the AGC target is asking more than the ceiling allows — lower Target LUFS.</p>
+    <p>Limiter gain reduction. Occasional flickers are normal; if it's constantly active, the AGC target is asking more than the ceiling allows — lower Target LUFS.</p>
   </div>
 </div>
 
@@ -529,7 +535,7 @@
     <div class="range">output peak, with hold</div>
   </div>
   <div class="body">
-    <p>Output peak with hold. The dashed coral line is the true-peak brickwall. Click <strong>CEILING</strong> on the Gain Activity banner to pick −1.0 to −6.0 dBTP in 0.5 dB steps (default −1).</p>
+    <p>Output peak with hold. The dashed coral line is the active ceiling. Click <strong>CEILING</strong> on the Gain Activity banner to pick a ceiling from −1.0 to −6.0 in 0.5 dB steps (default −1), or switch between the True Peak and Zero Latency limiters. The menu and pill show dBTP in True Peak mode and dBFS in Zero Latency mode.</p>
   </div>
 </div>
 
@@ -562,7 +568,7 @@
 <div class="control coral">
   <div class="label"><div class="name">BYPASS</div></div>
   <div class="body">
-    <p>Passes audio through untouched. The chain keeps running internally so the detectors stay warm, and the output is bit-perfect dry (latency-matched) — the crossfade on toggle won't pop.</p>
+    <p>Passes audio through untouched. The chain keeps running internally so the detectors stay warm, and the output is bit-perfect dry, aligned to the active limiter mode (same-sample in Zero Latency, delay-matched in True Peak) — the crossfade on toggle won't pop.</p>
   </div>
 </div>
 
@@ -602,7 +608,7 @@
   <dt><code>/ll/1/knob/target</code></dt><dd>LUFS, −32 to −8</dd>
   <dt><code>/ll/1/knob/voiceBias</code></dt><dd>LU, 0 to 10</dd>
   <dt><code>/ll/1/knob/floor</code></dt><dd>LUFS, −60 to −20</dd>
-  <dt><code>/ll/1/knob/truePeak</code></dt><dd>dBTP: −1.0 to −6.0 in 0.5 steps</dd>
+  <dt><code>/ll/1/knob/truePeak</code></dt><dd>Ceiling: −1.0 to −6.0 in 0.5 dB steps (values are dB in both modes; the editor labels them dBFS in Zero Latency and dBTP in True Peak)</dd>
 </dl>
 
 <p>Outbound (feedback, 10 Hz): <code>/ll/1/agc/gr</code> (AGC gain, dB, positive = cutting), <code>/ll/1/meter/lufsS</code> (short-term LUFS), <code>/ll/1/meter/limGr</code> (limiter GR, dB), <code>/ll/1/alarm/agc</code> (0/1 — engages when the limiter has been working hard over the last 10 s), and <code>/ll/1/license/state</code> (legacy compatibility field — always emits <code>licensed</code> in open-source builds). Knob values echo back on change to the same <code>/ll/1/knob/…</code> addresses.</p>
@@ -617,9 +623,9 @@
   <dt>Sample rates</dt><dd>44.1 – 192 kHz (runs at the host rate)</dd>
   <dt>Internal processing</dt><dd>32-bit float</dd>
   <dt>Loudness measurement</dt><dd>ITU-R BS.1770-4 (K-weighted): short-term, gated integrated</dd>
-  <dt>True-peak limiting</dt><dd>4× oversampled, inter-sample peaks per BS.1770-4 Annex 2</dd>
-  <dt>Host-mappable parameters</dt><dd>Input Trim, Target LUFS, Floor, Voice Offset, Ceiling (−1 to −6 dBTP)</dd>
-  <dt>Latency</dt><dd>A few milliseconds (limiter lookahead + oversampling), reported to the host and compensated automatically</dd>
+  <dt>Limiting</dt><dd>True Peak (default): 4× oversampled, inter-sample peaks per BS.1770-4 Annex 2, about 3.5 ms at 48 kHz, dBTP ceiling. Zero Latency: stereo-linked sample-peak clamp, 0 samples latency, dBFS ceiling</dd>
+  <dt>Host-mappable parameters</dt><dd>Input Trim, Target LUFS, Floor, Voice Offset, Ceiling (−1 to −6 dB)</dd>
+  <dt>Latency</dt><dd>about 3.5 ms in True Peak mode (default) at 48 kHz, reported to the host and compensated automatically; 0 samples in Zero Latency mode</dd>
   <dt>System requirements</dt><dd>macOS 10.15+ (Apple Silicon &amp; Intel, universal) · Windows 10+ (x64)</dd>
   <dt>License</dt><dd>Open source (GNU AGPLv3), unlocked — no activation, trial, or internet required</dd>
 </dl>
@@ -632,7 +638,7 @@
 
 <p><strong>Quiet speech isn't coming up.</strong> Look at Gain Activity. A sage wash behind the AGC lane means Floor is holding the ride. Drag FLOOR down (default is −40 LUFS) until the wash clears on that speech — if the wash is there, the loop isn't allowed to boost.</p>
 
-<p><strong>The LIM meter is always working.</strong> Your target is asking for more level than the true-peak ceiling allows on this material. Lower Target LUFS.</p>
+<p><strong>The LIM meter is always working.</strong> Your target is asking for more level than the ceiling allows on this material. Lower Target LUFS.</p>
 
 <p><strong>Standalone shows a red screen.</strong> The pinned audio device disappeared. Reconnect it and the app resumes automatically, or pick a different device in Options → Audio/MIDI Settings.</p>
 

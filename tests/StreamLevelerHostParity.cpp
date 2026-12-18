@@ -133,6 +133,8 @@ namespace
                   << "' latency=" << out.latencySamples
                   << " params=" << out.numParams << '\n';
 
+        // Default instance is True Peak mode; Zero Latency is an internal
+        // pre-prepare setting covered by the processor tests.
         CHECK (out.latencySamples > 0);
         CHECK (out.numParams >= 5);
 

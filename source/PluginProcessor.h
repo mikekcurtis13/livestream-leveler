@@ -11,6 +11,7 @@
 #include "dsp/LoudnessMeter.h"
 #include "dsp/VariSaturator.h"
 #include "dsp/TruePeakLimiter.h"
+#include "dsp/ZeroLatencyLimiter.h"
 
 #include <vector>
 
@@ -80,6 +81,23 @@ public:
     float getDialogBiasAsymptoteDb() const noexcept { return dialogBiasAsymptoteDb.load (std::memory_order_relaxed); }
     float getVariGrDb()      const noexcept { return variGrDb.load (std::memory_order_relaxed); }
     float getLimiterGrDb()   const noexcept { return limiterGrDb.load (std::memory_order_relaxed); }
+
+    // Active limiter mode (0 = Zero Latency, 1 = True Peak).
+    // Session-scoped setting (persisted in session state, untouched by presets).
+    // Message-thread safe (atomic).
+    int getActiveLimiterMode() const noexcept
+    {
+        return activeLimiterMode.load (std::memory_order_relaxed);
+    }
+    int getTruePeakLatencySamples() const noexcept
+    {
+        return preparedTruePeakLatency.load (std::memory_order_relaxed);
+    }
+    // Message-thread setter used by the editor menu: updates the internal
+    // limiterMode choice without firing invalid host gestures on an unattached
+    // parameter, notifies the host of latency/dirty-state changes, and hands
+    // off the mode transition atomically to the audio thread.
+    void setLimiterMode (int modeIndex, bool notifyHostDirty = true);
     float getVariSatLevel()  const noexcept { return variSatLevel.load (std::memory_order_relaxed); }
     float getOutputPeakDb()  const noexcept { return outputPeakDb.load(std::memory_order_relaxed); }
     bool  isGateActive()     const noexcept { return gateActive.load (std::memory_order_relaxed); }
@@ -298,15 +316,20 @@ private:
     void processInternal (juce::AudioBuffer<float>&, bool isBypassed);
     void processInternalChunk (juce::AudioBuffer<float>&, bool isBypassed);
     // Capture the latency-matched dry signal into dryScratch and advance the
-    // delay line. Shared by the demo-passthrough branch and the main path.
+    // delay line. Used in True Peak mode only (Zero Latency uses same-sample
+    // captureDry). Shared by the demo-passthrough branch and the main path.
     void captureDryDelay (const juce::AudioBuffer<float>& buffer, int numSamples);
+    // Capture the dry input at the current sample position (Zero Latency mode).
+    void captureDry (const juce::AudioBuffer<float>& buffer, int numSamples);
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     void createInternalParams();
     void appendInternalParamsToState (juce::ValueTree&) const;
-    void applyInternalParamsFromState (const juce::ValueTree&);
+    void applyInternalParamsFromState (const juce::ValueTree&, bool includeLimiterMode = true);
+    void syncLimiterModeFromParam (bool notifyHostDirty);
     // Shared by setStateInformation and loadUserPreset: size cap, nesting
     // pre-scan, parse, sanitize, apply. False when the data was rejected.
-    bool tryApplyState (const void* data, int sizeInBytes);
+    // User presets preserve the session's active limiterMode.
+    bool tryApplyState (const void* data, int sizeInBytes, bool isUserPreset = false);
     juce::OwnedArray<juce::RangedAudioParameter> internalParams;
 
     // OSC control surface for Bitfocus Companion.
@@ -319,7 +342,13 @@ private:
     mkc::dsp::SpectralFlatness flatness;     // 500-4k FFT flatness → leveler harmonicity gate (v0.8.5)
     mkc::dsp::VariComp        vari;          // single-path dual-detector + vari-mu RMS (v0.7.2)
     mkc::dsp::VariSaturator   variSat;
-    mkc::dsp::TruePeakLimiter limiter;
+    mkc::dsp::ZeroLatencyLimiter zeroLatencyLimiter;
+    mkc::dsp::TruePeakLimiter    truePeakLimiter;
+    std::atomic<int>             requestedLimiterMode    { 1 };   // target mode written on message thread
+    std::atomic<int>             activeLimiterMode       { 1 };   // mode visible to editor (0 = Zero Latency, 1 = True Peak)
+    std::atomic<int>             preparedTruePeakLatency { 0 };   // true-peak latency latched in prepareToPlay
+    std::atomic<bool>            hasPrepared             { false };
+    int                          audioLimiterMode        { 1 };   // audio-thread-only active mode
     mkc::dsp::LoudnessMeter   momentaryMeter;        // 400 ms — for the bouncing M readout
     mkc::dsp::LoudnessMeter   shortTermMeter;        // 3 s   — for the smoother S readout (drives OUT half of LUFS bar)
     mkc::dsp::LoudnessMeter   inputShortTermMeter;   // 3 s, tapped post-trim/pre-AGC — drives IN half of LUFS bar
@@ -427,12 +456,14 @@ private:
     // snapshot read at the top of the editor's timerCallback is safe.
     juce::String       testerName;
 
-    // Slow-decay peak hold for the True Peak readout (audio thread only).
+    // Slow-decay peak hold for the PEAK readout (audio thread only).
     float heldPeakDb {-100.0f};
 
-    // Delayed-dry passthrough so that during bypass the output is bit-perfect
-    // input (matched to the chain's latency), and the DSP detectors keep
-    // running in the background. Smoothed bypass ramp prevents pops on toggle.
+    // Mode-aligned dry passthrough so that during bypass the output is
+    // bit-perfect input, and the DSP detectors keep running in the
+    // background. True Peak uses the delay line matched to the true-peak
+    // limiter's latency; Zero Latency captures same-sample into dryScratch. Smoothed
+    // bypass ramp prevents pops on toggle.
     juce::AudioBuffer<float> dryDelayBuf;
     int   dryDelayPos    {0};
     int   dryDelayLength {0};
@@ -443,7 +474,7 @@ private:
     // Set on prepareToPlay. A fresh insert/re-prepare has no prior output to
     // click against, so the first block must not fade in from the raw
     // (unlimited) dry copy — active output snaps straight to wet so the
-    // true-peak ceiling applies from the first emitted sample. Genuine
+    // active ceiling applies from the first emitted sample. Genuine
     // bypass/passthrough still land on the bit-perfect dry copy.
     bool freshStartPending { false };
 
@@ -487,6 +518,7 @@ private:
         juce::RangedAudioParameter* pull      { nullptr };
         juce::RangedAudioParameter* voiceBias { nullptr };
         juce::RangedAudioParameter* truePeak  { nullptr };
+        juce::RangedAudioParameter* limiterMode { nullptr };
         juce::RangedAudioParameter* variComp  { nullptr };
         juce::RangedAudioParameter* variSat   { nullptr };
         juce::RangedAudioParameter* bypass    { nullptr };

@@ -23,7 +23,8 @@ namespace mkc {
 //                         single transient peak doesn't trip it.
 //   /ll/1/knob/<name>     float (real param value, not 0..1)       on-change
 //     names: inTrim, target, voiceBias, floor, truePeak
-//            (truePeak is dBTP: −1.0 … −6.0 in 0.5 steps)
+//            (truePeak is a ceiling in dB: −1.0 … −6.0 in 0.5 steps;
+//             shown as dBFS in Zero Latency and dBTP in True Peak)
 //
 // Inbound (UDP 9000, 127.0.0.1 only — remote Companion machines need
 // an explicit opt-in that does not exist yet):

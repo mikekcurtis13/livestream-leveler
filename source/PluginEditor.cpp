@@ -364,12 +364,12 @@ namespace
         static constexpr float kBoxH     = 18.0f;
     };
 
-    CeilingPillLayout computeCeilingPillLayout (float truePeakDb)
+    CeilingPillLayout computeCeilingPillLayout (float truePeakDb, bool truePeakMode)
     {
         CeilingPillLayout out;
         out.font = sansFont (11.5f, true);
         out.font.setExtraKerningFactor (0.14f);
-        out.label = "CEILING " + juce::String (truePeakDb, 1) + " dBTP";
+        out.label = "CEILING " + mkc::TruePeakCeilings::formattedDb (truePeakDb, truePeakMode);
         out.textW = juce::GlyphArrangement::getStringWidth (out.font, out.label);
 
         const float left = (float) kKnobAreaX;
@@ -1114,7 +1114,8 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
         currentTruePeakDb = mkc::TruePeakCeilings::dbFromIndex (truePeakParam->getIndex());
     else
         currentTruePeakDb = mkc::TruePeakCeilings::dbFromIndex (mkc::TruePeakCeilings::defaultIndex);
-    updateCeilingHitBounds (currentTruePeakDb);
+    currentTruePeakMode = proc.getActiveLimiterMode() == 1;
+    updateCeilingHitBounds (currentTruePeakDb, currentTruePeakMode);
 
     addAndMakeVisible (meterPanel);
     addAndMakeVisible (gainActivityPanel);
@@ -1284,13 +1285,16 @@ juce::String LivestreamLevelerEditor::AutoHideTooltipWindow::getTipFor (juce::Co
     return timedOut ? juce::String() : raw;
 }
 
-void LivestreamLevelerEditor::updateCeilingHitBounds (float truePeakDb)
+void LivestreamLevelerEditor::updateCeilingHitBounds (float truePeakDb, bool truePeakMode)
 {
-    if (std::abs (truePeakDb - cachedCeilingHitDb) <= 1.0e-4f && ! ceilingHitBounds.isEmpty())
+    if (std::abs (truePeakDb - cachedCeilingHitDb) <= 1.0e-4f
+        && truePeakMode == cachedCeilingMode
+        && ! ceilingHitBounds.isEmpty())
         return;
 
     cachedCeilingHitDb = truePeakDb;
-    ceilingHitBounds   = computeCeilingPillLayout (truePeakDb).hitBounds;
+    cachedCeilingMode  = truePeakMode;
+    ceilingHitBounds   = computeCeilingPillLayout (truePeakDb, truePeakMode).hitBounds;
 }
 
 void LivestreamLevelerEditor::ensureEditorChrome (float scale)
@@ -2104,17 +2108,19 @@ void LivestreamLevelerEditor::GainActivityPanel::ensureChrome (float scale)
     }
 }
 
-void LivestreamLevelerEditor::GainActivityPanel::ensureCeilingPill (float scale, float truePeakDb)
+void LivestreamLevelerEditor::GainActivityPanel::ensureCeilingPill (float scale, float truePeakDb, bool truePeakMode)
 {
     if (ceilingPillImage.isValid()
         && std::abs (scale - ceilingPillScale) <= 0.01f
-        && std::abs (truePeakDb - ceilingPillDb) <= 1.0e-4f)
+        && std::abs (truePeakDb - ceilingPillDb) <= 1.0e-4f
+        && truePeakMode == ceilingPillMode)
         return;
 
     ceilingPillScale = scale;
     ceilingPillDb    = truePeakDb;
+    ceilingPillMode  = truePeakMode;
 
-    const auto pill = computeCeilingPillLayout (truePeakDb);
+    const auto pill = computeCeilingPillLayout (truePeakDb, truePeakMode);
     const auto& box = pill.box;
 
     ceilingPillDrawBounds = box.getSmallestIntegerContainer().expanded (2);
@@ -2156,7 +2162,7 @@ void LivestreamLevelerEditor::GainActivityPanel::paint (juce::Graphics& g)
     const float scale = juce::jlimit (1.0f, 4.0f,
                                       g.getInternalContext().getPhysicalPixelScaleFactor());
     ensureChrome (scale);
-    ensureCeilingPill (scale, owner.currentTruePeakDb);
+    ensureCeilingPill (scale, owner.currentTruePeakDb, owner.currentTruePeakMode);
 
     g.drawImage (chromeImage, getLocalBounds().toFloat(),
                  juce::RectanglePlacement::stretchToFit);
@@ -3200,11 +3206,31 @@ void LivestreamLevelerEditor::showCeilingMenu()
     if (peakChoice == nullptr)
         return;
 
+    static constexpr int kMenuModeZeroLatency = 100;
+    static constexpr int kMenuModeTruePeak    = 101;
+
+    const int  activeMode     = proc.getActiveLimiterMode();
+    const bool activeTruePeak = activeMode == 1;
+
+    juce::String tpLabel = "Limiter: True Peak (~3.5 ms at 48 kHz)";
+    const int tpSamples = proc.getTruePeakLatencySamples();
+    const double sr = proc.getSampleRate();
+    if (tpSamples > 0 && sr > 0.0)
+    {
+        const double ms = 1000.0 * (double) tpSamples / sr;
+        tpLabel = "Limiter: True Peak (" + juce::String (ms, 1) + " ms)";
+    }
+
     juce::PopupMenu menu;
     const int current = peakChoice->getIndex();
-    const auto names = mkc::TruePeakCeilings::labels();
-    for (int i = 0; i < names.size(); ++i)
-        menu.addItem (i + 1, names[i], true, i == current);
+    for (int i = 0; i < mkc::TruePeakCeilings::count; ++i)
+        menu.addItem (i + 1,
+                      mkc::TruePeakCeilings::formattedDb (
+                          mkc::TruePeakCeilings::dbFromIndex (i), activeTruePeak),
+                      true, i == current);
+    menu.addSeparator();
+    menu.addItem (kMenuModeZeroLatency, "Limiter: Zero Latency (0 samples)", true, activeMode == 0);
+    menu.addItem (kMenuModeTruePeak,    tpLabel,                             true, activeMode == 1);
 
     juce::Component::SafePointer<LivestreamLevelerEditor> safe (this);
     menu.showMenuAsync (
@@ -3214,11 +3240,18 @@ void LivestreamLevelerEditor::showCeilingMenu()
         {
             if (safe == nullptr || result <= 0)
                 return;
-            const int index = result - 1;
-            peakChoice->beginChangeGesture();
-            peakChoice->setValueNotifyingHost (
-                peakChoice->getNormalisableRange().convertTo0to1 ((float) index));
-            peakChoice->endChangeGesture();
+            if (result >= 1 && result <= mkc::TruePeakCeilings::count)
+            {
+                const int index = result - 1;
+                peakChoice->beginChangeGesture();
+                peakChoice->setValueNotifyingHost (
+                    peakChoice->getNormalisableRange().convertTo0to1 ((float) index));
+                peakChoice->endChangeGesture();
+            }
+            else if (result == kMenuModeZeroLatency || result == kMenuModeTruePeak)
+            {
+                safe->proc.setLimiterMode (result == kMenuModeTruePeak ? 1 : 0, true);
+            }
         });
 }
 
@@ -3308,6 +3341,7 @@ void LivestreamLevelerEditor::timerCallback()
     float tp = mkc::TruePeakCeilings::dbFromIndex (mkc::TruePeakCeilings::defaultIndex);
     if (truePeakParam != nullptr)
         tp = mkc::TruePeakCeilings::dbFromIndex (truePeakParam->getIndex());
+    const bool tpMode = proc.getActiveLimiterMode() == 1;
     // Gate closed = wash on. Sample the flag, not a per-tick duty: a
     // silent stretch still has the gate closed, but the host may not
     // deliver a block between 30 Hz UI ticks, and a 0/1 duty then
@@ -3590,9 +3624,10 @@ void LivestreamLevelerEditor::timerCallback()
     currentAgcBoostLimitDb = mb;
     currentAgcCutLimitDb   = mc;
     currentTruePeakDb      = tp;
+    currentTruePeakMode    = tpMode;
     currentIntegratedLufs  = il;
     currentIntegratedSecs  = ils;
-    updateCeilingHitBounds (tp);
+    updateCeilingHitBounds (tp, tpMode);
 
     // ~150 ms one-pole at the 30 Hz clock.
     {
@@ -3704,10 +3739,12 @@ void LivestreamLevelerEditor::timerCallback()
         }
 
         const bool ceilingChanged = std::abs (currentTruePeakDb - lastPaintedActivityCeilingDb) > 1.0e-4f;
-        if (! historyFlat || ceilingChanged || ! gainActivitySettledPainted)
+        const bool ceilingModeChanged = currentTruePeakMode != lastPaintedActivityMode;
+        if (! historyFlat || ceilingChanged || ceilingModeChanged || ! gainActivitySettledPainted)
         {
             gainActivityPanel.repaint();
             lastPaintedActivityCeilingDb = currentTruePeakDb;
+            lastPaintedActivityMode      = currentTruePeakMode;
             gainActivitySettledPainted   = historyFlat;
         }
     }

@@ -89,7 +89,7 @@ namespace
                   << " [--speed 5] [--voice-bias 5] [--true-peak -1]"
                   << " [--vari-comp 5] [--vari-sat 3]"
                   << " [--floor -40] [--max-boost 20]"
-                  << " [--auto-learn] [--progress]\n";
+                  << " [--zero-latency] [--auto-learn] [--progress]\n";
     }
 
     // Takes argc/argv rather than a parsed struct so each pass reads the
@@ -101,6 +101,9 @@ namespace
                              int argc,
                              char* argv[])
     {
+        if (hasArg (argc, argv, "--zero-latency"))
+            processor.setLimiterMode (0, false);
+
         processor.setRateAndBufferSizeDetails (sampleRate, kBlockSize);
         processor.prepareToPlay (sampleRate, kBlockSize);
 
