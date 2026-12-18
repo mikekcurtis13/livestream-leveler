@@ -82,9 +82,9 @@ public:
     float getVariGrDb()      const noexcept { return variGrDb.load (std::memory_order_relaxed); }
     float getLimiterGrDb()   const noexcept { return limiterGrDb.load (std::memory_order_relaxed); }
 
-    // Active limiter mode, latched from the persisted limiterMode parameter
-    // only in prepareToPlay. Message-thread safe (atomic).
-    enum class LimiterMode : int { zeroLatency = 0, truePeak = 1 };
+    // Active limiter mode (0 = Zero Latency, 1 = True Peak), latched from the
+    // persisted limiterMode parameter only in prepareToPlay.
+    // Message-thread safe (atomic).
     int getActiveLimiterMode() const noexcept
     {
         return activeLimiterMode.load (std::memory_order_relaxed);

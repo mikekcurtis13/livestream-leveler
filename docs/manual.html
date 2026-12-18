@@ -456,11 +456,11 @@
   <li><strong>The saturation stage</strong> blends in subtle harmonics so the low end still reads on phones, laptops, and car dashboards that can't reproduce the fundamental.</li>
   <li><strong>The limiter</strong> is the brickwall at the end and has two modes, picked in the <strong>CEILING</strong> menu:
     <ul>
-      <li><strong>Zero Latency (default)</strong> reports 0 samples to the host and adds no delay. It is a stereo-linked, instant-attack sample-peak clamp with a 60 ms release and a 0.5 s cold-start safety trim. The ceiling is in dBFS. It guarantees sample peaks at or under the ceiling but not inter-sample peaks; on a 4× overdriven torture signal the worst overshoot measured 4.35 dBTP at a −1 dBFS ceiling.</li>
+      <li><strong>Zero Latency (default)</strong> reports 0 samples to the host and adds no delay. It is a stereo-linked, instant-attack sample-peak clamp with a 60 ms release and a 0.5 s cold-start safety trim. The ceiling is in dBFS. It guarantees sample peaks at or under the ceiling but not inter-sample peaks; on a 4× overdriven torture signal the worst reconstructed peak measured +4.35 dBTP (5.35 dB over the −1 dBFS ceiling).</li>
       <li><strong>True Peak</strong> is a 4× oversampled brickwall with about a millisecond of lookahead, catching inter-sample peaks per ITU-R BS.1770-4 Annex 2. The ceiling is in dBTP. It reports about 3.5 ms of latency at 48 kHz, which the host compensates automatically. Loud snare hits, presenters clapping into their lavs, dropped mics: no clip shall pass.</li>
     </ul>
   </li>
-  <li>The limiter mode is stored with the session and read when the plugin prepares for audio. Switching it in the menu applies after you reload the plugin or restart the host's audio engine (reopen the session, or restart the Standalone audio device). While a switch is pending the menu shows a reload note.</li>
+  <li>The limiter mode is stored with the session and user presets and read when the plugin prepares for audio. Switching it in the menu applies after you reload the plugin or restart the host's audio engine (reopen the session, or restart the Standalone audio device). While a switch is pending the menu shows a reload note.</li>
 </ul>
 
 <div class="callout tan">

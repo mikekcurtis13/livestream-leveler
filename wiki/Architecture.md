@@ -65,7 +65,7 @@ Hosts such as Gig Performer list every `AudioProcessor` parameter, even when `is
 
 `findParameter` searches APVTS first, then `internalParams`.
 
-Session XML is stamped `stateVersion` 3. Saves older than 2 reset the engine IDs above to factory defaults so a removed preset cannot keep a pulled-down range or compressor. Pre-v3 saves without a `limiterMode` PARAM restore as True Peak. Restore refuses blobs over 64 KB and XML nested deeper than 512, before JUCE parses them.
+Session XML is stamped `stateVersion` 3. Saves older than 2 reset the engine IDs above to factory defaults so a removed preset cannot keep a pulled-down range or compressor. Pre-v3 saves without a `limiterMode` PARAM restore as True Peak. Restore refuses blobs over 64 KB and XML nested deeper than 512, before JUCE parses them. A host that restores state after `prepareToPlay` latches Zero Latency first and then receives the migrated `limiterMode = 1` as a pending switch, so the session stays at 0 samples until reload — inherent to changing latency only on prepare.
 
 ## Process entry
 

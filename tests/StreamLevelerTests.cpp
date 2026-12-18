@@ -1987,8 +1987,9 @@ namespace
                 const float dbtp = 20.0f * std::log10 (std::max (maxTruePeak, 1.0e-9f));
                 worstDbtp = std::max (worstDbtp, dbtp);
                 // Characterization only: 4x-overdriven clipped noise/square
-                // content measures ~4.35 dBTP at a -1 dBFS sample ceiling.
-                // Gate 6 dB above the ceiling so regressions show up without
+                // content measures ~+4.35 dBTP at a -1 dBFS sample ceiling.
+                // Gate at ceiling + 6 dB (+5.0 dBTP), ~0.65 dB above the
+                // measured worst case, so regressions show up without
                 // pretending this is a true-peak guarantee.
                 CHECK_LE (dbtp, kCeilingDb + 6.0f);
             }
@@ -8734,72 +8735,76 @@ namespace
             CHECK_GT ((double) gRealtimeAllocationCount.load (std::memory_order_relaxed), 0.0);
         }
 
-        LivestreamLevelerProcessor processor;
-        processor.setLicensedForTest (true);
-        processor.setRateAndBufferSizeDetails (kSampleRate, 256);
-        processor.prepareToPlay (kSampleRate, 256);
-
-        juce::MidiBuffer midi;
-        juce::AudioBuffer<float> buf64  (2, 64);
-        juce::AudioBuffer<float> buf256 (2, 256);
-        juce::AudioBuffer<float> buf512 (2, 512);   // oversized vs prepare(256) → chunked path
-        double phase = 0.0;
-
-        fillSpeechLike (buf64,  phase, dbToGain (-18.0f));
-        fillSpeechLike (buf256, phase, dbToGain (-16.0f));
-        fillSine       (buf512, phase, 997.0, 0.7f);
-
-        auto* pInTrim    = processor.findParameter ("inTrim");
-        auto* pTarget    = processor.findParameter ("target");
-        auto* pVoiceBias = processor.findParameter ("voiceBias");
-        auto* pSpeed     = processor.findParameter ("speed");
-        auto* pBypass    = processor.findParameter ("bypass");
-        CHECK (pInTrim != nullptr && pTarget != nullptr && pVoiceBias != nullptr
-               && pSpeed != nullptr && pBypass != nullptr);
-
+        for (const int mode : { 0, 1 })
         {
-            ScopedRealtimeAllocationTrap trap;
+            LivestreamLevelerProcessor processor;
+            processor.setLicensedForTest (true);
+            processor.setRateAndBufferSizeDetails (kSampleRate, 256);
+            CHECK (setProcessorParameter (processor, "limiterMode", (float) mode));
+            processor.prepareToPlay (kSampleRate, 256);
 
-            for (int step = 0; step < 64; ++step)
+            juce::MidiBuffer midi;
+            juce::AudioBuffer<float> buf64  (2, 64);
+            juce::AudioBuffer<float> buf256 (2, 256);
+            juce::AudioBuffer<float> buf512 (2, 512);   // oversized vs prepare(256) → chunked path
+            double phase = 0.0;
+
+            fillSpeechLike (buf64,  phase, dbToGain (-18.0f));
+            fillSpeechLike (buf256, phase, dbToGain (-16.0f));
+            fillSine       (buf512, phase, 997.0, 0.7f);
+
+            auto* pInTrim    = processor.findParameter ("inTrim");
+            auto* pTarget    = processor.findParameter ("target");
+            auto* pVoiceBias = processor.findParameter ("voiceBias");
+            auto* pSpeed     = processor.findParameter ("speed");
+            auto* pBypass    = processor.findParameter ("bypass");
+            CHECK (pInTrim != nullptr && pTarget != nullptr && pVoiceBias != nullptr
+                   && pSpeed != nullptr && pBypass != nullptr);
+
             {
-                // Sweep parameters on the audio thread as an automation lane would.
-                if (pInTrim != nullptr)
-                    pInTrim->setValue (0.25f + 0.5f * ((step & 1) ? 1.0f : 0.0f));
-                if (pTarget != nullptr)
-                    pTarget->setValue (0.3f + 0.4f * ((step & 2) ? 1.0f : 0.0f));
-                if (pVoiceBias != nullptr)
-                    pVoiceBias->setValue ((step & 4) ? 0.8f : 0.1f);
-                if (pSpeed != nullptr)
-                    pSpeed->setValue (0.1f * (float) (step % 10));
-                if (pBypass != nullptr)
-                    pBypass->setValue ((step % 8 == 7) ? 1.0f : 0.0f);
+                ScopedRealtimeAllocationTrap trap;
 
-                if (step == 32)
-                    processor.resetIntegratedLoudness();
-
-                if (step == 40)
+                for (int step = 0; step < 64; ++step)
                 {
-                    // Simulate mid-stream trial expiry → passthrough crossfade → re-activation.
-                    processor.setLicensedForTest (false);
-                    processor.forceDemoExpiredForTest();
-                }
-                if (step == 48)
-                    processor.setLicensedForTest (true);
+                    // Sweep parameters on the audio thread as an automation lane would.
+                    if (pInTrim != nullptr)
+                        pInTrim->setValue (0.25f + 0.5f * ((step & 1) ? 1.0f : 0.0f));
+                    if (pTarget != nullptr)
+                        pTarget->setValue (0.3f + 0.4f * ((step & 2) ? 1.0f : 0.0f));
+                    if (pVoiceBias != nullptr)
+                        pVoiceBias->setValue ((step & 4) ? 0.8f : 0.1f);
+                    if (pSpeed != nullptr)
+                        pSpeed->setValue (0.1f * (float) (step % 10));
+                    if (pBypass != nullptr)
+                        pBypass->setValue ((step % 8 == 7) ? 1.0f : 0.0f);
 
-                if ((step % 5) == 0)
-                    processor.processBlockBypassed (buf64, midi);
-                else if ((step % 7) == 0)
-                    processor.processBlock (buf512, midi);
-                else
-                    processor.processBlock (buf256, midi);
+                    if (step == 32)
+                        processor.resetIntegratedLoudness();
+
+                    if (step == 40)
+                    {
+                        // Simulate mid-stream trial expiry → passthrough crossfade → re-activation.
+                        processor.setLicensedForTest (false);
+                        processor.forceDemoExpiredForTest();
+                    }
+                    if (step == 48)
+                        processor.setLicensedForTest (true);
+
+                    if ((step % 5) == 0)
+                        processor.processBlockBypassed (buf64, midi);
+                    else if ((step % 7) == 0)
+                        processor.processBlock (buf512, midi);
+                    else
+                        processor.processBlock (buf256, midi);
+                }
+
+                CHECK (gRealtimeAllocationCount.load (std::memory_order_relaxed) == 0);
             }
 
-            CHECK (gRealtimeAllocationCount.load (std::memory_order_relaxed) == 0);
+            CHECK (allSamplesFinite (buf64));
+            CHECK (allSamplesFinite (buf256));
+            CHECK (allSamplesFinite (buf512));
         }
-
-        CHECK (allSamplesFinite (buf64));
-        CHECK (allSamplesFinite (buf256));
-        CHECK (allSamplesFinite (buf512));
     }
 
     void testConcurrentHostCueRecallAndAudioProcessing()
