@@ -19,6 +19,22 @@ It combines a custom tuned automatic gain control, vari-mu style broadcast compr
 
 **Before a gig**, start at 48 kHz and rehearse in your actual host with your usual interface and buffer size. Avoid 192 kHz with a 32-sample buffer for live use. [See the timing results and limitations below](#what-we-tested).
 
+## Using It in vMix and OBS
+
+### vMix (Windows)
+vMix natively hosts 64-bit VST3 plugins on inputs and buses.
+
+1. Open **Audio Settings** (the cog icon) on your **Master** or stream bus, go to the **Plugins** tab, and add **Livestream Leveler**.
+2. On the **General** tab of that same bus, **uncheck `Automatic Gain Control`**. vMix runs VST3 plugins *before* its built-in Effects and Gain stage; leaving vMix's AGC enabled will re-ride peaks toward −3 dBFS after Livestream Leveler has already leveled and limited the output.
+3. Leave vMix's built-in **Compressor** and **Noise Gate** off on that bus so they don't fight Livestream Leveler's AGC and Floor hold.
+
+### OBS Studio (macOS and Windows)
+OBS Studio's built-in plugin filter only supports **VST 2.x** — it does not load VST3 or AU plugins natively. To use Livestream Leveler with OBS, choose one of these paths:
+
+- **Standalone app (simplest):** Run the included **Livestream Leveler** standalone app in your audio path and route its output into OBS using a virtual audio device (such as BlackHole on macOS or VB-Cable / interface loopback on Windows).
+- **Upstream host:** Insert Livestream Leveler (VST3/AU) in your DAW or live plugin host and send that leveled feed to OBS.
+- **Third-party VST3 bridge:** Load Livestream Leveler inside OBS using a third-party VST3 host/wrapper plugin.
+
 ## Verify It With Your Own AI Agent
 
 Clone the public repository, open the folder in your coding agent and paste the prompt below. You can also [run the checks yourself](#test).
