@@ -20,7 +20,6 @@ analysis/**/out/
 analysis/**/probe/
 analysis/**/__pycache__/
 .streamleveler-keyserver/
-docs/superpowers/
 
 # Large generated AGC stress-test audio fixtures.
 STREAM_LEVELER_*_STRESS_AUDIO.wav

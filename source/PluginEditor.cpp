@@ -1095,7 +1095,7 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
         static constexpr const char* kTrackedParamIds[kNumTrackedParams] {
             "inTrim", "target", "speed", "floor", "agcRange",
             "pull", "voiceBias", "truePeak", "outTrim", "variComp",
-            "variSat", "bypass", "variMode", "contentMode", "limiterMode"
+            "variSat", "bypass", "variMode", "contentMode"
         };
         for (size_t i = 0; i < kNumTrackedParams; ++i)
             trackedParams[i] = proc.findParameter (kTrackedParamIds[i]);
@@ -1106,8 +1106,6 @@ LivestreamLevelerEditor::LivestreamLevelerEditor (LivestreamLevelerProcessor& p)
         voiceBiasParam = trackedParams[6];
         truePeakParam  = dynamic_cast<juce::AudioParameterChoice*> (
             proc.apvts.getParameter ("truePeak"));
-        limiterModeParam = dynamic_cast<juce::AudioParameterChoice*> (
-            proc.findParameter ("limiterMode"));
     }
     // Baseline for the modified flag: whatever state the editor opened with.
     presetSnapshot = captureParamSnapshot();
@@ -3205,18 +3203,23 @@ void LivestreamLevelerEditor::updatePresetModified()
 void LivestreamLevelerEditor::showCeilingMenu()
 {
     auto* peakChoice = truePeakParam;
-    auto* modeChoice = limiterModeParam;
     if (peakChoice == nullptr)
         return;
 
     static constexpr int kMenuModeZeroLatency = 100;
     static constexpr int kMenuModeTruePeak    = 101;
-    static constexpr int kMenuReloadNote      = 102;
 
     const int  activeMode     = proc.getActiveLimiterMode();
     const bool activeTruePeak = activeMode == 1;
-    const int  loadedMode     = modeChoice != nullptr ? modeChoice->getIndex() : 1;
-    const bool pending        = modeChoice != nullptr && loadedMode != activeMode;
+
+    juce::String tpLabel = "Limiter: True Peak (~3.5 ms at 48 kHz)";
+    const int tpSamples = proc.getTruePeakLatencySamples();
+    const double sr = proc.getSampleRate();
+    if (tpSamples > 0 && sr > 0.0)
+    {
+        const double ms = 1000.0 * (double) tpSamples / sr;
+        tpLabel = "Limiter: True Peak (" + juce::String (ms, 1) + " ms)";
+    }
 
     juce::PopupMenu menu;
     const int current = peakChoice->getIndex();
@@ -3226,37 +3229,29 @@ void LivestreamLevelerEditor::showCeilingMenu()
                           mkc::TruePeakCeilings::dbFromIndex (i), activeTruePeak),
                       true, i == current);
     menu.addSeparator();
-    menu.addItem (kMenuModeZeroLatency, "Limiter: Zero Latency (0 samples)", true, loadedMode == 0);
-    menu.addItem (kMenuModeTruePeak,    "Limiter: True Peak (3.5 ms at 48 kHz)", true, loadedMode == 1);
-    if (pending)
-        menu.addItem (kMenuReloadNote, "Reload plugin or restart audio to apply", false, false);
+    menu.addItem (kMenuModeZeroLatency, "Limiter: Zero Latency (0 samples)", true, activeMode == 0);
+    menu.addItem (kMenuModeTruePeak,    tpLabel,                             true, activeMode == 1);
 
     juce::Component::SafePointer<LivestreamLevelerEditor> safe (this);
     menu.showMenuAsync (
         juce::PopupMenu::Options().withTargetScreenArea (
             localAreaToGlobal (ceilingHitBounds)),
-        [safe, peakChoice, modeChoice] (int result)
+        [safe, peakChoice] (int result)
         {
             if (safe == nullptr || result <= 0)
                 return;
-            juce::AudioParameterChoice* target = nullptr;
-            float value = 0.0f;
             if (result >= 1 && result <= mkc::TruePeakCeilings::count)
             {
-                target = peakChoice;
-                value  = (float) (result - 1);
+                const int index = result - 1;
+                peakChoice->beginChangeGesture();
+                peakChoice->setValueNotifyingHost (
+                    peakChoice->getNormalisableRange().convertTo0to1 ((float) index));
+                peakChoice->endChangeGesture();
             }
             else if (result == kMenuModeZeroLatency || result == kMenuModeTruePeak)
             {
-                target = modeChoice;
-                value  = result == kMenuModeTruePeak ? 1.0f : 0.0f;
+                safe->proc.setLimiterMode (result == kMenuModeTruePeak ? 1 : 0, true);
             }
-            if (target == nullptr)   // includes modeChoice == nullptr and the disabled note
-                return;
-            target->beginChangeGesture();
-            target->setValueNotifyingHost (
-                target->getNormalisableRange().convertTo0to1 (value));
-            target->endChangeGesture();
         });
 }
 
@@ -3676,7 +3671,6 @@ void LivestreamLevelerEditor::timerCallback()
             || std::abs (currentAgcBoostLimitDb - prev.boostLimitDb) > 0.01f
             || std::abs (currentAgcCutLimitDb   - prev.cutLimitDb)   > 0.01f
             || std::abs (currentTruePeakDb      - prev.truePeakDb)   > 0.01f
-            || currentTruePeakMode != prev.truePeakMode
             || floorSelected  != prev.floorSel
             || targetSelected != prev.targetSel;
 
@@ -3704,7 +3698,6 @@ void LivestreamLevelerEditor::timerCallback()
             lastPaintedMeters.boostLimitDb   = currentAgcBoostLimitDb;
             lastPaintedMeters.cutLimitDb     = currentAgcCutLimitDb;
             lastPaintedMeters.truePeakDb     = currentTruePeakDb;
-            lastPaintedMeters.truePeakMode   = currentTruePeakMode;
             lastPaintedMeters.integratedLufs = currentIntegratedLufs;
             lastPaintedMeters.integratedSecs = currentIntegratedSecs;
             lastPaintedMeters.floorSel       = floorSelected;

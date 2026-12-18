@@ -87,10 +87,10 @@ Input Trim → Loudness AGC → Vari-Mu Compressor → Harmonic Saturator → Ce
 1. **Input Trim** sets the static landing level (manual or via the 10-second **Learn** calibration) so typical full-band program hits near your target before the AGC works.
 2. **Loudness AGC (`source/dsp/AgcLoop.h`)** rides long-term program loudness toward **Target LUFS** using an ITU-R BS.1770-4 K-weighted detector. A **Floor** noise gate (with hysteresis) freezes the gain integrator during silence or low room tone so HVAC/ambience isn't pulled up between cues.
 3. **Adaptive Compressor (`source/dsp/VariComp.h`) & Saturator (`source/dsp/VariSaturator.h`)** add gentle broadcast glue and phone-speaker bass translation, automatically morphing their character between voice and music based on what the detector hears.
-4. **Zero Latency Limiter (`source/dsp/ZeroLatencyLimiter.h`, optional mode, 0 samples reported)** is a causal instant-attack sample-peak clamp with a 60 ms exponential release, stereo-linked, plus the 0.5 s cold-start safety trim. The ceiling reads in dBFS. It guarantees sample peaks at or under the ceiling; inter-sample peaks are not guaranteed, and a 4× overdriven torture test measured a worst reconstructed peak of +4.35 dBTP (5.35 dB over the −1 dBFS ceiling). Bypass outputs the same-sample dry input while keeping the detectors warm.
+4. **Zero Latency Limiter (`source/dsp/ZeroLatencyLimiter.h`, optional mode, 0 samples reported)** is a strictly causal, stereo-linked, instant-attack sample-peak clamp with a 60 ms exponential release. The ceiling reads in dBFS. It guarantees sample peaks at or under the ceiling; inter-sample peaks are not guaranteed, and a 4× overdriven torture test measured a worst reconstructed peak of +4.35 dBTP (5.35 dB over the −1 dBFS ceiling). Bypass outputs the same-sample dry input while keeping the detectors warm.
 5. **True Peak Limiter (`source/dsp/TruePeakLimiter.h`, default, ~3.5 ms at 48 kHz)** is a 4× linear-phase oversampled brickwall with 1 ms lookahead that catches inter-sample peaks cleanly at your chosen ceiling (`−1` to `−6 dBTP`). Bypass crossfades against a latency-matched dry delay while keeping the detectors warm.
 
-Pick the limiter mode and ceiling in the **CEILING** menu. The mode is saved with the session and user presets and read only when the plugin prepares for audio, so a switch takes effect after you reload the plugin or restart the host's audio engine (the menu shows a reload note while a change is pending). New instances, sessions, and presets saved before the mode existed use True Peak; pick Zero Latency in the menu if you want the 0-sample path.
+Pick the limiter mode and ceiling in the **CEILING** menu. The mode is a per-session setting (saved with DAW sessions, untouched by factory or user presets) and notifies the host of the latency change when switched or restored. New instances and pre-v3 sessions default to True Peak; pick Zero Latency in the menu when you need a 0-sample path (e.g., non-PDC live/parallel routing or lower CPU).
 
 ### Detector Circuit & Neural Classifier
 
@@ -179,10 +179,10 @@ Stage costs on an Apple M3 Pro (macOS 26.7, Release build, 48 kHz / 512 samples)
 |---|---|---|
 | Zero-latency limiter | 7,698x realtime | 1.4 µs |
 | True-peak limiter | 82.7x realtime | 129.0 µs |
-| Full processor, Zero Latency (default) | 103x realtime | 103.2 µs |
-| Full processor, True Peak | 46.9x realtime | 227.5 µs |
+| Full processor, Zero Latency | 103x realtime | 103.2 µs |
+| Full processor, True Peak (default) | 46.9x realtime | 227.5 µs |
 
-`--live` runs the processor in its default Zero Latency mode; pass `--soak` for the two-hour offline run.
+`--live` runs the processor in its default True Peak mode; pass `--soak` for the two-hour offline run.
 
 Before a gig, replay a representative program in your actual session with the editor open and closed. Monitor the host's dropout counter and record the output. Exercise bypass, snapshot recall and transitions between speech, music and applause. Compare against the same session without the plugin.
 

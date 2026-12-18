@@ -61,11 +61,11 @@ Hosts such as Gig Performer list every `AudioProcessor` parameter, even when `is
 | `bypass` | off | 50 ms wet/dry crossfade |
 | `variMode` | Auto | Kept for old sessions. The chain ignores it and always auto-detects. |
 | `contentMode` | Mixed | Same. Voice Offset is the only voice control. |
-| `limiterMode` | True Peak | 0 = Zero Latency, 1 = True Peak. Read only in `prepareToPlay`; pre-v3 sessions restore as True Peak. |
+| `limiterMode` | True Peak | 0 = Zero Latency, 1 = True Peak. Session-scoped (preserved across user/factory presets); pre-v3 sessions restore as True Peak. |
 
 `findParameter` searches APVTS first, then `internalParams`.
 
-Session XML is stamped `stateVersion` 3. Saves older than 2 reset the engine IDs above to factory defaults so a removed preset cannot keep a pulled-down range or compressor. Pre-v3 saves without a `limiterMode` PARAM restore as True Peak. Restore refuses blobs over 64 KB and XML nested deeper than 512, before JUCE parses them. A host that restores state after `prepareToPlay` latches the default True Peak mode first; a saved `limiterMode = 0` then arrives as a pending switch, so Zero Latency sessions stay at True Peak latency until reload — inherent to changing latency only on prepare.
+Session XML is stamped `stateVersion` 3. Saves older than 2 reset the engine IDs above to factory defaults so a removed preset cannot keep a pulled-down range or compressor. Pre-v3 session saves without a `limiterMode` PARAM restore as True Peak; user `.slvp` presets leave the active session's `limiterMode` untouched. Restore refuses blobs over 64 KB and XML nested deeper than 512, before JUCE parses them. When `setStateInformation` restores a different `limiterMode` after `prepareToPlay` has already run, the processor notifies the host via `setLatencySamples` and hands the transition off atomically on the audio thread (using the preallocated dry delay buffer).
 
 ## Process entry
 
@@ -73,7 +73,7 @@ Session XML is stamped `stateVersion` 3. Saves older than 2 reset the engine IDs
 
 `processInternal` sanitizes non-finite samples, then chunks the buffer to the dry-delay scratch size and calls `processInternalChunk`. The chunk is the real chain. See [Signal chain](Signal-Chain.md).
 
-Reported latency is 0 in Zero Latency mode. In True Peak mode it equals the true-peak limiter (`4×` oversampling plus 1 ms lookahead), and a dry delay of that length is what bypass crossfades against. The active mode is latched from `limiterMode` in `prepareToPlay`, so the reported latency never changes mid-stream.
+Reported latency is 0 in Zero Latency mode. In True Peak mode it equals the true-peak limiter (`4×` oversampling plus 1 ms lookahead), and a dry delay of that length is what bypass crossfades against. `prepareToPlay` always preallocates the True Peak dry delay buffer so session restore or menu mode switches update `setLatencySamples` and transition atomically on the audio thread with zero allocations.
 
 ## Editor
 

@@ -108,11 +108,9 @@ Input Trim → Loudness AGC → Adaptive Compressor → Saturation → Limiter (
 - **The adaptive compressor** handles short-term dynamics, vari-mu style — its detector tuning shifts between a music character and a voice character based on what the leveler hears, so it keeps punch on the chorus and presence on the voice.
 - **The saturation stage** blends in subtle harmonics so the low end still reads on phones, laptops, and car dashboards that can't reproduce the fundamental.
 - **The limiter** is the brickwall at the end and has two modes, picked in the **CEILING** menu:
-  - **Zero Latency** reports 0 samples to the host and adds no delay. It is a stereo-linked, instant-attack sample-peak clamp with a 60 ms release and a 0.5 s cold-start safety trim. The ceiling is in dBFS. It guarantees sample peaks at or under the ceiling but not inter-sample peaks; on a 4× overdriven torture signal the worst reconstructed peak measured +4.35 dBTP (5.35 dB over the −1 dBFS ceiling).
-  - **True Peak (default)** is a 4× oversampled brickwall with about a millisecond of lookahead, catching inter-sample peaks per ITU-R BS.1770-4 Annex 2. The ceiling is in dBTP. It reports about 3.5 ms of latency at 48 kHz, which the host compensates automatically. Loud snare hits, presenters clapping into their lavs, dropped mics: no clip shall pass.
-- The limiter mode is stored with the session and user presets and read when the plugin prepares for audio. Switching it in the menu applies after you reload the plugin or restart the host's audio engine (reopen the session, or restart the Standalone audio device). While a switch is pending the menu shows a reload note.
-
-Zero Latency adds no delay and reports 0 samples to the host; True Peak reports about 3.5 ms at 48 kHz, which your DAW compensates automatically.
+  - **True Peak (default)** is a 4× oversampled brickwall with about a millisecond of lookahead, catching inter-sample peaks per ITU-R BS.1770-4 Annex 2. The ceiling is in dBTP. It reports about 3.5 ms of latency at 48 kHz, which your DAW compensates automatically. Loud snare hits, presenters clapping into their lavs, dropped mics: no clip shall pass.
+  - **Zero Latency** reports 0 samples to the host and adds no delay — useful for live monitoring, parallel buses, non-PDC hosts, or tight CPU budgets. It is a stereo-linked, instant-attack sample-peak clamp with a 60 ms release and a dBFS ceiling. Because it clamps sample peaks rather than reconstructed inter-sample peaks (a 4× overdriven torture signal measured +4.35 dBTP at −1 dBFS), drop the ceiling to −2 or −3 dBFS if feeding a lossy encoder sensitive to inter-sample peaks.
+- Limiter mode is a per-session setting: DAW sessions save and restore it, while factory and user presets leave your active limiter mode alone so recalling a preset mid-show never shifts latency. Switching modes updates reported host latency automatically.
 
 ---
 
@@ -142,7 +140,7 @@ The two big numbers below the meters. **SHORT TERM** (sage, 3 s) is the operator
 - **AGC** — live leveler gain. Sage up = boosting, coral down = cutting.
 - **OFFSET** — how much of Voice Offset is applied right now, 0–10 LU. Stays at 0 on music.
 - **LIM** — limiter gain reduction. Occasional flickers are normal; if it's constantly active, the AGC target is asking more than the ceiling allows — lower Target LUFS.
-- **PEAK** — output peak with hold. The dashed coral line is the active ceiling. Click **CEILING** on the Gain Activity banner to pick a ceiling from −1.0 to −6.0 in 0.5 dB steps (default −1), or switch between the Zero Latency and True Peak limiters. The menu and pill show dBFS in Zero Latency mode and dBTP in True Peak mode; a mode change takes effect after the plugin reloads or audio restarts, and the menu shows a reload note while it is pending.
+- **PEAK** — output peak with hold. The dashed coral line is the active ceiling. Click **CEILING** on the Gain Activity banner to pick a ceiling from −1.0 to −6.0 in 0.5 dB steps (default −1), or switch between the True Peak and Zero Latency limiters. The menu and pill show dBTP in True Peak mode and dBFS in Zero Latency mode.
 
 ### Gain Activity panel
 

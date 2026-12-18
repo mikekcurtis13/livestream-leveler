@@ -718,7 +718,7 @@ bool LivestreamLevelerProcessor::loadUserPreset (const juce::String& name)
     if (bytesRead <= 0 || bytesRead > kMaxStateBytes)
         return false;
 
-    return tryApplyState (buffer.data(), bytesRead);
+    return tryApplyState (buffer.data(), bytesRead, true);
 }
 
 bool LivestreamLevelerProcessor::deleteUserPreset (const juce::String& name)
@@ -1397,7 +1397,9 @@ LivestreamLevelerProcessor::createLayout()
 
     layout.add (std::make_unique<CParam>(
         juce::ParameterID { pTruePeak, 1 }, "Ceiling",
-        mkc::TruePeakCeilings::labels(), mkc::TruePeakCeilings::defaultIndex));
+        mkc::TruePeakCeilings::labels(), mkc::TruePeakCeilings::defaultIndex,
+        juce::AudioParameterChoiceAttributes().withValueFromStringFunction (
+            [] (const juce::String& text) { return mkc::TruePeakCeilings::indexFromText (text); })));
 
     return layout;
 }
@@ -1505,11 +1507,14 @@ void LivestreamLevelerProcessor::appendInternalParamsToState (juce::ValueTree& s
     }
 }
 
-void LivestreamLevelerProcessor::applyInternalParamsFromState (const juce::ValueTree& state)
+void LivestreamLevelerProcessor::applyInternalParamsFromState (const juce::ValueTree& state,
+                                                               bool includeLimiterMode)
 {
     for (auto* p : internalParams)
     {
         if (p == nullptr)
+            continue;
+        if (! includeLimiterMode && p->getParameterID() == pLimiterMode)
             continue;
 
         for (int i = 0; i < state.getNumChildren(); ++i)
@@ -1533,15 +1538,49 @@ void LivestreamLevelerProcessor::applyInternalParamsFromState (const juce::Value
     }
 }
 
+void LivestreamLevelerProcessor::setLimiterMode (int modeIndex, bool notifyHostDirty)
+{
+    const int clamped = (modeIndex == 0) ? 0 : 1;
+    const int previous = activeLimiterMode.load (std::memory_order_relaxed);
+
+    if (auto* p = audioParams.limiterMode)
+    {
+        const float norm = p->getNormalisableRange().convertTo0to1 ((float) clamped);
+        if (std::abs (p->getValue() - norm) > 1.0e-6f)
+            p->setValue (norm);
+    }
+
+    syncLimiterModeFromParam (notifyHostDirty && clamped != previous);
+}
+
+void LivestreamLevelerProcessor::syncLimiterModeFromParam (bool notifyHostDirty)
+{
+    const int modeIdx = readChoiceParam (audioParams.limiterMode, 1, 1);
+    requestedLimiterMode.store (modeIdx, std::memory_order_relaxed);
+    activeLimiterMode.store (modeIdx, std::memory_order_relaxed);
+
+    if (hasPrepared.load (std::memory_order_relaxed))
+    {
+        const int targetLatency = (modeIdx == 1)
+            ? preparedTruePeakLatency.load (std::memory_order_relaxed)
+            : 0;
+        if (getLatencySamples() != targetLatency)
+            setLatencySamples (targetLatency);
+    }
+
+    if (notifyHostDirty)
+        updateHostDisplay (ChangeDetails().withNonParameterStateChanged (true));
+}
+
 void LivestreamLevelerProcessor::prepareToPlay (double sampleRate, int blockSize)
 {
     constexpr int kMinProcessingBlockSize = 64;
     const int safeBlockSize = std::max (kMinProcessingBlockSize, blockSize);
     const int nch = juce::jlimit (1, 2, getMainBusNumInputChannels());
 
-    // Read the persisted mode once here; mode changes only take effect on the
-    // next prepare so the reported latency never changes mid-stream.
     const int modeIdx = readChoiceParam (audioParams.limiterMode, 1, 1);
+    audioLimiterMode = modeIdx;
+    requestedLimiterMode.store (modeIdx, std::memory_order_relaxed);
     activeLimiterMode.store (modeIdx, std::memory_order_relaxed);
     const bool truePeakMode = (modeIdx == 1);
 
@@ -1566,16 +1605,14 @@ void LivestreamLevelerProcessor::prepareToPlay (double sampleRate, int blockSize
     meterMsScratch.assign ((size_t) safeBlockSize, 0.0f);
     heldPeakDb = -100.0f;
 
-    dryDelayLength = truePeakMode ? std::max (1, truePeakLimiter.getLatencySamples()) : 0;
-    if (dryDelayLength > 0)
-    {
-        dryDelayBuf.setSize (nch, dryDelayLength);
-        dryDelayBuf.clear();
-    }
-    else
-    {
-        dryDelayBuf.setSize (0, 0);
-    }
+    // Always preallocate dryDelayBuf to the True Peak limiter latency (~1.5 KB
+    // at 48 kHz) so late state restores (prepareToPlay -> setStateInformation)
+    // and live mode switches never allocate on the audio thread.
+    const int tpLatency = truePeakLimiter.getLatencySamples();
+    preparedTruePeakLatency.store (tpLatency, std::memory_order_relaxed);
+    dryDelayLength = std::max (1, tpLatency);
+    dryDelayBuf.setSize (nch, dryDelayLength);
+    dryDelayBuf.clear();
     dryDelayPos = 0;
     dryScratch.setSize (nch, safeBlockSize);
     dryScratch.clear();
@@ -1593,7 +1630,8 @@ void LivestreamLevelerProcessor::prepareToPlay (double sampleRate, int blockSize
     lastInTrimGain  = std::exp (ln10over20 * readParamValue (audioParams.inTrim,  0.0f, -24.0f, 24.0f));
     lastOutTrimGain = std::exp (ln10over20 * readParamValue (audioParams.outTrim, 0.0f, -12.0f, 12.0f));
 
-    setLatencySamples (truePeakMode ? truePeakLimiter.getLatencySamples() : 0);
+    hasPrepared.store (true, std::memory_order_relaxed);
+    setLatencySamples (truePeakMode ? tpLatency : 0);
 
     refreshBetaExpiration();
 }
@@ -1677,6 +1715,19 @@ void LivestreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buff
     if (numSamples == 0)
         return;
 
+    // Apply any limiter mode change atomically once per block on the audio
+    // thread (zero allocations: dryDelayBuf and both limiters are preallocated
+    // in prepareToPlay).
+    const int desiredMode = requestedLimiterMode.load (std::memory_order_relaxed);
+    if (desiredMode != audioLimiterMode)
+    {
+        audioLimiterMode = desiredMode;
+        dryDelayBuf.clear();
+        dryDelayPos = 0;
+        zeroLatencyLimiter.reset();
+        truePeakLimiter.reset();
+    }
+
     // Contain bad upstream samples at the processor boundary before the dry
     // delay, meters, or detector filters can store unsafe state.
     sanitizeUnsafeSamples (buffer, numSamples);
@@ -1743,7 +1794,7 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     if (numSamples == 0 || nch < 1)
         return;
 
-    const bool truePeakMode = activeLimiterMode.load (std::memory_order_relaxed) == 1;
+    const bool truePeakMode = (audioLimiterMode == 1);
 
     // Reasons to revert to passthrough:
     //   - Beta build past its hardcoded expiration date.
@@ -2377,7 +2428,7 @@ bool LivestreamLevelerProcessor::stateNestingTooDeep (const void* data, int size
     return false;
 }
 
-bool LivestreamLevelerProcessor::tryApplyState (const void* data, int sizeInBytes)
+bool LivestreamLevelerProcessor::tryApplyState (const void* data, int sizeInBytes, bool isUserPreset)
 {
     if (data == nullptr || sizeInBytes <= 0)
         return false;
@@ -2406,7 +2457,9 @@ bool LivestreamLevelerProcessor::tryApplyState (const void* data, int sizeInByte
         return false;
 
     const int stateVersion = (int) restored.getProperty ("stateVersion", 0);
-    applyInternalParamsFromState (restored);
+    // User presets preserve the session's active limiterMode so recalling a
+    // sound preset never changes reported latency mid-show.
+    applyInternalParamsFromState (restored, ! isUserPreset);
     if (stateVersion < 2)
     {
         const char* engineIds[] {
@@ -2418,25 +2471,27 @@ bool LivestreamLevelerProcessor::tryApplyState (const void* data, int sizeInByte
                 p->setValueNotifyingHost (p->getDefaultValue());
     }
 
-    // Pre-v3 state (or an old user preset) carries no limiterMode PARAM
-    // child: preserve the historical True Peak behavior instead of silently
-    // dropping old sessions to Zero Latency. Runs before the unknown-PARAM
-    // cleanup below.
-    bool hasLimiterMode = false;
-    for (int i = 0; i < restored.getNumChildren(); ++i)
+    if (! isUserPreset)
     {
-        const auto child = restored.getChild (i);
-        if (child.hasType ("PARAM") && child.getProperty ("id").toString() == "limiterMode")
+        // Pre-v3 session state carries no limiterMode PARAM child: preserve
+        // the historical True Peak behavior instead of silently dropping old
+        // sessions to Zero Latency. Runs before the unknown-PARAM cleanup.
+        bool hasLimiterMode = false;
+        for (int i = 0; i < restored.getNumChildren(); ++i)
         {
-            hasLimiterMode = true;
-            break;
+            const auto child = restored.getChild (i);
+            if (child.hasType ("PARAM") && child.getProperty ("id").toString() == "limiterMode")
+            {
+                hasLimiterMode = true;
+                break;
+            }
         }
-    }
-    if (! hasLimiterMode && stateVersion < 3)
-    {
-        if (auto* p = findParameter ("limiterMode"))
-            p->setValueNotifyingHost (
-                p->getNormalisableRange().convertTo0to1 (1.0f));   // True Peak
+        if (! hasLimiterMode && stateVersion < 3)
+        {
+            if (auto* p = findParameter (pLimiterMode))
+                p->setValue (p->getNormalisableRange().convertTo0to1 (1.0f));   // True Peak
+        }
+        syncLimiterModeFromParam (false);
     }
     for (int i = restored.getNumChildren(); --i >= 0;)
     {

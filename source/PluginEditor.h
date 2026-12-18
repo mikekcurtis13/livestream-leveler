@@ -147,10 +147,10 @@ private:
     bool               showModeLocked { false };
     PresetBar          presetBar;
     juce::String       currentPresetName { "START HERE" };
-    // Cached parameter pointers + 15-value snapshot taken when a preset was
+    // Cached parameter pointers + 14-value snapshot taken when a preset was
     // selected; the 10 Hz timer compares current values against it without
     // allocating a full ValueTree copy on every check.
-    static constexpr size_t kNumTrackedParams = 15;
+    static constexpr size_t kNumTrackedParams = 14;
     std::array<const juce::RangedAudioParameter*, kNumTrackedParams> trackedParams {};
     std::array<float, kNumTrackedParams> presetSnapshot {};
     const juce::RangedAudioParameter* inTrimParam    { nullptr };
@@ -159,7 +159,6 @@ private:
     const juce::RangedAudioParameter* agcRangeParam  { nullptr };
     const juce::RangedAudioParameter* voiceBiasParam { nullptr };
     juce::AudioParameterChoice*       truePeakParam  { nullptr };
-    juce::AudioParameterChoice*       limiterModeParam { nullptr };
     std::array<float, kNumTrackedParams> captureParamSnapshot() const noexcept;
     bool               presetModified { false };
     int                presetDirtyCount { 0 };
@@ -339,7 +338,6 @@ private:
         float boostLimitDb   { 12.0f };
         float cutLimitDb     { -24.0f };
         float truePeakDb     { -1.0f };
-        bool  truePeakMode   { false };
         float integratedLufs { -100.0f };
         int   integratedSecs { -1 };
         bool  floorSel       { false };

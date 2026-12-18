@@ -82,13 +82,22 @@ public:
     float getVariGrDb()      const noexcept { return variGrDb.load (std::memory_order_relaxed); }
     float getLimiterGrDb()   const noexcept { return limiterGrDb.load (std::memory_order_relaxed); }
 
-    // Active limiter mode (0 = Zero Latency, 1 = True Peak), latched from the
-    // persisted limiterMode parameter only in prepareToPlay.
+    // Active limiter mode (0 = Zero Latency, 1 = True Peak).
+    // Session-scoped setting (persisted in session state, untouched by presets).
     // Message-thread safe (atomic).
     int getActiveLimiterMode() const noexcept
     {
         return activeLimiterMode.load (std::memory_order_relaxed);
     }
+    int getTruePeakLatencySamples() const noexcept
+    {
+        return preparedTruePeakLatency.load (std::memory_order_relaxed);
+    }
+    // Message-thread setter used by the editor menu: updates the internal
+    // limiterMode choice without firing invalid host gestures on an unattached
+    // parameter, notifies the host of latency/dirty-state changes, and hands
+    // off the mode transition atomically to the audio thread.
+    void setLimiterMode (int modeIndex, bool notifyHostDirty = true);
     float getVariSatLevel()  const noexcept { return variSatLevel.load (std::memory_order_relaxed); }
     float getOutputPeakDb()  const noexcept { return outputPeakDb.load(std::memory_order_relaxed); }
     bool  isGateActive()     const noexcept { return gateActive.load (std::memory_order_relaxed); }
@@ -315,10 +324,12 @@ private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     void createInternalParams();
     void appendInternalParamsToState (juce::ValueTree&) const;
-    void applyInternalParamsFromState (const juce::ValueTree&);
+    void applyInternalParamsFromState (const juce::ValueTree&, bool includeLimiterMode = true);
+    void syncLimiterModeFromParam (bool notifyHostDirty);
     // Shared by setStateInformation and loadUserPreset: size cap, nesting
     // pre-scan, parse, sanitize, apply. False when the data was rejected.
-    bool tryApplyState (const void* data, int sizeInBytes);
+    // User presets preserve the session's active limiterMode.
+    bool tryApplyState (const void* data, int sizeInBytes, bool isUserPreset = false);
     juce::OwnedArray<juce::RangedAudioParameter> internalParams;
 
     // OSC control surface for Bitfocus Companion.
@@ -333,7 +344,11 @@ private:
     mkc::dsp::VariSaturator   variSat;
     mkc::dsp::ZeroLatencyLimiter zeroLatencyLimiter;
     mkc::dsp::TruePeakLimiter    truePeakLimiter;
-    std::atomic<int>             activeLimiterMode { 1 };   // default True Peak before first prepare
+    std::atomic<int>             requestedLimiterMode    { 1 };   // target mode written on message thread
+    std::atomic<int>             activeLimiterMode       { 1 };   // mode visible to editor (0 = Zero Latency, 1 = True Peak)
+    std::atomic<int>             preparedTruePeakLatency { 0 };   // true-peak latency latched in prepareToPlay
+    std::atomic<bool>            hasPrepared             { false };
+    int                          audioLimiterMode        { 1 };   // audio-thread-only active mode
     mkc::dsp::LoudnessMeter   momentaryMeter;        // 400 ms — for the bouncing M readout
     mkc::dsp::LoudnessMeter   shortTermMeter;        // 3 s   — for the smoother S readout (drives OUT half of LUFS bar)
     mkc::dsp::LoudnessMeter   inputShortTermMeter;   // 3 s, tapped post-trim/pre-AGC — drives IN half of LUFS bar

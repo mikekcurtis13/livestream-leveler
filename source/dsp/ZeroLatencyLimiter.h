@@ -37,7 +37,6 @@ public:
     void reset() noexcept
     {
         envelope = 1.0f;
-        resetStartupSafety();
     }
 
     void setParams (const Params& p) noexcept
@@ -85,19 +84,9 @@ public:
                 minEnv = envelope;
         }
 
-        float maxGrDb = (minEnv < 1.0f)
+        return (minEnv < 1.0f)
             ? -20.0f * std::log10 (std::max (minEnv, 1.0e-6f))
             : 0.0f;
-
-        const float startupGain = applyStartupSafetyTrim (buffer);
-        if (startupGain < 1.0f)
-        {
-            const float grDb = -20.0f * std::log10 (std::max (startupGain, 1.0e-6f));
-            if (grDb > maxGrDb)
-                maxGrDb = grDb;
-        }
-
-        return maxGrDb;
     }
 
 private:
@@ -112,70 +101,11 @@ private:
         relCoef = (float) std::exp (-1.0 / (sr * (double) params.releaseMs * 1.0e-3));
     }
 
-    // Same cold-start safety window as TruePeakLimiter: latch loud/quiet once
-    // on the first block against ceiling - 6 dB, hold -2 dB for 0.5 s on a
-    // loud start, then ramp back to unity over the final 5 ms.
-    float applyStartupSafetyTrim (juce::AudioBuffer<float>& buffer) noexcept
-    {
-        const int n = buffer.getNumSamples();
-        if (startupSafetySamplesRemaining <= 0)
-            return 1.0f;
-
-        const int count = std::min (n, startupSafetySamplesRemaining);
-
-        if (! startupSafetyDecided)
-        {
-            float peak = 0.0f;
-            for (int ch = 0; ch < nch; ++ch)
-                for (int i = 0; i < count; ++i)
-                    peak = std::max (peak, std::abs (buffer.getSample (ch, i)));
-
-            const float loudStartupThreshold = std::exp (0.11512925465f * (params.ceilingDb - 6.0f));
-            startupSafetyActive  = (peak >= loudStartupThreshold);
-            startupSafetyDecided = true;
-        }
-
-        if (! startupSafetyActive)
-        {
-            startupSafetySamplesRemaining -= count;
-            return 1.0f;
-        }
-
-        constexpr float kStartupSafetyGain = 0.79432823472f; // -2 dB
-        float minGain = 1.0f;
-        for (int i = 0; i < count; ++i)
-        {
-            const int fromEnd = startupSafetySamplesRemaining - i;   // window samples left, incl. this one
-            const float g = (fromEnd >= startupSafetyRampSamples)
-                ? kStartupSafetyGain
-                : 1.0f - (1.0f - kStartupSafetyGain)
-                         * ((float) fromEnd / (float) startupSafetyRampSamples);
-            for (int ch = 0; ch < nch; ++ch)
-                buffer.getWritePointer (ch)[i] *= g;
-            minGain = std::min (minGain, g);
-        }
-
-        startupSafetySamplesRemaining -= count;
-        return minGain;
-    }
-
-    void resetStartupSafety() noexcept
-    {
-        startupSafetySamplesRemaining = std::max (1, (int) std::ceil (sr * 0.5));
-        startupSafetyRampSamples      = std::max (1, (int) std::ceil (sr * 0.005));   // 5 ms tail ramp
-        startupSafetyDecided          = false;
-        startupSafetyActive           = false;
-    }
-
     double sr  {48000.0};
     int    nch {2};
     Params params;
     float  ceilingLinear {0.8912509f};
     float  relCoef       {0.0f};
     float  envelope      {1.0f};
-    int    startupSafetySamplesRemaining {0};
-    int    startupSafetyRampSamples      {1};
-    bool   startupSafetyDecided          {false};
-    bool   startupSafetyActive           {false};
 };
 } // namespace mkc::dsp
