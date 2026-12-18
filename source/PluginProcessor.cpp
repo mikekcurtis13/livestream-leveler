@@ -45,6 +45,9 @@ namespace
     // have to reason about Voice Bias on a voice-only or music-only
     // stream. 0 = Mixed (bias knob live), 1 = Voice Only, 2 = Music Only.
     constexpr auto pContentMode = "contentMode";
+    // Limiter mode — internal, persisted, read only in prepareToPlay.
+    // 0 = Zero Latency (0 samples), 1 = True Peak (oversampled brickwall).
+    constexpr auto pLimiterMode = "limiterMode";
 
     // User-preset files hold the getStateInformation binary blob verbatim.
     constexpr auto kPresetExtension = ".slvp";
@@ -1444,6 +1447,10 @@ void LivestreamLevelerProcessor::createInternalParams()
     add (std::make_unique<CParam>(
         juce::ParameterID { pContentMode, 1 }, "Content Mode",
         juce::StringArray { "Mixed", "Voice Only", "Music Only" }, 0));
+
+    add (std::make_unique<CParam>(
+        juce::ParameterID { pLimiterMode, 1 }, "Limiter Mode",
+        juce::StringArray { "Zero Latency", "True Peak" }, 0));
 }
 
 const juce::RangedAudioParameter* LivestreamLevelerProcessor::findParameter (const juce::String& id) const
@@ -1478,6 +1485,7 @@ void LivestreamLevelerProcessor::cacheAudioParamPointers() noexcept
     audioParams.pull      = findParameter (pPull);
     audioParams.voiceBias = findParameter (pVoiceBias);
     audioParams.truePeak  = findParameter (pTruePeak);
+    audioParams.limiterMode = findParameter (pLimiterMode);
     audioParams.variComp  = findParameter (pVariComp);
     audioParams.variSat   = findParameter (pVariSat);
     audioParams.bypass    = findParameter (pBypass);
@@ -1531,11 +1539,18 @@ void LivestreamLevelerProcessor::prepareToPlay (double sampleRate, int blockSize
     const int safeBlockSize = std::max (kMinProcessingBlockSize, blockSize);
     const int nch = juce::jlimit (1, 2, getMainBusNumInputChannels());
 
+    // Read the persisted mode once here; mode changes only take effect on the
+    // next prepare so the reported latency never changes mid-stream.
+    const int modeIdx = readChoiceParam (audioParams.limiterMode, 0, 1);
+    activeLimiterMode.store (modeIdx, std::memory_order_relaxed);
+    const bool truePeakMode = (modeIdx == 1);
+
     leveler.prepare (sampleRate, nch);
     flatness.prepare (sampleRate);
     vari   .prepare (sampleRate, nch);
     variSat.prepare (sampleRate, nch);
-    limiter.prepare (sampleRate, nch, safeBlockSize);
+    zeroLatencyLimiter.prepare (sampleRate, nch, safeBlockSize);
+    truePeakLimiter.prepare (sampleRate, nch, safeBlockSize);
 
     // Reset detector so a fresh playback session doesn't open with a
     // stale "quiet" baseline triggering a surge on first block.
@@ -1551,9 +1566,16 @@ void LivestreamLevelerProcessor::prepareToPlay (double sampleRate, int blockSize
     meterMsScratch.assign ((size_t) safeBlockSize, 0.0f);
     heldPeakDb = -100.0f;
 
-    dryDelayLength = std::max (1, limiter.getLatencySamples());
-    dryDelayBuf.setSize (nch, dryDelayLength);
-    dryDelayBuf.clear();
+    dryDelayLength = truePeakMode ? std::max (1, truePeakLimiter.getLatencySamples()) : 0;
+    if (dryDelayLength > 0)
+    {
+        dryDelayBuf.setSize (nch, dryDelayLength);
+        dryDelayBuf.clear();
+    }
+    else
+    {
+        dryDelayBuf.setSize (0, 0);
+    }
     dryDelayPos = 0;
     dryScratch.setSize (nch, safeBlockSize);
     dryScratch.clear();
@@ -1571,7 +1593,7 @@ void LivestreamLevelerProcessor::prepareToPlay (double sampleRate, int blockSize
     lastInTrimGain  = std::exp (ln10over20 * readParamValue (audioParams.inTrim,  0.0f, -24.0f, 24.0f));
     lastOutTrimGain = std::exp (ln10over20 * readParamValue (audioParams.outTrim, 0.0f, -12.0f, 12.0f));
 
-    setLatencySamples (limiter.getLatencySamples());
+    setLatencySamples (truePeakMode ? truePeakLimiter.getLatencySamples() : 0);
 
     refreshBetaExpiration();
 }
@@ -1607,7 +1629,8 @@ bool LivestreamLevelerProcessor::isBusesLayoutSupported (const BusesLayout& layo
 void LivestreamLevelerProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     // Host-level bypass: keep the chain running internally so detectors stay
-    // warm, then output the latency-matched dry passthrough.
+    // warm, then output the mode-aligned dry passthrough (same-sample in
+    // Zero Latency, delay-matched in True Peak).
     processInternal (buffer, true);
 }
 
@@ -1617,8 +1640,17 @@ void LivestreamLevelerProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     processInternal (buffer, isBypassed);
 }
 
+void LivestreamLevelerProcessor::captureDry (const juce::AudioBuffer<float>& buffer, int numSamples)
+{
+    jassert (dryScratch.getNumSamples() >= numSamples);
+    const int nch = juce::jmin (buffer.getNumChannels(), dryScratch.getNumChannels());
+    for (int ch = 0; ch < nch; ++ch)
+        dryScratch.copyFrom (ch, 0, buffer, ch, 0, numSamples);
+}
+
 void LivestreamLevelerProcessor::captureDryDelay (const juce::AudioBuffer<float>& buffer, int numSamples)
 {
+    if (dryDelayLength <= 0) return;
     jassert (dryScratch.getNumSamples() >= numSamples);
     const int nch = juce::jmin (buffer.getNumChannels(),
                                 dryDelayBuf.getNumChannels(),
@@ -1661,7 +1693,7 @@ void LivestreamLevelerProcessor::processInternal (juce::AudioBuffer<float>& buff
     // Defensive dual-mono expansion: if a host sends fewer channels than we
     // prepared for (e.g. a 1-channel buffer into a stereo-prepared instance),
     // duplicate channel 0 into a preallocated scratch channel so the AGC,
-    // compressor, saturator, and true-peak limiter still run instead of
+    // compressor, saturator, and ceiling limiter still run instead of
     // skipping and emitting an unlimited signal.
     if (inCh < preparedCh)
     {
@@ -1711,6 +1743,8 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     if (numSamples == 0 || nch < 1)
         return;
 
+    const bool truePeakMode = activeLimiterMode.load (std::memory_order_relaxed) == 1;
+
     // Reasons to revert to passthrough:
     //   - Beta build past its hardcoded expiration date.
     //   - Unlicensed AND the 14-day trial was never started (opt-in).
@@ -1741,12 +1775,16 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
         // over gain built against different program material.
         wetChainStale = true;
 
-        captureDryDelay (buffer, numSamples);
-
-        for (int ch = 0; ch < nch; ++ch)
-            std::memcpy (buffer.getWritePointer (ch),
-                         dryScratch.getReadPointer (ch),
-                         sizeof (float) * (size_t) numSamples);
+        if (truePeakMode)
+        {
+            captureDryDelay (buffer, numSamples);
+            for (int ch = 0; ch < nch; ++ch)
+                std::memcpy (buffer.getWritePointer (ch),
+                             dryScratch.getReadPointer (ch),
+                             sizeof (float) * (size_t) numSamples);
+        }
+        // Zero Latency: the buffer is already the sanitized input at sample 0;
+        // no copy is needed for passthrough.
 
         levelerGrDb.store (0.0f, std::memory_order_relaxed);
         dialogBiasDb.store (0.0f, std::memory_order_relaxed);
@@ -1773,7 +1811,8 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
         flatness.reset();
         vari.reset();
         variSat.reset();
-        limiter.reset();
+        zeroLatencyLimiter.reset();
+        truePeakLimiter.reset();
         variDialogMixState   = 0.0f;
         variCompLfState1     = 0.0f;
         variCompLfState2     = 0.0f;
@@ -1825,10 +1864,13 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
 
     constexpr float ln10over20 = 0.11512925465f;
 
-    // Capture the dry input into a latency-matched delay line. We'll use this
-    // as the bit-perfect passthrough during bypass and crossfade through it on
-    // bypass-state changes.
-    captureDryDelay (buffer, numSamples);
+    // Capture the dry input for the bit-perfect bypass passthrough and the
+    // bypass crossfade. True Peak uses a latency-matched delay line; Zero
+    // Latency captures same-sample (latency is 0).
+    if (truePeakMode)
+        captureDryDelay (buffer, numSamples);
+    else
+        captureDry (buffer, numSamples);
 
     // Input trim — a static gain to land the program in target's neighbourhood
     // before the AGC takes over fine-tuning. Applied to the live (wet) path
@@ -1912,11 +1954,21 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
                               // so relative shaping stays consistent across
                               // LUFS targets (no extra distortion at hot targets)
 
-    mkc::dsp::TruePeakLimiter::Params tpl;
-    tpl.ceilingDb   = truePeak;
-    tpl.releaseMs   = 60.0f;
-    tpl.lookaheadMs = 1.0f;
-    limiter.setParams (tpl);
+    if (truePeakMode)
+    {
+        mkc::dsp::TruePeakLimiter::Params tpl;
+        tpl.ceilingDb   = truePeak;
+        tpl.releaseMs   = 60.0f;
+        tpl.lookaheadMs = 1.0f;
+        truePeakLimiter.setParams (tpl);
+    }
+    else
+    {
+        mkc::dsp::ZeroLatencyLimiter::Params zpl;
+        zpl.ceilingDb = truePeak;
+        zpl.releaseMs = 60.0f;
+        zeroLatencyLimiter.setParams (zpl);
+    }
 
     float* io[2] {};
     io[0] = buffer.getWritePointer (0);
@@ -2084,14 +2136,17 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
         lastOutTrimGain = outGain;
     }
 
-    // True-peak brickwall. The limiter's own sanitizeBuffer() (its first
-    // statement) is the input-contract guard for this stage over the same
-    // samples, so a separate pass here is pure redundant buffer traffic.
-    const float limGr = limiter.process (buffer);
+    // Ceiling limiter. Zero Latency mode applies a same-sample sample-peak
+    // clamp (0 latency); True Peak mode runs the oversampled true-peak
+    // brickwall. Both limiters sanitize their own input as the input-contract
+    // guard for this stage, so a separate pass here is redundant traffic.
+    const float limGr = truePeakMode ? truePeakLimiter.process (buffer)
+                                     : zeroLatencyLimiter.process (buffer);
     limiterGrDb.store (limGr, std::memory_order_relaxed);
 
-    // Crossfade between the wet chain output and the latency-matched dry copy
-    // based on the smoothed bypass state. 50 ms ramp prevents pops on toggle.
+    // Crossfade between the wet chain output and the mode-aligned dry copy
+    // (same-sample in Zero Latency, delay-matched in True Peak) based on the
+    // smoothed bypass state. 50 ms ramp prevents pops on toggle.
     {
         const double srNow = getSampleRate();
         const float bypassRampStep = (srNow > 0.0)
@@ -2104,10 +2159,10 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
             // Fresh insert / re-prepare: there is no prior output to click
             // against, so do not fade in from the raw (unlimited) dry copy.
             // Snap straight to the target — active output then passes through
-            // the true-peak limiter from the very first sample, while genuine
-            // bypass/passthrough still resolve to the bit-perfect dry copy.
-            // The AGC gets a short settling window from a cold start; the
-            // user's ceiling does not.
+            // the active ceiling limiter from the very first sample, while
+            // genuine bypass/passthrough still resolve to the bit-perfect dry
+            // copy. The AGC gets a short settling window from a cold start;
+            // the user's ceiling does not.
             bypassRamp = wetTarget;
             freshStartPending = false;
         }
@@ -2116,7 +2171,7 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
         {
             // Ramp already landed on its target (>99% of runtime) — skip the
             // per-sample mix. Fully active (wet==1) leaves the wet buffer as-is;
-            // fully bypassed (wet==0) collapses to the latency-matched dry copy.
+            // fully bypassed (wet==0) collapses to the mode-aligned dry copy.
             if (juce::exactlyEqual (wetTarget, 0.0f))
                 for (int ch = 0; ch < nch; ++ch)
                     buffer.copyFrom (ch, 0, dryScratch, ch, 0, numSamples);
@@ -2212,7 +2267,9 @@ juce::ValueTree LivestreamLevelerProcessor::captureFullState()
     // Version 2: under-the-hood range, pull, speed, and vari settings
     // are the factory defaults. Older saves could carry a removed
     // preset (Safe Corporate) that had pulled those down.
-    state.setProperty ("stateVersion", 2, nullptr);
+    // Version 3: internal limiterMode (0 = Zero Latency, 1 = True Peak);
+    // pre-v3 states load as True Peak.
+    state.setProperty ("stateVersion", 3, nullptr);
     return state;
 }
 
@@ -2359,6 +2416,27 @@ bool LivestreamLevelerProcessor::tryApplyState (const void* data, int sizeInByte
         for (auto* id : engineIds)
             if (auto* p = findParameter (id))
                 p->setValueNotifyingHost (p->getDefaultValue());
+    }
+
+    // Pre-v3 state (or an old user preset) carries no limiterMode PARAM
+    // child: preserve the historical True Peak behavior instead of silently
+    // dropping old sessions to Zero Latency. Runs before the unknown-PARAM
+    // cleanup below.
+    bool hasLimiterMode = false;
+    for (int i = 0; i < restored.getNumChildren(); ++i)
+    {
+        const auto child = restored.getChild (i);
+        if (child.hasType ("PARAM") && child.getProperty ("id").toString() == "limiterMode")
+        {
+            hasLimiterMode = true;
+            break;
+        }
+    }
+    if (! hasLimiterMode && stateVersion < 3)
+    {
+        if (auto* p = findParameter ("limiterMode"))
+            p->setValueNotifyingHost (
+                p->getNormalisableRange().convertTo0to1 (1.0f));   // True Peak
     }
     for (int i = restored.getNumChildren(); --i >= 0;)
     {

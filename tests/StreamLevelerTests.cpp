@@ -844,10 +844,10 @@ namespace
         CHECK (tamperedProc.shouldPassthrough());
     }
 
-    void testProcessorActiveStartupRespectsTruePeakCeiling()
+    void testProcessorActiveStartupRespectsCeiling()
     {
         // A fresh insert (or a re-prepare) of an active plugin on a hot input
-        // must sit behind the true-peak limiter from the first emitted audio.
+        // must sit behind the ceiling limiter from the first emitted audio.
         // The old startup blended the raw, unlimited dry copy for ~50 ms, so a
         // hot signal sailed through over the selected ceiling.
         constexpr double sr = kSampleRate;
@@ -855,10 +855,11 @@ namespace
         constexpr float ceilingDb = -3.0f;
         const float ceilingLin = dbToGain (ceilingDb);
 
-        auto maxPeakAfterHotStartup = [&] (bool rePrepareMidStream)
+        auto maxPeakAfterHotStartup = [&] (int mode, bool rePrepareMidStream)
         {
             LivestreamLevelerProcessor processor;
             processor.setLicensedForTest (true);
+            CHECK (setProcessorParameter (processor, "limiterMode", (float) mode));
             setTruePeakDb (processor, ceilingDb);
             processor.prepareToPlay (sr, kBlockSize);
 
@@ -886,18 +887,30 @@ namespace
             return maxPeak;
         };
 
-        const float freshPeak = maxPeakAfterHotStartup (false);
-        const float rePrepPeak = maxPeakAfterHotStartup (true);
+        // Zero Latency: sample-peak clamp lands from the very first sample.
+        const float zlFreshPeak = maxPeakAfterHotStartup (0, false);
+        const float zlRePrepPeak = maxPeakAfterHotStartup (0, true);
+
+        // True Peak: oversampled brickwall, allowed the lookahead settling window.
+        const float tpFreshPeak = maxPeakAfterHotStartup (1, false);
+        const float tpRePrepPeak = maxPeakAfterHotStartup (1, true);
 
         if (std::getenv ("STREAM_LEVELER_PRINT_AUDIO_METRICS") != nullptr)
-            std::cout << "Startup ceiling freshPeak=" << freshPeak
-                      << " rePrepPeak=" << rePrepPeak
+            std::cout << "Startup ceiling zlFresh=" << zlFreshPeak
+                      << " zlRePrep=" << zlRePrepPeak
+                      << " tpFresh=" << tpFreshPeak
+                      << " tpRePrep=" << tpRePrepPeak
                       << " ceilingLin=" << ceilingLin << '\n';
 
-        // A short settling window is allowed (limiter lookahead fills), but the
-        // 50 ms dry leak would leave ~hotAmplitude here and blow past this.
-        CHECK_LE (freshPeak, ceilingLin * 1.10f);
-        CHECK_LE (rePrepPeak, ceilingLin * 1.10f);
+        // Zero Latency must never exceed the ceiling by more than float rounding.
+        CHECK_LE (zlFreshPeak, ceilingLin * 1.0001f);
+        CHECK_LE (zlRePrepPeak, ceilingLin * 1.0001f);
+
+        // A short settling window is allowed for the oversampled mode (limiter
+        // lookahead fills), but the 50 ms dry leak would leave ~hotAmplitude
+        // here and blow past this.
+        CHECK_LE (tpFreshPeak, ceilingLin * 1.10f);
+        CHECK_LE (tpRePrepPeak, ceilingLin * 1.10f);
     }
 
     void testLegacyLicenseRoundTrip()
@@ -6094,32 +6107,73 @@ namespace
         CHECK (std::isfinite (processor.getLevelerGrDb()));
     }
 
-    // The limiter always runs 1 ms of oversampled lookahead plus the
-    // oversampler's own FIR latency, so the processor must report a
-    // strictly positive latency to the host after every prepare. (A
-    // pluginval run once printed "Reported latency: 0" — that is only
-    // legitimate for a query made BEFORE prepareToPlay.)
-    void testProcessorReportsLimiterLatencyAfterPrepare()
+    // Limiters report latency per active mode: Zero Latency is 0 samples at
+    // every rate; True Peak keeps the oversampled brickwall's positive
+    // latency. The mode is read from the persisted parameter only in
+    // prepareToPlay, so a change while running stays pending until the host
+    // re-prepares.
+    void testProcessorReportsLatencyPerLimiterMode()
     {
-        int latencyAt48k = 0;
-
-        for (const double sr : { 44100.0, 48000.0, 96000.0 })
+        // Default: Zero Latency reports 0 at every rate and stays stable on re-prepare.
+        for (const double sr : { 44100.0, 48000.0, 96000.0, 192000.0 })
         {
             LivestreamLevelerProcessor processor;
+            processor.setRateAndBufferSizeDetails (sr, 512);
+            processor.prepareToPlay (sr, 512);
+            CHECK (processor.getActiveLimiterMode() == 0);
+            CHECK (processor.getLatencySamples() == 0);
+
+            processor.prepareToPlay (sr, 512);
+            CHECK (processor.getLatencySamples() == 0);
+        }
+
+        // True Peak mode keeps the oversampled brickwall and its positive latency.
+        int latencyAt48k = 0;
+        for (const double sr : { 44100.0, 48000.0, 96000.0, 192000.0 })
+        {
+            LivestreamLevelerProcessor processor;
+            CHECK (setProcessorParameter (processor, "limiterMode", 1.0f));
             processor.setRateAndBufferSizeDetails (sr, 512);
             processor.prepareToPlay (sr, 512);
 
             const int lat = processor.getLatencySamples();
             CHECK_GT (lat, 0);
             CHECK_LT (lat, (int) (0.020 * sr));   // sane bound: well under 20 ms
+            CHECK (processor.getActiveLimiterMode() == 1);
 
             if (sr == 48000.0) latencyAt48k = lat;
-            if (sr == 96000.0) CHECK_GT (lat, latencyAt48k);   // scales with rate
+            if (sr == 96000.0) CHECK_GT (lat, latencyAt48k);
 
             // Re-preparing at the same spec must keep the report stable.
             processor.prepareToPlay (sr, 512);
             CHECK (processor.getLatencySamples() == lat);
         }
+    }
+
+    void testProcessorLimiterModeChangeIsPendingUntilPrepare()
+    {
+        LivestreamLevelerProcessor processor;
+        processor.setRateAndBufferSizeDetails (48000.0, 512);
+        processor.prepareToPlay (48000.0, 512);
+        CHECK (processor.getLatencySamples() == 0);
+        CHECK (processor.getActiveLimiterMode() == 0);
+
+        // Switching the persisted param while running does not change active mode or latency.
+        CHECK (setProcessorParameter (processor, "limiterMode", 1.0f));
+        CHECK (processor.getActiveLimiterMode() == 0);
+        CHECK (processor.getLatencySamples() == 0);
+
+        // Next prepare applies it.
+        processor.prepareToPlay (48000.0, 512);
+        CHECK (processor.getActiveLimiterMode() == 1);
+        CHECK_GT (processor.getLatencySamples(), 0);
+
+        // And back to Zero Latency on the following prepare.
+        CHECK (setProcessorParameter (processor, "limiterMode", 0.0f));
+        CHECK (processor.getActiveLimiterMode() == 1);
+        processor.prepareToPlay (48000.0, 512);
+        CHECK (processor.getActiveLimiterMode() == 0);
+        CHECK (processor.getLatencySamples() == 0);
     }
 
     // Input/output trim are host-automatable and were applied as single
@@ -6312,8 +6366,7 @@ namespace
         processor.setLicensedForTest (true);
         processor.setRateAndBufferSizeDetails (48000.0, 512);
         processor.prepareToPlay (48000.0, 512);
-        const int lat48k = processor.getLatencySamples();
-        CHECK_GT (lat48k, 0);
+        CHECK (processor.getLatencySamples() == 0);
 
         juce::MidiBuffer midi;
         double phase = 0.0;
@@ -6328,7 +6381,7 @@ namespace
         // Mid-stream rate change: 48 kHz -> 44.1 kHz -> 96 kHz.
         processor.setRateAndBufferSizeDetails (44100.0, 256);
         processor.prepareToPlay (44100.0, 256);
-        CHECK_GT (processor.getLatencySamples(), 0);
+        CHECK (processor.getLatencySamples() == 0);
         for (int b = 0; b < 20; ++b)
         {
             juce::AudioBuffer<float> buf (2, 256);
@@ -6339,7 +6392,7 @@ namespace
 
         processor.setRateAndBufferSizeDetails (96000.0, 512);
         processor.prepareToPlay (96000.0, 512);
-        CHECK_GT (processor.getLatencySamples(), lat48k);
+        CHECK (processor.getLatencySamples() == 0);
         for (int b = 0; b < 20; ++b)
         {
             juce::AudioBuffer<float> buf (2, 512);
@@ -6799,51 +6852,133 @@ namespace
     {
         for (const double sr : { 48000.0, 96000.0 })
         {
-            for (const bool bypassed : { true, false })
+            for (const int mode : { 0, 1 })
             {
-                LivestreamLevelerProcessor processor;
-                processor.setPlayConfigDetails (2, 2, sr, 256);
-                processor.prepareToPlay (sr, 256);
-                setProcessorParameter (processor, "bypass", bypassed ? 1.0f : 0.0f);
-                setProcessorParameter (processor, "inTrim", 0.0f);
-                setProcessorParameter (processor, "variComp", 0.0f);
-                setProcessorParameter (processor, "variSat", 0.0f);
-                setProcessorParameter (processor, "agcRange", 0.0f);
-                setProcessorParameter (processor, "pull", 0.0f);
-
-                const int reported = processor.getLatencySamples();
-                CHECK_GT (reported, 0);
-
-                const int totalSamples = reported + 512;
-                juce::AudioBuffer<float> buf (2, 256);
-                juce::MidiBuffer midi;
-                int peakIdx = -1;
-                float peakVal = 0.0f;
-
-                for (int offset = 0; offset < totalSamples; offset += 256)
+                for (const bool bypassed : { true, false })
                 {
-                    buf.clear();
-                    if (offset == 0)
+                    LivestreamLevelerProcessor processor;
+                    processor.setPlayConfigDetails (2, 2, sr, 256);
+                    CHECK (setProcessorParameter (processor, "limiterMode", (float) mode));
+                    processor.prepareToPlay (sr, 256);
+                    setProcessorParameter (processor, "bypass", bypassed ? 1.0f : 0.0f);
+                    setProcessorParameter (processor, "inTrim", 0.0f);
+                    setProcessorParameter (processor, "variComp", 0.0f);
+                    setProcessorParameter (processor, "variSat", 0.0f);
+                    setProcessorParameter (processor, "agcRange", 0.0f);
+                    setProcessorParameter (processor, "pull", 0.0f);
+
+                    const int reported = processor.getLatencySamples();
+                    if (mode == 0) CHECK (reported == 0);
+                    else           CHECK_GT (reported, 0);
+
+                    const int totalSamples = reported + 512;
+                    juce::AudioBuffer<float> buf (2, 256);
+                    juce::MidiBuffer midi;
+                    int peakIdx = -1;
+                    float peakVal = 0.0f;
+
+                    for (int offset = 0; offset < totalSamples; offset += 256)
                     {
-                        buf.setSample (0, 0, 0.25f);
-                        buf.setSample (1, 0, 0.25f);
-                    }
-                    processor.processBlock (buf, midi);
-                    for (int n = 0; n < 256; ++n)
-                    {
-                        const float v = std::abs (buf.getSample (0, n));
-                        if (v > peakVal)
+                        buf.clear();
+                        if (offset == 0)
                         {
-                            peakVal = v;
-                            peakIdx = offset + n;
+                            buf.setSample (0, 0, 0.25f);
+                            buf.setSample (1, 0, 0.25f);
+                        }
+                        processor.processBlock (buf, midi);
+                        for (int n = 0; n < 256; ++n)
+                        {
+                            const float v = std::abs (buf.getSample (0, n));
+                            if (v > peakVal)
+                            {
+                                peakVal = v;
+                                peakIdx = offset + n;
+                            }
                         }
                     }
-                }
 
-                CHECK_GT (peakVal, 0.05f);
-                CHECK (peakIdx == reported);
+                    CHECK_GT (peakVal, 0.05f);
+                    CHECK (peakIdx == reported);
+                }
             }
         }
+    }
+
+    void testProcessorBypassedOutputIsInputAtZeroLatency()
+    {
+        for (const double sr : { 44100.0, 48000.0, 96000.0 })
+        {
+            LivestreamLevelerProcessor processor;
+            processor.setRateAndBufferSizeDetails (sr, 256);
+            processor.prepareToPlay (sr, 256);
+            CHECK (setProcessorParameter (processor, "bypass", 1.0f));
+
+            juce::MidiBuffer midi;
+            std::uint32_t noise = 0x1234567u;
+            juce::AudioBuffer<float> buffer (2, 256), reference (2, 256);
+
+            for (int b = 0; b < 3; ++b)
+            {
+                for (int n = 0; n < 256; ++n)
+                {
+                    const float v = 0.5f * nextNoiseSample (noise);
+                    buffer.setSample (0, n, v);
+                    buffer.setSample (1, n, -v);
+                }
+                reference.makeCopyOf (buffer);
+                processor.processBlock (buffer, midi);
+                CHECK (buffersMatch (buffer, reference, 0.0f));
+            }
+        }
+    }
+
+    void testProcessorLimiterModeStateMigration()
+    {
+        // New instances default to Zero Latency and save stateVersion 3 with limiterMode.
+        LivestreamLevelerProcessor fresh;
+        CHECK (readProcessorParameter (fresh, "limiterMode", 999.0f) == 0.0f);
+
+        juce::MemoryBlock v3Block;
+        fresh.getStateInformation (v3Block);
+        std::unique_ptr<juce::XmlElement> v3Xml (
+            LivestreamLevelerProcessor::getXmlFromBinary (v3Block.getData(), (int) v3Block.getSize()));
+        CHECK (v3Xml != nullptr);
+        if (v3Xml == nullptr) return;
+        CHECK ((int) v3Xml->getIntAttribute ("stateVersion") == 3);
+        CHECK (findParameterXml (*v3Xml, "limiterMode") != nullptr);
+
+        // A version-2 state without a limiterMode PARAM restores as True Peak.
+        juce::MemoryBlock legacyBlock;
+        fresh.getStateInformation (legacyBlock);
+        auto legacyXml = std::unique_ptr<juce::XmlElement> (
+            LivestreamLevelerProcessor::getXmlFromBinary (legacyBlock.getData(), (int) legacyBlock.getSize()));
+        CHECK (legacyXml != nullptr);
+        if (legacyXml == nullptr) return;
+        legacyXml->setAttribute ("stateVersion", 2);
+        if (auto* modeXml = findParameterXml (*legacyXml, "limiterMode"))
+            legacyXml->removeChildElement (modeXml, true);
+
+        juce::MemoryBlock migrated;
+        LivestreamLevelerProcessor::copyXmlToBinary (*legacyXml, migrated);
+        LivestreamLevelerProcessor restored;
+        restored.setStateInformation (migrated.getData(), (int) migrated.getSize());
+        CHECK (readProcessorParameter (restored, "limiterMode", 999.0f) == 1.0f);
+        restored.prepareToPlay (48000.0, 512);
+        CHECK (restored.getActiveLimiterMode() == 1);
+        CHECK_GT (restored.getLatencySamples(), 0);
+
+        // Explicit True Peak round-trips through state.
+        LivestreamLevelerProcessor saved;
+        setProcessorParameter (saved, "limiterMode", 1.0f);
+        juce::MemoryBlock tpBlock;
+        saved.getStateInformation (tpBlock);
+        LivestreamLevelerProcessor loaded;
+        loaded.setStateInformation (tpBlock.getData(), (int) tpBlock.getSize());
+        CHECK (readProcessorParameter (loaded, "limiterMode", 999.0f) == 1.0f);
+
+        // Fresh instances still default to Zero Latency after old-state restore elsewhere.
+        LivestreamLevelerProcessor another;
+        CHECK (readProcessorParameter (another, "limiterMode", 999.0f) == 0.0f);
     }
 
     void testUserPresetNamesAreSanitizedToThePresetFolder()
@@ -6893,7 +7028,7 @@ namespace
         const char* currentIds[] {
             "inTrim", "target", "speed", "floor", "agcRange",
             "pull", "voiceBias", "truePeak", "outTrim", "variComp",
-            "variSat", "bypass", "variMode", "contentMode"
+            "variSat", "bypass", "variMode", "contentMode", "limiterMode"
         };
 
         for (const auto* id : currentIds)
@@ -6907,7 +7042,7 @@ namespace
 
         const char* internalIds[] {
             "speed", "agcRange", "pull", "outTrim", "variComp",
-            "variSat", "bypass", "variMode", "contentMode"
+            "variSat", "bypass", "variMode", "contentMode", "limiterMode"
         };
         for (const auto* id : internalIds)
         {
@@ -6928,6 +7063,7 @@ namespace
         CHECK (std::abs (readProcessorParameter (processor, "floor", 999.0f) - -40.0f) < 0.001f);
         CHECK (std::abs (readProcessorParameter (processor, "voiceBias", 999.0f) - 7.0f) < 0.001f);
         CHECK (std::abs (readProcessorParameter (processor, "truePeak", 999.0f) - 0.0f) < 0.001f);
+        CHECK (std::abs (readProcessorParameter (processor, "limiterMode", 999.0f) - 0.0f) < 0.001f);
         CHECK (std::abs (mkc::TruePeakCeilings::dbFromIndex (0) - -1.0f) < 1.0e-6f);
     }
 
@@ -6989,7 +7125,7 @@ namespace
 
         const char* hidden[] {
             "speed", "agcRange", "pull", "outTrim", "variComp",
-            "variSat", "bypass", "variMode", "contentMode"
+            "variSat", "bypass", "variMode", "contentMode", "limiterMode"
         };
         for (const auto* id : hidden)
         {
@@ -8943,7 +9079,7 @@ int main()
 {
     testTrialStateHelpers();
     testProcessorTrialStartsFreshAndForceExpiryWorks();
-    testProcessorActiveStartupRespectsTruePeakCeiling();
+    testProcessorActiveStartupRespectsCeiling();
     testLegacyLicenseRoundTrip();
     testMachineIdHelpers();
     testDeactivationMachineIdResolveFailsClosed();
@@ -9030,7 +9166,10 @@ int main()
     testProcessorActivationAfterDemoExpiryResetsChain();
     testProcessorHandlesHostilePrepareBlockSizes();
     testProcessorReleaseClearsRuntimeReadouts();
-    testProcessorReportsLimiterLatencyAfterPrepare();
+    testProcessorReportsLatencyPerLimiterMode();
+    testProcessorLimiterModeChangeIsPendingUntilPrepare();
+    testProcessorBypassedOutputIsInputAtZeroLatency();
+    testProcessorLimiterModeStateMigration();
     testProcessorRampsTrimJumps();
     testProcessorRejectsMalformedState();
     testProcessorClampsRestoredParameterState();
