@@ -6,9 +6,11 @@
 
 namespace mkc {
 
-// Discrete true-peak brickwalls. Streaming default is −1 dBTP; −6 is
-// the conservative broadcast end. Half-dB steps so a host / OSC / menu
-// pick is always a legal ceiling, never a free knob.
+// Discrete ceiling values, half-dB steps so a host / OSC / menu pick is
+// always a legal ceiling, never a free knob. Streaming default is −1 dB;
+// −6 is the conservative broadcast end. Applied as a sample-peak ceiling in
+// Zero Latency mode and as a true-peak brickwall in True Peak mode; the
+// unit suffix shown to the operator follows the active mode.
 struct TruePeakCeilings
 {
     static constexpr float hottestDb = -1.0f;
@@ -43,12 +45,20 @@ struct TruePeakCeilings
         return db[juce::jlimit (0, count - 1, index)];
     }
 
+    // Unitless labels for the host-visible choice parameter: the editor shows
+    // the active mode's unit (dBFS vs dBTP), and host automation lists stay
+    // truthful in both modes.
     static juce::StringArray labels()
     {
         juce::StringArray names;
         for (int i = 0; i < count; ++i)
-            names.add (juce::String (db[i], 1) + " dBTP");
+            names.add (juce::String (db[i], 1) + " dB");
         return names;
+    }
+
+    static juce::String formattedDb (float value, bool truePeakMode)
+    {
+        return juce::String (value, 1) + (truePeakMode ? " dBTP" : " dBFS");
     }
 };
 

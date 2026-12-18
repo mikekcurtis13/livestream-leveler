@@ -41,7 +41,7 @@ private:
     void updatePresetModified();
 
     void ensureEditorChrome (float scale);
-    void updateCeilingHitBounds (float truePeakDb);
+    void updateCeilingHitBounds (float truePeakDb, bool truePeakMode);
 
     LivestreamLevelerProcessor& proc;
     std::unique_ptr<juce::LookAndFeel> brandLnF;
@@ -72,7 +72,7 @@ private:
 
     private:
         void ensureChrome (float scale);
-        void ensureCeilingPill (float scale, float truePeakDb);
+        void ensureCeilingPill (float scale, float truePeakDb, bool truePeakMode);
         LivestreamLevelerEditor& owner;
         juce::Image chromeImage;
         juce::Image laneHintsImage;
@@ -80,6 +80,7 @@ private:
         juce::Image ceilingPillImage;
         float       ceilingPillScale { 0.0f };
         float       ceilingPillDb    { -999.0f };
+        bool        ceilingPillMode  { false };
         juce::Rectangle<int> ceilingPillDrawBounds;
     };
 
@@ -146,10 +147,10 @@ private:
     bool               showModeLocked { false };
     PresetBar          presetBar;
     juce::String       currentPresetName { "START HERE" };
-    // Cached parameter pointers + 14-value snapshot taken when a preset was
+    // Cached parameter pointers + 15-value snapshot taken when a preset was
     // selected; the 10 Hz timer compares current values against it without
     // allocating a full ValueTree copy on every check.
-    static constexpr size_t kNumTrackedParams = 14;
+    static constexpr size_t kNumTrackedParams = 15;
     std::array<const juce::RangedAudioParameter*, kNumTrackedParams> trackedParams {};
     std::array<float, kNumTrackedParams> presetSnapshot {};
     const juce::RangedAudioParameter* inTrimParam    { nullptr };
@@ -158,6 +159,7 @@ private:
     const juce::RangedAudioParameter* agcRangeParam  { nullptr };
     const juce::RangedAudioParameter* voiceBiasParam { nullptr };
     juce::AudioParameterChoice*       truePeakParam  { nullptr };
+    juce::AudioParameterChoice*       limiterModeParam { nullptr };
     std::array<float, kNumTrackedParams> captureParamSnapshot() const noexcept;
     bool               presetModified { false };
     int                presetDirtyCount { 0 };
@@ -208,7 +210,9 @@ private:
     // ring last saw.
     float currentDialogBiasLu{7.0f};
     float currentTruePeakDb  {-1.0f};  // limiter ceiling; click CEILING for the menu
+    bool  currentTruePeakMode { false };   // active limiter mode: false = Zero Latency (dBFS), true = True Peak (dBTP)
     float cachedCeilingHitDb {-999.0f};
+    bool  cachedCeilingMode  { false };
     juce::Rectangle<int> ceilingHitBounds;
     // 0..1 smoothed gate-closed duty for the FLOOR marker and the LUFS-bar
     // tint. Smoothed over ~150 ms because those two are condition
@@ -264,7 +268,7 @@ private:
     // tick = 8 s of recent gain decomposed by stage:
     //   grHistory        — AGC gain, signed (positive = cut, negative = boost)
     //   compHistory      — Vari Comp GR (cut only)
-    //   limHistory       — True Peak limiter GR (cut only)
+    //   limHistory       — limiter GR (cut only)
     //   floorGateHistory — 1 while the gate was closed that tick, else 0
     //   floorHangHistory — unused (hang is DSP-only; painting it barcode'd speech)
     // All five share grHistoryIdx (pushed together each tick; the
@@ -335,6 +339,7 @@ private:
         float boostLimitDb   { 12.0f };
         float cutLimitDb     { -24.0f };
         float truePeakDb     { -1.0f };
+        bool  truePeakMode   { false };
         float integratedLufs { -100.0f };
         int   integratedSecs { -1 };
         bool  floorSel       { false };
@@ -343,6 +348,7 @@ private:
     PaintedMeterState lastPaintedMeters;
     bool              gainActivitySettledPainted   { false };
     float             lastPaintedActivityCeilingDb { -999.0f };
+    bool              lastPaintedActivityMode      { false };
 
     // TRGT / FLOOR marker drag on the LUFS bar. Both labels sit in the
     // gutter right of the bar. Click either to select it, then arrow

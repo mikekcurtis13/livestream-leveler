@@ -7077,6 +7077,13 @@ namespace
         CHECK (mkc::TruePeakCeilings::indexFromDb (-3.5f) == 5);
         CHECK (mkc::TruePeakCeilings::indexFromDb (-6.0f) == 10);
         CHECK (mkc::TruePeakCeilings::indexFromDb (-0.5f) == 0);
+
+        const auto names = mkc::TruePeakCeilings::labels();
+        CHECK (names.size() == mkc::TruePeakCeilings::count);
+        CHECK (names[0] == "-1.0 dB");
+        CHECK (names[10] == "-6.0 dB");
+        CHECK (mkc::TruePeakCeilings::formattedDb (-1.0f, false) == "-1.0 dBFS");
+        CHECK (mkc::TruePeakCeilings::formattedDb (-1.0f, true)  == "-1.0 dBTP");
     }
 
     void testFloorParameterUsesOneDbIncrements()
