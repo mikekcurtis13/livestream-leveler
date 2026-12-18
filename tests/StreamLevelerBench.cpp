@@ -488,24 +488,24 @@ int main (int argc, char** argv)
             }));
     };
 
-    runFullProcessor ("Full processor (Zero Latency, processBlock + meters)", cleanBlocks);
-    runFullProcessor ("Full processor + unsafe spikes (Zero Latency)", unsafeBlocks);
+    runFullProcessor ("Full processor (True Peak, default, processBlock + meters)", cleanBlocks);
+    runFullProcessor ("Full processor + unsafe spikes (True Peak, default)", unsafeBlocks);
 
     {
         LivestreamLevelerProcessor processor;
         processor.setLicensedForTest (true);
         if (auto* mode = processor.findParameter ("limiterMode"))
-            mode->setValueNotifyingHost (mode->getNormalisableRange().convertTo0to1 (1.0f));
+            mode->setValueNotifyingHost (mode->getNormalisableRange().convertTo0to1 (0.0f));
         processor.setRateAndBufferSizeDetails (kSampleRate, kBlockSize);
         processor.prepareToPlay (kSampleRate, kBlockSize);
         juce::MidiBuffer midi;
 
-        printResult (runBench ("Full processor (True Peak, processBlock + meters)", cleanBlocks,
+        printResult (runBench ("Full processor (Zero Latency, processBlock + meters)", cleanBlocks,
             [&] (juce::AudioBuffer<float>& buffer)
             {
                 processor.processBlock (buffer, midi);
             }));
-        printResult (runBench ("Full processor + unsafe spikes (True Peak)", unsafeBlocks,
+        printResult (runBench ("Full processor + unsafe spikes (Zero Latency)", unsafeBlocks,
             [&] (juce::AudioBuffer<float>& buffer)
             {
                 processor.processBlock (buffer, midi);

@@ -333,7 +333,7 @@ private:
     mkc::dsp::VariSaturator   variSat;
     mkc::dsp::ZeroLatencyLimiter zeroLatencyLimiter;
     mkc::dsp::TruePeakLimiter    truePeakLimiter;
-    std::atomic<int>             activeLimiterMode { 0 };
+    std::atomic<int>             activeLimiterMode { 1 };   // default True Peak before first prepare
     mkc::dsp::LoudnessMeter   momentaryMeter;        // 400 ms — for the bouncing M readout
     mkc::dsp::LoudnessMeter   shortTermMeter;        // 3 s   — for the smoother S readout (drives OUT half of LUFS bar)
     mkc::dsp::LoudnessMeter   inputShortTermMeter;   // 3 s, tapped post-trim/pre-AGC — drives IN half of LUFS bar

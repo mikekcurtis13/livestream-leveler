@@ -46,7 +46,7 @@ namespace
     // stream. 0 = Mixed (bias knob live), 1 = Voice Only, 2 = Music Only.
     constexpr auto pContentMode = "contentMode";
     // Limiter mode — internal, persisted, read only in prepareToPlay.
-    // 0 = Zero Latency (0 samples), 1 = True Peak (oversampled brickwall).
+    // 0 = Zero Latency (0 samples), 1 = True Peak (default, oversampled brickwall).
     constexpr auto pLimiterMode = "limiterMode";
 
     // User-preset files hold the getStateInformation binary blob verbatim.
@@ -1450,7 +1450,7 @@ void LivestreamLevelerProcessor::createInternalParams()
 
     add (std::make_unique<CParam>(
         juce::ParameterID { pLimiterMode, 1 }, "Limiter Mode",
-        juce::StringArray { "Zero Latency", "True Peak" }, 0));
+        juce::StringArray { "Zero Latency", "True Peak" }, 1));
 }
 
 const juce::RangedAudioParameter* LivestreamLevelerProcessor::findParameter (const juce::String& id) const
@@ -1541,7 +1541,7 @@ void LivestreamLevelerProcessor::prepareToPlay (double sampleRate, int blockSize
 
     // Read the persisted mode once here; mode changes only take effect on the
     // next prepare so the reported latency never changes mid-stream.
-    const int modeIdx = readChoiceParam (audioParams.limiterMode, 0, 1);
+    const int modeIdx = readChoiceParam (audioParams.limiterMode, 1, 1);
     activeLimiterMode.store (modeIdx, std::memory_order_relaxed);
     const bool truePeakMode = (modeIdx == 1);
 

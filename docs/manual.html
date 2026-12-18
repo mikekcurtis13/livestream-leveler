@@ -456,8 +456,8 @@
   <li><strong>The saturation stage</strong> blends in subtle harmonics so the low end still reads on phones, laptops, and car dashboards that can't reproduce the fundamental.</li>
   <li><strong>The limiter</strong> is the brickwall at the end and has two modes, picked in the <strong>CEILING</strong> menu:
     <ul>
-      <li><strong>Zero Latency (default)</strong> reports 0 samples to the host and adds no delay. It is a stereo-linked, instant-attack sample-peak clamp with a 60 ms release and a 0.5 s cold-start safety trim. The ceiling is in dBFS. It guarantees sample peaks at or under the ceiling but not inter-sample peaks; on a 4× overdriven torture signal the worst reconstructed peak measured +4.35 dBTP (5.35 dB over the −1 dBFS ceiling).</li>
-      <li><strong>True Peak</strong> is a 4× oversampled brickwall with about a millisecond of lookahead, catching inter-sample peaks per ITU-R BS.1770-4 Annex 2. The ceiling is in dBTP. It reports about 3.5 ms of latency at 48 kHz, which the host compensates automatically. Loud snare hits, presenters clapping into their lavs, dropped mics: no clip shall pass.</li>
+      <li><strong>Zero Latency</strong> reports 0 samples to the host and adds no delay. It is a stereo-linked, instant-attack sample-peak clamp with a 60 ms release and a 0.5 s cold-start safety trim. The ceiling is in dBFS. It guarantees sample peaks at or under the ceiling but not inter-sample peaks; on a 4× overdriven torture signal the worst reconstructed peak measured +4.35 dBTP (5.35 dB over the −1 dBFS ceiling).</li>
+      <li><strong>True Peak (default)</strong> is a 4× oversampled brickwall with about a millisecond of lookahead, catching inter-sample peaks per ITU-R BS.1770-4 Annex 2. The ceiling is in dBTP. It reports about 3.5 ms of latency at 48 kHz, which the host compensates automatically. Loud snare hits, presenters clapping into their lavs, dropped mics: no clip shall pass.</li>
     </ul>
   </li>
   <li>The limiter mode is stored with the session and user presets and read when the plugin prepares for audio. Switching it in the menu applies after you reload the plugin or restart the host's audio engine (reopen the session, or restart the Standalone audio device). While a switch is pending the menu shows a reload note.</li>
@@ -623,9 +623,9 @@
   <dt>Sample rates</dt><dd>44.1 – 192 kHz (runs at the host rate)</dd>
   <dt>Internal processing</dt><dd>32-bit float</dd>
   <dt>Loudness measurement</dt><dd>ITU-R BS.1770-4 (K-weighted): short-term, gated integrated</dd>
-  <dt>Limiting</dt><dd>Zero Latency (default): stereo-linked sample-peak clamp, 0 samples latency, dBFS ceiling. True Peak: 4× oversampled, inter-sample peaks per BS.1770-4 Annex 2, about 3.5 ms at 48 kHz, dBTP ceiling</dd>
+  <dt>Limiting</dt><dd>True Peak (default): 4× oversampled, inter-sample peaks per BS.1770-4 Annex 2, about 3.5 ms at 48 kHz, dBTP ceiling. Zero Latency: stereo-linked sample-peak clamp, 0 samples latency, dBFS ceiling</dd>
   <dt>Host-mappable parameters</dt><dd>Input Trim, Target LUFS, Floor, Voice Offset, Ceiling (−1 to −6 dB)</dd>
-  <dt>Latency</dt><dd>0 samples in Zero Latency mode (default); about 3.5 ms in True Peak mode at 48 kHz, reported to the host and compensated automatically</dd>
+  <dt>Latency</dt><dd>about 3.5 ms in True Peak mode (default) at 48 kHz, reported to the host and compensated automatically; 0 samples in Zero Latency mode</dd>
   <dt>System requirements</dt><dd>macOS 10.15+ (Apple Silicon &amp; Intel, universal) · Windows 10+ (x64)</dd>
   <dt>License</dt><dd>Open source (GNU AGPLv3), unlocked — no activation, trial, or internet required</dd>
 </dl>

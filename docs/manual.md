@@ -108,8 +108,8 @@ Input Trim → Loudness AGC → Adaptive Compressor → Saturation → Limiter (
 - **The adaptive compressor** handles short-term dynamics, vari-mu style — its detector tuning shifts between a music character and a voice character based on what the leveler hears, so it keeps punch on the chorus and presence on the voice.
 - **The saturation stage** blends in subtle harmonics so the low end still reads on phones, laptops, and car dashboards that can't reproduce the fundamental.
 - **The limiter** is the brickwall at the end and has two modes, picked in the **CEILING** menu:
-  - **Zero Latency (default)** reports 0 samples to the host and adds no delay. It is a stereo-linked, instant-attack sample-peak clamp with a 60 ms release and a 0.5 s cold-start safety trim. The ceiling is in dBFS. It guarantees sample peaks at or under the ceiling but not inter-sample peaks; on a 4× overdriven torture signal the worst reconstructed peak measured +4.35 dBTP (5.35 dB over the −1 dBFS ceiling).
-  - **True Peak** is a 4× oversampled brickwall with about a millisecond of lookahead, catching inter-sample peaks per ITU-R BS.1770-4 Annex 2. The ceiling is in dBTP. It reports about 3.5 ms of latency at 48 kHz, which the host compensates automatically. Loud snare hits, presenters clapping into their lavs, dropped mics: no clip shall pass.
+  - **Zero Latency** reports 0 samples to the host and adds no delay. It is a stereo-linked, instant-attack sample-peak clamp with a 60 ms release and a 0.5 s cold-start safety trim. The ceiling is in dBFS. It guarantees sample peaks at or under the ceiling but not inter-sample peaks; on a 4× overdriven torture signal the worst reconstructed peak measured +4.35 dBTP (5.35 dB over the −1 dBFS ceiling).
+  - **True Peak (default)** is a 4× oversampled brickwall with about a millisecond of lookahead, catching inter-sample peaks per ITU-R BS.1770-4 Annex 2. The ceiling is in dBTP. It reports about 3.5 ms of latency at 48 kHz, which the host compensates automatically. Loud snare hits, presenters clapping into their lavs, dropped mics: no clip shall pass.
 - The limiter mode is stored with the session and user presets and read when the plugin prepares for audio. Switching it in the menu applies after you reload the plugin or restart the host's audio engine (reopen the session, or restart the Standalone audio device). While a switch is pending the menu shows a reload note.
 
 Zero Latency adds no delay and reports 0 samples to the host; True Peak reports about 3.5 ms at 48 kHz, which your DAW compensates automatically.
@@ -227,9 +227,9 @@ Values are plain floats (int accepted inbound) in real units, not normalized.
 | Sample rates | 44.1 – 192 kHz (runs at the host rate) |
 | Internal processing | 32-bit float |
 | Loudness measurement | ITU-R BS.1770-4 (K-weighted): short-term, gated integrated |
-| Limiting | Zero Latency (default): stereo-linked sample-peak clamp, 0 samples latency, dBFS ceiling. True Peak: 4× oversampled, inter-sample peaks per BS.1770-4 Annex 2, about 3.5 ms at 48 kHz, dBTP ceiling |
+| Limiting | True Peak (default): 4× oversampled, inter-sample peaks per BS.1770-4 Annex 2, about 3.5 ms at 48 kHz, dBTP ceiling. Zero Latency: stereo-linked sample-peak clamp, 0 samples latency, dBFS ceiling |
 | Host-mappable parameters | Input Trim, Target LUFS, Floor, Voice Offset, Ceiling (−1 to −6 dB) |
-| Latency | 0 samples in Zero Latency mode (default); about 3.5 ms in True Peak mode at 48 kHz, reported to the host and compensated automatically |
+| Latency | about 3.5 ms in True Peak mode (default) at 48 kHz, reported to the host and compensated automatically; 0 samples in Zero Latency mode |
 | System requirements | macOS 10.15+ (Apple Silicon & Intel, universal) · Windows 10+ (x64) |
 | License | Open source (GNU AGPLv3), unlocked — no activation, trial, or internet required |
 

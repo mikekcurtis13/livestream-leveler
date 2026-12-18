@@ -8,10 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 - Structured GitHub issue forms (bug reports, DSP/detection edge cases, feature requests), Discussions routing, `FUNDING.yml`, `release.yml`, `CONTRIBUTING.md`, and `CHANGELOG.md`.
-- Dual-mode output limiter selected in the **CEILING** menu: **Zero Latency** (default, 0 samples reported latency, dBFS sample-peak ceiling) and **True Peak** (4× oversampled brickwall, about 3.5 ms at 48 kHz, dBTP ceiling).
+- Dual-mode output limiter selected in the **CEILING** menu: **True Peak** (default, 4× oversampled brickwall, about 3.5 ms at 48 kHz, dBTP ceiling) and **Zero Latency** (0 samples reported latency, dBFS sample-peak ceiling).
 
 ### Changed
-- Limiter mode is stored with sessions and user presets and read only when the plugin prepares for audio; new instances default to Zero Latency, while pre-v3 sessions restore as True Peak. The `truePeak` parameter ID and numeric range are unchanged; its displayed unit follows the active mode.
+- Limiter mode is stored with sessions and user presets and read only when the plugin prepares for audio; new instances, pre-v3 sessions, and presets saved before the mode existed default to True Peak. The `truePeak` parameter ID and numeric range are unchanged; its displayed unit follows the active mode.
 
 ## [1.1.4] - 2026-12-14
 

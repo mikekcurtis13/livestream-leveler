@@ -61,11 +61,11 @@ Hosts such as Gig Performer list every `AudioProcessor` parameter, even when `is
 | `bypass` | off | 50 ms wet/dry crossfade |
 | `variMode` | Auto | Kept for old sessions. The chain ignores it and always auto-detects. |
 | `contentMode` | Mixed | Same. Voice Offset is the only voice control. |
-| `limiterMode` | Zero Latency | 0 = Zero Latency, 1 = True Peak. Read only in `prepareToPlay`; pre-v3 sessions restore as True Peak. |
+| `limiterMode` | True Peak | 0 = Zero Latency, 1 = True Peak. Read only in `prepareToPlay`; pre-v3 sessions restore as True Peak. |
 
 `findParameter` searches APVTS first, then `internalParams`.
 
-Session XML is stamped `stateVersion` 3. Saves older than 2 reset the engine IDs above to factory defaults so a removed preset cannot keep a pulled-down range or compressor. Pre-v3 saves without a `limiterMode` PARAM restore as True Peak. Restore refuses blobs over 64 KB and XML nested deeper than 512, before JUCE parses them. A host that restores state after `prepareToPlay` latches Zero Latency first and then receives the migrated `limiterMode = 1` as a pending switch, so the session stays at 0 samples until reload — inherent to changing latency only on prepare.
+Session XML is stamped `stateVersion` 3. Saves older than 2 reset the engine IDs above to factory defaults so a removed preset cannot keep a pulled-down range or compressor. Pre-v3 saves without a `limiterMode` PARAM restore as True Peak. Restore refuses blobs over 64 KB and XML nested deeper than 512, before JUCE parses them. A host that restores state after `prepareToPlay` latches the default True Peak mode first; a saved `limiterMode = 0` then arrives as a pending switch, so Zero Latency sessions stay at True Peak latency until reload — inherent to changing latency only on prepare.
 
 ## Process entry
 

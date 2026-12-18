@@ -6108,32 +6108,19 @@ namespace
         CHECK (std::isfinite (processor.getLevelerGrDb()));
     }
 
-    // Limiters report latency per active mode: Zero Latency is 0 samples at
-    // every rate; True Peak keeps the oversampled brickwall's positive
-    // latency. The mode is read from the persisted parameter only in
-    // prepareToPlay, so a change while running stays pending until the host
-    // re-prepares.
+    // Limiters report latency per active mode: True Peak stays the default
+    // and reports the oversampled brickwall's positive latency; Zero Latency
+    // is 0 samples at every rate. The mode is read from the persisted
+    // parameter only in prepareToPlay, so a change while running stays
+    // pending until the host re-prepares.
     void testProcessorReportsLatencyPerLimiterMode()
     {
-        // Default: Zero Latency reports 0 at every rate and stays stable on re-prepare.
-        for (const double sr : { 44100.0, 48000.0, 96000.0, 192000.0 })
-        {
-            LivestreamLevelerProcessor processor;
-            processor.setRateAndBufferSizeDetails (sr, 512);
-            processor.prepareToPlay (sr, 512);
-            CHECK (processor.getActiveLimiterMode() == 0);
-            CHECK (processor.getLatencySamples() == 0);
-
-            processor.prepareToPlay (sr, 512);
-            CHECK (processor.getLatencySamples() == 0);
-        }
-
-        // True Peak mode keeps the oversampled brickwall and its positive latency.
+        // Default: True Peak reports positive latency at every rate and stays
+        // stable on re-prepare.
         int latencyAt48k = 0;
         for (const double sr : { 44100.0, 48000.0, 96000.0, 192000.0 })
         {
             LivestreamLevelerProcessor processor;
-            CHECK (setProcessorParameter (processor, "limiterMode", 1.0f));
             processor.setRateAndBufferSizeDetails (sr, 512);
             processor.prepareToPlay (sr, 512);
 
@@ -6149,6 +6136,20 @@ namespace
             processor.prepareToPlay (sr, 512);
             CHECK (processor.getLatencySamples() == lat);
         }
+
+        // Zero Latency mode reports 0 at every rate and stays stable on re-prepare.
+        for (const double sr : { 44100.0, 48000.0, 96000.0, 192000.0 })
+        {
+            LivestreamLevelerProcessor processor;
+            CHECK (setProcessorParameter (processor, "limiterMode", 0.0f));
+            processor.setRateAndBufferSizeDetails (sr, 512);
+            processor.prepareToPlay (sr, 512);
+            CHECK (processor.getActiveLimiterMode() == 0);
+            CHECK (processor.getLatencySamples() == 0);
+
+            processor.prepareToPlay (sr, 512);
+            CHECK (processor.getLatencySamples() == 0);
+        }
     }
 
     void testProcessorLimiterModeChangeIsPendingUntilPrepare()
@@ -6156,25 +6157,27 @@ namespace
         LivestreamLevelerProcessor processor;
         processor.setRateAndBufferSizeDetails (48000.0, 512);
         processor.prepareToPlay (48000.0, 512);
-        CHECK (processor.getLatencySamples() == 0);
-        CHECK (processor.getActiveLimiterMode() == 0);
+        CHECK (processor.getActiveLimiterMode() == 1);
+        const int truePeakLatency = processor.getLatencySamples();
+        CHECK_GT (truePeakLatency, 0);
 
         // Switching the persisted param while running does not change active mode or latency.
-        CHECK (setProcessorParameter (processor, "limiterMode", 1.0f));
-        CHECK (processor.getActiveLimiterMode() == 0);
-        CHECK (processor.getLatencySamples() == 0);
+        CHECK (setProcessorParameter (processor, "limiterMode", 0.0f));
+        CHECK (processor.getActiveLimiterMode() == 1);
+        CHECK (processor.getLatencySamples() == truePeakLatency);
 
         // Next prepare applies it.
         processor.prepareToPlay (48000.0, 512);
-        CHECK (processor.getActiveLimiterMode() == 1);
-        CHECK_GT (processor.getLatencySamples(), 0);
-
-        // And back to Zero Latency on the following prepare.
-        CHECK (setProcessorParameter (processor, "limiterMode", 0.0f));
-        CHECK (processor.getActiveLimiterMode() == 1);
-        processor.prepareToPlay (48000.0, 512);
         CHECK (processor.getActiveLimiterMode() == 0);
         CHECK (processor.getLatencySamples() == 0);
+
+        // And back to True Peak on the following prepare.
+        CHECK (setProcessorParameter (processor, "limiterMode", 1.0f));
+        CHECK (processor.getActiveLimiterMode() == 0);
+        CHECK (processor.getLatencySamples() == 0);
+        processor.prepareToPlay (48000.0, 512);
+        CHECK (processor.getActiveLimiterMode() == 1);
+        CHECK_GT (processor.getLatencySamples(), 0);
     }
 
     // Input/output trim are host-automatable and were applied as single
@@ -6367,7 +6370,7 @@ namespace
         processor.setLicensedForTest (true);
         processor.setRateAndBufferSizeDetails (48000.0, 512);
         processor.prepareToPlay (48000.0, 512);
-        CHECK (processor.getLatencySamples() == 0);
+        CHECK_GT (processor.getLatencySamples(), 0);
 
         juce::MidiBuffer midi;
         double phase = 0.0;
@@ -6382,7 +6385,7 @@ namespace
         // Mid-stream rate change: 48 kHz -> 44.1 kHz -> 96 kHz.
         processor.setRateAndBufferSizeDetails (44100.0, 256);
         processor.prepareToPlay (44100.0, 256);
-        CHECK (processor.getLatencySamples() == 0);
+        CHECK_GT (processor.getLatencySamples(), 0);
         for (int b = 0; b < 20; ++b)
         {
             juce::AudioBuffer<float> buf (2, 256);
@@ -6393,7 +6396,7 @@ namespace
 
         processor.setRateAndBufferSizeDetails (96000.0, 512);
         processor.prepareToPlay (96000.0, 512);
-        CHECK (processor.getLatencySamples() == 0);
+        CHECK_GT (processor.getLatencySamples(), 0);
         for (int b = 0; b < 20; ++b)
         {
             juce::AudioBuffer<float> buf (2, 512);
@@ -6911,6 +6914,7 @@ namespace
         {
             LivestreamLevelerProcessor processor;
             processor.setRateAndBufferSizeDetails (sr, 256);
+            CHECK (setProcessorParameter (processor, "limiterMode", 0.0f));
             processor.prepareToPlay (sr, 256);
             CHECK (setProcessorParameter (processor, "bypass", 1.0f));
 
@@ -6935,9 +6939,9 @@ namespace
 
     void testProcessorLimiterModeStateMigration()
     {
-        // New instances default to Zero Latency and save stateVersion 3 with limiterMode.
+        // New instances default to True Peak and save stateVersion 3 with limiterMode.
         LivestreamLevelerProcessor fresh;
-        CHECK (readProcessorParameter (fresh, "limiterMode", 999.0f) == 0.0f);
+        CHECK (readProcessorParameter (fresh, "limiterMode", 999.0f) == 1.0f);
 
         juce::MemoryBlock v3Block;
         fresh.getStateInformation (v3Block);
@@ -6948,7 +6952,8 @@ namespace
         CHECK ((int) v3Xml->getIntAttribute ("stateVersion") == 3);
         CHECK (findParameterXml (*v3Xml, "limiterMode") != nullptr);
 
-        // A version-2 state without a limiterMode PARAM restores as True Peak.
+        // A version-2 state without a limiterMode PARAM restores as True Peak,
+        // even onto an instance that was switched to Zero Latency beforehand.
         juce::MemoryBlock legacyBlock;
         fresh.getStateInformation (legacyBlock);
         auto legacyXml = std::unique_ptr<juce::XmlElement> (
@@ -6962,24 +6967,28 @@ namespace
         juce::MemoryBlock migrated;
         LivestreamLevelerProcessor::copyXmlToBinary (*legacyXml, migrated);
         LivestreamLevelerProcessor restored;
+        CHECK (setProcessorParameter (restored, "limiterMode", 0.0f));
         restored.setStateInformation (migrated.getData(), (int) migrated.getSize());
         CHECK (readProcessorParameter (restored, "limiterMode", 999.0f) == 1.0f);
         restored.prepareToPlay (48000.0, 512);
         CHECK (restored.getActiveLimiterMode() == 1);
         CHECK_GT (restored.getLatencySamples(), 0);
 
-        // Explicit True Peak round-trips through state.
+        // Explicit Zero Latency round-trips through state.
         LivestreamLevelerProcessor saved;
-        setProcessorParameter (saved, "limiterMode", 1.0f);
-        juce::MemoryBlock tpBlock;
-        saved.getStateInformation (tpBlock);
+        setProcessorParameter (saved, "limiterMode", 0.0f);
+        juce::MemoryBlock zlBlock;
+        saved.getStateInformation (zlBlock);
         LivestreamLevelerProcessor loaded;
-        loaded.setStateInformation (tpBlock.getData(), (int) tpBlock.getSize());
-        CHECK (readProcessorParameter (loaded, "limiterMode", 999.0f) == 1.0f);
+        loaded.setStateInformation (zlBlock.getData(), (int) zlBlock.getSize());
+        CHECK (readProcessorParameter (loaded, "limiterMode", 999.0f) == 0.0f);
+        loaded.prepareToPlay (48000.0, 512);
+        CHECK (loaded.getActiveLimiterMode() == 0);
+        CHECK (loaded.getLatencySamples() == 0);
 
-        // Fresh instances still default to Zero Latency after old-state restore elsewhere.
+        // Fresh instances still default to True Peak after Zero Latency restore elsewhere.
         LivestreamLevelerProcessor another;
-        CHECK (readProcessorParameter (another, "limiterMode", 999.0f) == 0.0f);
+        CHECK (readProcessorParameter (another, "limiterMode", 999.0f) == 1.0f);
     }
 
     void testUserPresetNamesAreSanitizedToThePresetFolder()
@@ -7064,7 +7073,7 @@ namespace
         CHECK (std::abs (readProcessorParameter (processor, "floor", 999.0f) - -40.0f) < 0.001f);
         CHECK (std::abs (readProcessorParameter (processor, "voiceBias", 999.0f) - 7.0f) < 0.001f);
         CHECK (std::abs (readProcessorParameter (processor, "truePeak", 999.0f) - 0.0f) < 0.001f);
-        CHECK (std::abs (readProcessorParameter (processor, "limiterMode", 999.0f) - 0.0f) < 0.001f);
+        CHECK (std::abs (readProcessorParameter (processor, "limiterMode", 999.0f) - 1.0f) < 0.001f);
         CHECK (std::abs (mkc::TruePeakCeilings::dbFromIndex (0) - -1.0f) < 1.0e-6f);
     }
 

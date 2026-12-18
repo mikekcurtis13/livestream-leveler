@@ -3215,7 +3215,7 @@ void LivestreamLevelerEditor::showCeilingMenu()
 
     const int  activeMode     = proc.getActiveLimiterMode();
     const bool activeTruePeak = activeMode == 1;
-    const int  loadedMode     = modeChoice != nullptr ? modeChoice->getIndex() : 0;
+    const int  loadedMode     = modeChoice != nullptr ? modeChoice->getIndex() : 1;
     const bool pending        = modeChoice != nullptr && loadedMode != activeMode;
 
     juce::PopupMenu menu;
