@@ -5,6 +5,7 @@
 #include "dsp/TruePeakLimiter.h"
 #include "dsp/VariComp.h"
 #include "dsp/VariSaturator.h"
+#include "dsp/ZeroLatencyLimiter.h"
 
 #include <juce_audio_basics/juce_audio_basics.h>
 
@@ -403,6 +404,22 @@ int main (int argc, char** argv)
             }));
     }
 
+    {
+        mkc::dsp::ZeroLatencyLimiter limiter;
+        limiter.prepare (kSampleRate, 2, kBlockSize);
+
+        mkc::dsp::ZeroLatencyLimiter::Params params;
+        params.ceilingDb = -1.0f;
+        params.releaseMs = 60.0f;
+        limiter.setParams (params);
+
+        printResult (runBench ("Zero-latency limiter", cleanBlocks,
+            [&] (juce::AudioBuffer<float>& buffer)
+            {
+                limiter.process (buffer);
+            }));
+    }
+
     auto runFullChain = [] (const std::string& name,
                             const std::vector<juce::AudioBuffer<float>>& sourceBlocks)
     {
@@ -471,8 +488,29 @@ int main (int argc, char** argv)
             }));
     };
 
-    runFullProcessor ("Full processor (processBlock + meters + dry delay)", cleanBlocks);
-    runFullProcessor ("Full processor + unsafe spikes", unsafeBlocks);
+    runFullProcessor ("Full processor (Zero Latency, processBlock + meters)", cleanBlocks);
+    runFullProcessor ("Full processor + unsafe spikes (Zero Latency)", unsafeBlocks);
+
+    {
+        LivestreamLevelerProcessor processor;
+        processor.setLicensedForTest (true);
+        if (auto* mode = processor.findParameter ("limiterMode"))
+            mode->setValueNotifyingHost (mode->getNormalisableRange().convertTo0to1 (1.0f));
+        processor.setRateAndBufferSizeDetails (kSampleRate, kBlockSize);
+        processor.prepareToPlay (kSampleRate, kBlockSize);
+        juce::MidiBuffer midi;
+
+        printResult (runBench ("Full processor (True Peak, processBlock + meters)", cleanBlocks,
+            [&] (juce::AudioBuffer<float>& buffer)
+            {
+                processor.processBlock (buffer, midi);
+            }));
+        printResult (runBench ("Full processor + unsafe spikes (True Peak)", unsafeBlocks,
+            [&] (juce::AudioBuffer<float>& buffer)
+            {
+                processor.processBlock (buffer, midi);
+            }));
+    }
 
     // Worst-case low-latency high-rate check: 192 kHz / 32-sample blocks for
     // > 4 s of audio (crosses the 3 s short-term loudness meter wrap).

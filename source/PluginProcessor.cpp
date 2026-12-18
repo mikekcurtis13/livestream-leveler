@@ -2125,7 +2125,7 @@ void LivestreamLevelerProcessor::processInternalChunk (juce::AudioBuffer<float>&
     variSat.process (io, numSamples);
     variSatLevel.store (variSat.getSatLevel(), std::memory_order_relaxed);
 
-    // Output trim before the brickwall so the user can pull headroom.
+    // Output trim before the limiter so the user can pull headroom.
     // Ramped like input trim — automatable, so no block-boundary steps.
     {
         const float outGain = std::exp (ln10over20 * outTrim);

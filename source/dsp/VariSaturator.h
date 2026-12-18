@@ -11,7 +11,7 @@
 namespace mkc::dsp
 {
 // Vari Sat is intentionally subtle: a low-end translation helper after
-// Vari Comp, before the True-Peak limiter. It adds controlled 2nd-harmonic
+// Vari Comp, before the output limiter. It adds controlled 2nd-harmonic
 // residue so bass fundamentals remain perceptible on small speakers without
 // turning the processor into a broad color box.
 //

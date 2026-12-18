@@ -35,7 +35,7 @@ flowchart LR
     AGC --> Comp[Vari Comp]
     Comp --> Sat[Vari Sat]
     Sat --> OutTrim[Output Trim]
-    OutTrim --> Lim[True-peak limiter]
+    OutTrim --> Lim[Limiter: Zero Latency or True Peak]
     Lim --> Out[Stream out]
 ```
 

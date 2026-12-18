@@ -20,7 +20,7 @@ flowchart TB
         AGC[AgcLoop]
         VC[VariComp]
         VS[VariSaturator]
-        Lim[TruePeakLimiter]
+        Lim[ZeroLatencyLimiter or TruePeakLimiter]
         Meters[LoudnessMeter x3 + input short-term]
     end
     Editor[LivestreamLevelerEditor + PresetBar]
@@ -46,7 +46,7 @@ Hosts such as Gig Performer list every `AudioProcessor` parameter, even when `is
 | `target` | Target LUFS | −32 … −8 | −14 |
 | `floor` | Floor | −60 … −20 LUFS | −40 |
 | `voiceBias` | Voice Offset | 0 … 10 | 7 |
-| `truePeak` | Ceiling | −1 … −6 dBTP, 0.5 steps | −1 |
+| `truePeak` | Ceiling | −1 … −6 dB (mode-dependent dBFS/dBTP), 0.5 steps | −1 |
 
 **Internal** (`createInternalParams`) — saved in the session, not listed by the host:
 
@@ -61,18 +61,19 @@ Hosts such as Gig Performer list every `AudioProcessor` parameter, even when `is
 | `bypass` | off | 50 ms wet/dry crossfade |
 | `variMode` | Auto | Kept for old sessions. The chain ignores it and always auto-detects. |
 | `contentMode` | Mixed | Same. Voice Offset is the only voice control. |
+| `limiterMode` | Zero Latency | 0 = Zero Latency, 1 = True Peak. Read only in `prepareToPlay`; pre-v3 sessions restore as True Peak. |
 
 `findParameter` searches APVTS first, then `internalParams`.
 
-Session XML is stamped `stateVersion` 2. Saves older than that reset the engine IDs above to factory defaults so a removed preset cannot keep a pulled-down range or compressor. Restore refuses blobs over 64 KB and XML nested deeper than 512, before JUCE parses them.
+Session XML is stamped `stateVersion` 3. Saves older than 2 reset the engine IDs above to factory defaults so a removed preset cannot keep a pulled-down range or compressor. Pre-v3 saves without a `limiterMode` PARAM restore as True Peak. Restore refuses blobs over 64 KB and XML nested deeper than 512, before JUCE parses them.
 
 ## Process entry
 
-`processBlock` and `processBlockBypassed` both call `processInternal`. Host bypass keeps the detectors running and outputs the latency-matched dry signal, so coming out of bypass does not re-attack the AGC from unity.
+`processBlock` and `processBlockBypassed` both call `processInternal`. Host bypass keeps the detectors running and outputs the mode-aligned dry signal: same-sample in Zero Latency, delay-matched in True Peak, so coming out of bypass does not re-attack the AGC from unity.
 
 `processInternal` sanitizes non-finite samples, then chunks the buffer to the dry-delay scratch size and calls `processInternalChunk`. The chunk is the real chain. See [Signal chain](Signal-Chain.md).
 
-Reported latency equals the true-peak limiter (`4×` oversampling plus 1 ms lookahead). A dry delay of that length is what bypass crossfades against.
+Reported latency is 0 in Zero Latency mode. In True Peak mode it equals the true-peak limiter (`4×` oversampling plus 1 ms lookahead), and a dry delay of that length is what bypass crossfades against. The active mode is latched from `limiterMode` in `prepareToPlay`, so the reported latency never changes mid-stream.
 
 ## Editor
 

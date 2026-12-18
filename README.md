@@ -4,7 +4,7 @@ Keep your livestream audio levels clear and consistent no matter what's happenin
 
 ![Livestream Leveler plugin interface](docs/screenshots/main-ui.png)
 
-It combines a custom tuned automatic gain control, vari-mu style broadcast compressor, and true peak limiting to keep any stream feed, mix minus, or record bus in check.
+It combines a custom tuned automatic gain control, vari-mu style broadcast compressor, and a selectable zero-latency sample-peak limiter or 4× oversampled true-peak limiter to keep any stream feed, mix minus, or record bus in check.
 
 **Free and open source.** No account, activation key or trial. [Donations](https://www.producedbymkc.com/livestream-leveler-donate) and feedback are welcome.
 
@@ -79,7 +79,7 @@ For the v1.1.4 builds and installer checks, see the [tagged workflows](https://g
 ### Signal Flow
 
 ```text
-Input Trim → Loudness AGC → Vari-Mu Compressor → Harmonic Saturator → True-Peak Limiter
+Input Trim → Loudness AGC → Vari-Mu Compressor → Harmonic Saturator → Ceiling Limiter (Zero Latency or True Peak)
                                  ↑                        ↑
                      [Hybrid Speech / Music Detector + Neural Classifier]
 ```
@@ -87,7 +87,10 @@ Input Trim → Loudness AGC → Vari-Mu Compressor → Harmonic Saturator → Tr
 1. **Input Trim** sets the static landing level (manual or via the 10-second **Learn** calibration) so typical full-band program hits near your target before the AGC works.
 2. **Loudness AGC (`source/dsp/AgcLoop.h`)** rides long-term program loudness toward **Target LUFS** using an ITU-R BS.1770-4 K-weighted detector. A **Floor** noise gate (with hysteresis) freezes the gain integrator during silence or low room tone so HVAC/ambience isn't pulled up between cues.
 3. **Adaptive Compressor (`source/dsp/VariComp.h`) & Saturator (`source/dsp/VariSaturator.h`)** add gentle broadcast glue and phone-speaker bass translation, automatically morphing their character between voice and music based on what the detector hears.
-4. **True-Peak Limiter (`source/dsp/TruePeakLimiter.h`)** is a 4× linear-phase oversampled brickwall with 1 ms lookahead (~3.5 ms total reported latency) that catches inter-sample peaks cleanly at your chosen ceiling (`−1` to `−6 dBTP`). Bypass crossfades against a latency-matched dry delay while keeping the detectors warm.
+4. **Zero Latency Limiter (`source/dsp/ZeroLatencyLimiter.h`, default, 0 samples reported)** is a causal instant-attack sample-peak clamp with a 60 ms exponential release, stereo-linked, plus the 0.5 s cold-start safety trim. The ceiling reads in dBFS. It guarantees sample peaks at or under the ceiling; inter-sample peaks are not guaranteed, and a 4× overdriven torture test measured up to 4.35 dBTP overshoot at a −1 dBFS ceiling. Bypass outputs the same-sample dry input while keeping the detectors warm.
+5. **True Peak Limiter (`source/dsp/TruePeakLimiter.h`, optional mode, ~3.5 ms at 48 kHz)** is a 4× linear-phase oversampled brickwall with 1 ms lookahead that catches inter-sample peaks cleanly at your chosen ceiling (`−1` to `−6 dBTP`). Bypass crossfades against a latency-matched dry delay while keeping the detectors warm.
+
+Pick the limiter mode and ceiling in the **CEILING** menu. The mode is saved with the session and read only when the plugin prepares for audio, so a switch takes effect after you reload the plugin or restart the host's audio engine (the menu shows a reload note while a change is pending). New instances start in Zero Latency; sessions and presets saved before the mode existed restore as True Peak.
 
 ### Detector Circuit & Neural Classifier
 
@@ -104,7 +107,7 @@ For full DSP internals and tuning corners, see [`wiki/Signal-Chain.md`](wiki/Sig
 ## Where to Start Reading (For C++ / JUCE Developers)
 
 - **Audio entry point:** [`source/PluginProcessor.cpp`](source/PluginProcessor.cpp) (`prepareToPlay`, `processBlock` → `processInternal` → `processInternalChunk`)
-- **Header-only DSP chain (`namespace mkc::dsp`):** [`source/dsp/`](source/dsp/) — `KWeighting.h`, `SpectralFlatness.h`, `NeuralVad.h` + `NeuralVadWeights.h` (generated float table), `AgcLoop.h`, `VariComp.h`, `VariSaturator.h`, `TruePeakLimiter.h`, `LoudnessMeter.h`, `DspSafety.h`
+- **Header-only DSP chain (`namespace mkc::dsp`):** [`source/dsp/`](source/dsp/) — `KWeighting.h`, `SpectralFlatness.h`, `NeuralVad.h` + `NeuralVadWeights.h` (generated float table), `AgcLoop.h`, `VariComp.h`, `VariSaturator.h`, `ZeroLatencyLimiter.h`, `TruePeakLimiter.h`, `LoudnessMeter.h`, `DspSafety.h`
 - **UI & Presets:** [`source/PluginEditor.cpp`](source/PluginEditor.cpp), [`source/PresetBar.h`](source/PresetBar.h), [`source/FactoryPresets.h`](source/FactoryPresets.h)
 - **Localhost OSC bridge:** [`source/OscBridge.h`](source/OscBridge.h) / [`source/OscBridge.cpp`](source/OscBridge.cpp)
 - **Standalone I/O settings & device lock:** [`source/StandaloneAudioSettings.cpp`](source/StandaloneAudioSettings.cpp), [`source/StandaloneDeviceLock.h`](source/StandaloneDeviceLock.h)
@@ -169,6 +172,17 @@ Stop and investigate any failed command. For the two-hour offline check, rerun t
 | `--soak` | Two hours of continuous synthetic program processed offline at 48 kHz/512, in one instance without resets. Both modes fail on non-finite output, samples above full scale, a channel silent for one second, or missing timing groups. |
 
 The benchmark measures wall time inside the processor, including OS preemption. At 192 kHz/32, only one callback in 128 completes a detector hop. Check the hop row even when the overall p99 looks good. For small groups, p99.99 can equal the maximum. Timing is diagnostic and does not determine the exit code. The host, drivers and other plugins share the same deadline.
+
+Stage costs on an Apple M3 Pro (macOS 26.7, Release build, 48 kHz / 512 samples) from `StreamLevelerBench` with no arguments:
+
+| Stage | Throughput | Avg per 512-sample block |
+|---|---|---|
+| Zero-latency limiter | 7,698x realtime | 1.4 µs |
+| True-peak limiter | 82.7x realtime | 129.0 µs |
+| Full processor, Zero Latency (default) | 103x realtime | 103.2 µs |
+| Full processor, True Peak | 46.9x realtime | 227.5 µs |
+
+`--live` runs the processor in its default Zero Latency mode; pass `--soak` for the two-hour offline run.
 
 Before a gig, replay a representative program in your actual session with the editor open and closed. Monitor the host's dropout counter and record the output. Exercise bypass, snapshot recall and transitions between speech, music and applause. Compare against the same session without the plugin.
 

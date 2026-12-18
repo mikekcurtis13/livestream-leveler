@@ -133,7 +133,9 @@ namespace
                   << "' latency=" << out.latencySamples
                   << " params=" << out.numParams << '\n';
 
-        CHECK (out.latencySamples > 0);
+        // Default instance is Zero Latency mode; True Peak mode is an internal
+        // pre-prepare setting covered by the processor tests.
+        CHECK (out.latencySamples == 0);
         CHECK (out.numParams >= 5);
 
         // 2) Open and close the real GUI editor while prepared (exercises font loading,

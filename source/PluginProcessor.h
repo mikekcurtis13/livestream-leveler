@@ -441,13 +441,13 @@ private:
     // snapshot read at the top of the editor's timerCallback is safe.
     juce::String       testerName;
 
-    // Slow-decay peak hold for the True Peak readout (audio thread only).
+    // Slow-decay peak hold for the PEAK readout (audio thread only).
     float heldPeakDb {-100.0f};
 
     // Mode-aligned dry passthrough so that during bypass the output is
     // bit-perfect input, and the DSP detectors keep running in the
-    // background. True Peak uses the delay line matched to the brickwall's
-    // latency; Zero Latency captures same-sample into dryScratch. Smoothed
+    // background. True Peak uses the delay line matched to the true-peak
+    // limiter's latency; Zero Latency captures same-sample into dryScratch. Smoothed
     // bypass ramp prevents pops on toggle.
     juce::AudioBuffer<float> dryDelayBuf;
     int   dryDelayPos    {0};
@@ -459,7 +459,7 @@ private:
     // Set on prepareToPlay. A fresh insert/re-prepare has no prior output to
     // click against, so the first block must not fade in from the raw
     // (unlimited) dry copy — active output snaps straight to wet so the
-    // true-peak ceiling applies from the first emitted sample. Genuine
+    // active ceiling applies from the first emitted sample. Genuine
     // bypass/passthrough still land on the bit-perfect dry copy.
     bool freshStartPending { false };
 

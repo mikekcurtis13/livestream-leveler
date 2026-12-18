@@ -17,7 +17,7 @@ struct TruePeakCeilings
     static constexpr float coldestDb = -6.0f;
     static constexpr float stepDb    =  0.5f;
     static constexpr int count = 11;   // −1.0 … −6.0 inclusive
-    static constexpr int defaultIndex = 0;   // −1 dBTP
+    static constexpr int defaultIndex = 0;   // −1 dB
 
     static constexpr float db[count] {
         -1.0f, -1.5f, -2.0f, -2.5f, -3.0f, -3.5f,

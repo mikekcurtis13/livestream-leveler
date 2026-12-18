@@ -22,7 +22,7 @@ A second plugin instance will fail to bind 9000 and silently drop inbound. Outbo
 | `/ll/1/alarm/agc` | on change | 0 or 1. Limiter engaged ≥ 2 s cumulative inside 10 s. |
 | `/ll/1/knob/<name>` | on change | Real parameter value, not 0…1 |
 
-Knob names: `inTrim`, `target`, `voiceBias`, `floor`, `truePeak`. `truePeak` is dBTP from −1.0 to −6.0 in half-dB steps.
+Knob names: `inTrim`, `target`, `voiceBias`, `floor`, `truePeak`. `truePeak` is a ceiling from −1.0 to −6.0 in half-dB steps; values are dB in both modes, and the editor shows dBFS in Zero Latency mode and dBTP in True Peak mode. The limiter mode itself is not exposed over OSC.
 
 ## Inbound
 

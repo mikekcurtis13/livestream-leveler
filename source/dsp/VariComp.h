@@ -37,7 +37,7 @@ namespace mkc::dsp
 // running a different target shifted post-AGC program but not the
 // threshold, breaking comp engagement character. v0.7 fixes this.
 //
-// Sits between the AGC and the True-Peak limiter. The 60 Hz HPF
+// Sits between the AGC and the output limiter. The 60 Hz HPF
 // (modulated up to 250 Hz on dialog) keeps the detector from chasing
 // kick/bass — without it the comp pumps on every hit. Audio path stays
 // full-band; only the sidechain is filtered.
