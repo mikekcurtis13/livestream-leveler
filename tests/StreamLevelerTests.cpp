@@ -11,6 +11,7 @@
 #include "dsp/LoudnessMeter.h"
 #include "dsp/SpectralFlatness.h"
 #include "dsp/TruePeakLimiter.h"
+#include "dsp/ZeroLatencyLimiter.h"
 #include "dsp/VariComp.h"
 #include "dsp/VariSaturator.h"
 #include "NeuralVadParityFixture.h"
@@ -1736,6 +1737,252 @@ namespace
             CHECK (allSamplesFinite (buffer));
             CHECK_LE (maxAbsSample (buffer), dbToGain (params.ceilingDb) * 1.001f);
         }
+    }
+
+    void testZeroLatencyLimiterClampsSamplePeakAtZeroDelay()
+    {
+        constexpr float kCeilingDb = -1.0f;
+        const float ceilingLin = dbToGain (kCeilingDb);
+
+        for (const double sr : { 44100.0, 48000.0, 96000.0, 192000.0 })
+        {
+            for (const int nch : { 1, 2 })
+            {
+                mkc::dsp::ZeroLatencyLimiter limiter;
+                limiter.prepare (sr, nch, 64);
+                mkc::dsp::ZeroLatencyLimiter::Params params;
+                params.ceilingDb = kCeilingDb;
+                limiter.setParams (params);
+                CHECK (limiter.getLatencySamples() == 0);
+
+                // Oversize block relative to prepared maxBlockSize: no slicing needed.
+                juce::AudioBuffer<float> hot (nch, 512);
+                for (int n = 0; n < hot.getNumSamples(); ++n)
+                    for (int ch = 0; ch < nch; ++ch)
+                        hot.setSample (ch, n, ((n / 17) & 1) ? 3.0f : -3.0f);
+
+                const float gr = limiter.process (hot);
+                CHECK_GT (gr, 1.0f);
+                CHECK (allSamplesFinite (hot));
+                for (int ch = 0; ch < nch; ++ch)
+                    for (int n = 0; n < hot.getNumSamples(); ++n)
+                        CHECK_LE (std::abs (hot.getSample (ch, n)), ceilingLin * 1.00001f);
+
+                // Impulse below ceiling and below the startup threshold leaves at sample 0.
+                mkc::dsp::ZeroLatencyLimiter fresh;
+                fresh.prepare (sr, nch, 64);
+                fresh.setParams (params);
+                juce::AudioBuffer<float> impulse (nch, 64);
+                impulse.clear();
+                impulse.setSample (0, 0, 0.25f);
+                fresh.process (impulse);
+                CHECK_LE (std::abs (impulse.getSample (0, 0) - 0.25f), 1.0e-6f);
+                for (int n = 1; n < impulse.getNumSamples(); ++n)
+                    CHECK_LE (std::abs (impulse.getSample (0, n)), 1.0e-7f);
+            }
+        }
+    }
+
+    void testZeroLatencyLimiterStereoLinksAndReleases()
+    {
+        constexpr float kCeilingDb = -1.0f;
+        const float ceilingLin = dbToGain (kCeilingDb);
+
+        mkc::dsp::ZeroLatencyLimiter limiter;
+        limiter.prepare (48000.0, 2, 256);
+        mkc::dsp::ZeroLatencyLimiter::Params params;
+        params.ceilingDb = kCeilingDb;
+        params.releaseMs = 60.0f;
+        limiter.setParams (params);
+
+        juce::AudioBuffer<float> one (2, 1);
+        one.setSample (0, 0, 2.0f);
+        one.setSample (1, 0, 0.2f);
+        limiter.process (one);
+
+        const float leftGain  = one.getSample (0, 0) / 2.0f;
+        const float rightGain = one.getSample (1, 0) / 0.2f;
+        CHECK_LE (std::abs (one.getSample (0, 0)), ceilingLin * 1.00001f);
+        CHECK_LE (std::abs (leftGain - rightGain), 1.0e-5f);
+        CHECK_LT (rightGain, 0.5f);
+
+        // ~501 ms of quiet input lets the 60 ms release approach unity.
+        juce::AudioBuffer<float> quiet (2, 256);
+        for (int block = 0; block < 94; ++block)
+        {
+            for (int n = 0; n < 256; ++n)
+            {
+                quiet.setSample (0, n, 0.1f);
+                quiet.setSample (1, n, 0.1f);
+            }
+            limiter.process (quiet);
+        }
+        const float recoveredGain = quiet.getSample (0, 255) / 0.1f;
+        CHECK_GT (recoveredGain, 0.999f);
+        CHECK_LE (recoveredGain, 1.00001f);
+
+        // A new peak during release still cannot cross the ceiling.
+        juce::AudioBuffer<float> again (2, 1);
+        again.setSample (0, 0, 4.0f);
+        again.setSample (1, 0, -4.0f);
+        limiter.process (again);
+        CHECK_LE (std::abs (again.getSample (0, 0)), ceilingLin * 1.00001f);
+        CHECK_LE (std::abs (again.getSample (1, 0)), ceilingLin * 1.00001f);
+    }
+
+    void testZeroLatencyLimiterKeepsStartupSafetyTrim()
+    {
+        constexpr float kCeilingDb = -1.0f;
+        constexpr float kTrimGain = 0.79432823472f;   // -2 dB
+
+        mkc::dsp::ZeroLatencyLimiter loud, quiet;
+        loud.prepare (48000.0, 2, 512);
+        quiet.prepare (48000.0, 2, 512);
+        mkc::dsp::ZeroLatencyLimiter::Params params;
+        params.ceilingDb = kCeilingDb;
+        loud.setParams (params);
+        quiet.setParams (params);
+
+        auto fillBoth = [] (juce::AudioBuffer<float>& b, float v)
+        {
+            for (int ch = 0; ch < b.getNumChannels(); ++ch)
+                for (int n = 0; n < b.getNumSamples(); ++n)
+                    b.setSample (ch, n, v);
+        };
+
+        juce::AudioBuffer<float> loudBuf (2, 512), quietBuf (2, 512);
+        fillBoth (loudBuf, 0.8f);    // above ceiling-6 dB threshold, below ceiling
+        fillBoth (quietBuf, 0.2f);   // quiet cold start
+        loud.process (loudBuf);
+        quiet.process (quietBuf);
+
+        CHECK_LE (std::abs (loudBuf.getSample (0, 0) - 0.8f * kTrimGain), 1.0e-4f);
+        CHECK_LE (std::abs (quietBuf.getSample (0, 0) - 0.2f), 1.0e-6f);
+
+        // 47 blocks of 512 = 24064 samples covers the 24000-sample window and its 5 ms ramp.
+        juce::AudioBuffer<float> rest (2, 512);
+        for (int block = 0; block < 46; ++block)
+        {
+            fillBoth (rest, 0.8f);
+            loud.process (rest);
+        }
+        fillBoth (rest, 0.8f);
+        loud.process (rest);
+        fillBoth (rest, 0.8f);
+        loud.process (rest);
+        CHECK_LE (std::abs (rest.getSample (0, 511) - 0.8f), 1.0e-5f);
+    }
+
+    void testZeroLatencyLimiterDoesNotAllocateInProcess()
+    {
+        mkc::dsp::ZeroLatencyLimiter limiter;
+        limiter.prepare (48000.0, 2, 256);
+        mkc::dsp::ZeroLatencyLimiter::Params params;
+        juce::AudioBuffer<float> buffer (2, 256);
+        double phase = 0.0;
+        fillSine (buffer, phase, 997.0, 1.5f);
+        std::size_t allocations = 0;
+        {
+            ScopedRealtimeAllocationTrap trap;
+            limiter.setParams (params);
+            for (int b = 0; b < 32; ++b)
+            {
+                fillSine (buffer, phase, 997.0, 1.5f);
+                limiter.process (buffer);
+            }
+            allocations = gRealtimeAllocationCount.load (std::memory_order_relaxed);
+        }
+        CHECK (allocations == 0);
+    }
+
+    void testZeroLatencyLimiterSanitizesHostileInput()
+    {
+        mkc::dsp::ZeroLatencyLimiter limiter;
+        limiter.prepare (48000.0, 2, 64);
+        mkc::dsp::ZeroLatencyLimiter::Params params;
+        params.ceilingDb = -1.0f;
+        limiter.setParams (params);
+
+        juce::AudioBuffer<float> buffer (2, 4);
+        buffer.setSample (0, 0, std::numeric_limits<float>::quiet_NaN());
+        buffer.setSample (1, 0, std::numeric_limits<float>::infinity());
+        buffer.setSample (0, 1, 1.0e20f);
+        buffer.setSample (1, 1, -1.0e20f);
+        buffer.setSample (0, 2, 3.0f);
+        buffer.setSample (1, 2, -3.0f);
+        buffer.setSample (0, 3, 0.0f);
+        buffer.setSample (1, 3, 0.0f);
+
+        limiter.process (buffer);
+        CHECK (allSamplesFinite (buffer));
+        for (int ch = 0; ch < 2; ++ch)
+            for (int n = 0; n < 4; ++n)
+                CHECK_LE (std::abs (buffer.getSample (ch, n)), dbToGain (-1.0f) * 1.00001f);
+    }
+
+    void testZeroLatencyLimiterInterSampleOvershootCharacterization()
+    {
+        // Not a guarantee. Prints what an 8x meter sees on known torture signals
+        // and gates only a loose bound so regressions show up.
+        constexpr float kCeilingDb = -1.0f;
+        float worstDbtp = -120.0f;
+
+        for (const int blockSize : { 32, 64, 128, 512 })
+        {
+            mkc::dsp::ZeroLatencyLimiter limiter;
+            limiter.prepare (kSampleRate, 2, blockSize);
+            mkc::dsp::ZeroLatencyLimiter::Params params;
+            params.ceilingDb = kCeilingDb;
+            limiter.setParams (params);
+
+            juce::dsp::Oversampling<float> meter (
+                2, 3, juce::dsp::Oversampling<float>::filterHalfBandFIREquiripple, true, false);
+            meter.initProcessing ((size_t) blockSize);
+
+            juce::AudioBuffer<float> buffer (2, blockSize);
+            std::uint32_t noise = 0x7e57da7au;
+            const int blocksPerSecond = (int) (kSampleRate / blockSize);
+
+            for (int block = 0; block < 4 * blocksPerSecond; ++block)
+            {
+                for (int n = 0; n < blockSize; ++n)
+                {
+                    const auto i = (std::int64_t) block * blockSize + n;
+                    float x = 0.0f;
+                    if (block < blocksPerSecond)
+                        x = 0.0f;
+                    else if (block < 2 * blocksPerSecond)
+                        x = 4.0f * nextNoiseSample (noise);
+                    else if (block < 3 * blocksPerSecond)
+                        x = 2.0f * (float) std::sin (0.5 * kPi * (double) i + 0.25 * kPi);
+                    else
+                        x = ((i / 37) & 1) ? 1.0f : -1.0f;
+
+                    buffer.setSample (0, n, x);
+                    buffer.setSample (1, n, x);
+                }
+
+                limiter.process (buffer);
+                CHECK (allSamplesFinite (buffer));
+
+                juce::dsp::AudioBlock<float> block2 (buffer);
+                const auto up = meter.processSamplesUp (block2);
+                float maxTruePeak = 0.0f;
+                for (size_t ch = 0; ch < up.getNumChannels(); ++ch)
+                    for (size_t n = 0; n < up.getNumSamples(); ++n)
+                        maxTruePeak = std::max (maxTruePeak, std::abs (up.getSample ((int) ch, (int) n)));
+                const float dbtp = 20.0f * std::log10 (std::max (maxTruePeak, 1.0e-9f));
+                worstDbtp = std::max (worstDbtp, dbtp);
+                // Characterization only: 4x-overdriven clipped noise/square
+                // content measures ~4.35 dBTP at a -1 dBFS sample ceiling.
+                // Gate 6 dB above the ceiling so regressions show up without
+                // pretending this is a true-peak guarantee.
+                CHECK_LE (dbtp, kCeilingDb + 6.0f);
+            }
+        }
+
+        std::cout << "zero-latency limiter worst true peak: " << worstDbtp
+                  << " dBTP (sample ceiling " << kCeilingDb << " dBFS)" << std::endl;
     }
 
     void testAgcGeneratedGainDirection()
@@ -8712,6 +8959,12 @@ int main()
     testTruePeakLimiterReconfiguresLookahead();
     testTruePeakLimiterHoldsTruePeakCeiling();
     testTruePeakLimiterLookaheadChangeDoesNotReallocate();
+    testZeroLatencyLimiterClampsSamplePeakAtZeroDelay();
+    testZeroLatencyLimiterStereoLinksAndReleases();
+    testZeroLatencyLimiterKeepsStartupSafetyTrim();
+    testZeroLatencyLimiterDoesNotAllocateInProcess();
+    testZeroLatencyLimiterSanitizesHostileInput();
+    testZeroLatencyLimiterInterSampleOvershootCharacterization();
     testAgcGeneratedGainDirection();
     testAgcApplauseHoldsDialogScore();
     testAgcLavClapTrainDoesNotDragGainRide();
