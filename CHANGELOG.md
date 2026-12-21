@@ -6,12 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-21
+
 ### Added
-- Structured GitHub issue forms (bug reports, DSP/detection edge cases, feature requests), Discussions routing, `FUNDING.yml`, `release.yml`, `CONTRIBUTING.md`, and `CHANGELOG.md`.
-- Dual-mode output limiter selected in the **CEILING** menu: **True Peak** (default, 4× oversampled brickwall, about 3.5 ms at 48 kHz, dBTP ceiling) and **Zero Latency** (0 samples reported latency, dBFS sample-peak ceiling).
+- **Windows ASIO & multi-driver standalone support (`#48`):** Enabled `JUCE_ASIO=1` on Windows (using JUCE's bundled Steinberg ASIO SDK headers under GPLv3, compatible with AGPLv3) and added an **Audio device type** selector (`Windows Audio`, `Windows Audio (Exclusive Mode)`, `Windows Audio (Low Latency Mode)`, `DirectSound`, and `ASIO`), shared single-device layout, and **Control Panel** / **Reset Device** buttons to the standalone Audio/MIDI Settings dialog.
+- Dual-mode output limiter selected in the **CEILING** menu (`#47`): **True Peak** (default, 4× oversampled brickwall, about 3.5 ms at 48 kHz, dBTP ceiling) and **Zero Latency** (0 samples reported latency, dBFS sample-peak ceiling).
+- vMix and OBS setup guide (`docs/vmix-obs-setup.md`), structured GitHub issue forms, Discussions routing, `FUNDING.yml`, `release.yml`, `CONTRIBUTING.md`, and `CHANGELOG.md`.
 
 ### Changed
 - Limiter mode is a per-session setting (persisted in session state and untouched by factory or user presets). Switching modes or restoring session state updates reported host latency cleanly; new instances and pre-v3 sessions default to True Peak. The `truePeak` parameter ID and numeric range are unchanged; host labels use unitless `dB` (accepting legacy `dBTP` and `dBFS` text), and the editor shows `dBTP` or `dBFS` for the active mode.
+- Added active device-type logging and empty-driver idle handling to `StandaloneDeviceLock`, plus Steinberg ASIO SDK (GPLv3) notices in `THIRD_PARTY_LICENSES.md` and `resources/installer/LICENSE.txt`.
 
 ## [1.1.4] - 2026-12-14
 
@@ -53,7 +57,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 - Pure-C++20 `NeuralVad` 1D-TCN voice, singing, and applause classifier (`source/dsp/NeuralVad.h`, 39,755 static weights, zero heap allocations, no external ML runtime) integrated with the acoustic front-end (`PhysicsHybrid` in `AgcLoop.h`).
 
-[Unreleased]: https://github.com/mikekcurtis13/livestream-leveler/compare/v1.1.4...HEAD
+[Unreleased]: https://github.com/mikekcurtis13/livestream-leveler/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/mikekcurtis13/livestream-leveler/compare/v1.1.4...v1.2.0
 [1.1.4]: https://github.com/mikekcurtis13/livestream-leveler/compare/v1.1.3...v1.1.4
 [1.1.3]: https://github.com/mikekcurtis13/livestream-leveler/compare/v1.1.2...v1.1.3
 [1.1.2]: https://github.com/mikekcurtis13/livestream-leveler/compare/v1.1.1...v1.1.2
