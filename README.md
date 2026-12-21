@@ -29,11 +29,7 @@ vMix natively hosts 64-bit VST3 plugins on inputs and buses.
 3. Leave vMix's built-in **Compressor** and **Noise Gate** off on that bus so they don't fight Livestream Leveler's AGC and Floor hold.
 
 ### OBS Studio (macOS and Windows)
-OBS Studio's built-in plugin filter only supports **VST 2.x** — it does not load VST3 or AU plugins natively. To use Livestream Leveler with OBS, choose one of these paths:
-
-- **Standalone app (simplest):** Run the included **Livestream Leveler** standalone app in your audio path and route its output into OBS using a virtual audio device (such as BlackHole on macOS or VB-Cable / interface loopback on Windows).
-- **Upstream host:** Insert Livestream Leveler (VST3/AU) in your DAW or live plugin host and send that leveled feed to OBS.
-- **Third-party VST3 bridge:** Load Livestream Leveler inside OBS using a third-party VST3 host/wrapper plugin.
+OBS Studio's built-in plugin filter currently only supports **VST 2.x**, though native VST3 support is coming in the next OBS Beta. To load Livestream Leveler inside OBS today, use a third-party VST3 bridge such as the [ATKAudio plugin](https://obsproject.com/forum/resources/atkaudio-plugin.2099/).
 
 ## Verify It With Your Own AI Agent
 
