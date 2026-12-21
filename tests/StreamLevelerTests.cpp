@@ -9202,6 +9202,49 @@ namespace
         CHECK (StandaloneDeviceLock::evaluateChange (
                    defaultPinState, macFallback, true, withDm7, outsDm7, false, restoreTarget) == Action::Hold);
         CHECK (! defaultPinState.removed);
+
+        // 8) Operator switches to an empty driver type (e.g. ASIO with 0 drivers installed):
+        //    ADOPT clears removed, and subsequent notifications (e.g. MIDI hotplug) stay HOLD
+        //    instead of running bogus restore loops and flashing a false REMOVED banner.
+        State emptyDriverState = state;
+        Setup emptySetup;
+        juce::StringArray noDevices;
+        CHECK (StandaloneDeviceLock::evaluateChange (
+                   emptyDriverState, emptySetup, false, noDevices, noDevices, true, restoreTarget) == Action::Adopt);
+        CHECK (! emptyDriverState.removed);
+        for (int n = 0; n < 8; ++n)
+        {
+            CHECK (StandaloneDeviceLock::evaluateChange (
+                       emptyDriverState, emptySetup, false, noDevices, noDevices, false, restoreTarget) == Action::Hold);
+            CHECK (! emptyDriverState.removed);
+            CHECK (emptyDriverState.restoreAttempts == 0);
+        }
+
+        // 9) Reset Device while in REMOVED state (no operatorIntentConsumed):
+        //    - successful reopen on pinned device (even with a new Control Panel buffer size) -> HOLD, clears removed.
+        //    - failed reopen -> stays REMOVED without adopting an automatic fallback afterward.
+        State removedState;
+        removedState.pinned = dante;
+        removedState.removed = true;
+        removedState.restoreAttempts = 5;
+        Setup danteNewBuffer = dante;
+        danteNewBuffer.bufferSize = 512;
+        CHECK (StandaloneDeviceLock::evaluateChange (
+                   removedState, danteNewBuffer, true, withDm7, outsDm7, false, restoreTarget) == Action::Hold);
+        CHECK (! removedState.removed);
+        CHECK (removedState.pinned.bufferSize == 512);
+
+        // Failed reopen on closed device does not arm operator intent: a subsequent OS fallback is blocked.
+        State failedResetState;
+        failedResetState.pinned = dante;
+        failedResetState.removed = true;
+        failedResetState.restoreAttempts = 5;
+        failedResetState.lastList = withDm7.joinIntoString ("\n") + "\x1f" + outsDm7.joinIntoString ("\n");
+        failedResetState.selfInitiated = true;
+        CHECK (StandaloneDeviceLock::evaluateChange (
+                   failedResetState, macFallback, true, withDm7, outsDm7, false, restoreTarget) == Action::Removed);
+        CHECK (failedResetState.removed);
+        CHECK (failedResetState.pinned.inputDeviceName == "Dante Virtual Soundcard");
     }
 }
 

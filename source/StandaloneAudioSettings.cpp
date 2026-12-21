@@ -241,6 +241,11 @@ public:
         muteLabel.setJustificationType (juce::Justification::centredRight);
         muteLabel.attachToComponent (&muteButton, true);
 
+        deviceTypeLabel.setText ("Audio device type:", juce::dontSendNotification);
+        deviceTypeLabel.setJustificationType (juce::Justification::centredRight);
+        deviceTypeLabel.attachToComponent (&deviceTypeBox, true);
+        deviceTypeBox.onChange = [this] { changeDeviceType(); };
+
         monoButton.setButtonText ("Mono");
         monoButton.setClickingTogglesState (true);
         monoButton.setToggleState (mono, juce::dontSendNotification);
@@ -261,6 +266,14 @@ public:
 
         testButton.setButtonText ("Test");
         testButton.onClick = [this] { deviceManager.playTestSound(); };
+
+        controlPanelButton.setButtonText ("Control Panel");
+        controlPanelButton.setTooltip ("Opens the audio driver's own control panel");
+        controlPanelButton.onClick = [this] { openControlPanel(); };
+
+        resetDeviceButton.setButtonText ("Reset Device");
+        resetDeviceButton.setTooltip ("Closes and reopens the audio interface — useful after Control Panel changes or reconnecting an ASIO device");
+        resetDeviceButton.onClick = [this] { resetDevice(); };
 
         inputChanLabel.setText ("Input channel:", juce::dontSendNotification);
         inputChanLabel.setJustificationType (juce::Justification::centredRight);
@@ -288,10 +301,13 @@ public:
         bufferBox.onChange = [this] { applyRateOrBuffer (false); };
 
         addAndMakeVisible (muteButton);
+        addChildComponent (deviceTypeBox);
         addAndMakeVisible (monoButton);
         addAndMakeVisible (inputDeviceBox);
         addAndMakeVisible (outputDeviceBox);
         addAndMakeVisible (testButton);
+        addChildComponent (controlPanelButton);
+        addChildComponent (resetDeviceButton);
         addAndMakeVisible (inputChanBox);
         addAndMakeVisible (outputChanBox);
         addAndMakeVisible (rateBox);
@@ -300,6 +316,7 @@ public:
         if (holder.getProcessorHasPotentialFeedbackLoop())
             addAndMakeVisible (muteLabel);
 
+        addChildComponent (deviceTypeLabel);
         addAndMakeVisible (monoLabel);
         addAndMakeVisible (inputLabel);
         addAndMakeVisible (outputLabel);
@@ -314,6 +331,11 @@ public:
         outputPairs = std::make_unique<PairTickList> (deviceManager, false);
         addAndMakeVisible (*inputPairs);
         addAndMakeVisible (*outputPairs);
+
+        // Scan the active backend once on panel open (matching JUCE's stock
+        // AudioDeviceSettingsPanel) so newly connected interfaces appear immediately.
+        if (auto* type = deviceManager.getCurrentDeviceTypeObject())
+            type->scanForDevices();
 
         deviceManager.addChangeListener (this);
         refreshFromDevice();
@@ -334,6 +356,152 @@ public:
     void resized() override { placeControls(); }
 
 private:
+    bool hasMultipleDeviceTypes() const
+    {
+        return deviceManager.getAvailableDeviceTypes().size() > 1;
+    }
+
+    bool isSeparateIO() const
+    {
+        auto* type = deviceManager.getCurrentDeviceTypeObject();
+        return type == nullptr || type->hasSeparateInputsAndOutputs();
+    }
+
+    bool showControlPanelBtn() const
+    {
+        auto* device = deviceManager.getCurrentAudioDevice();
+        return device != nullptr && device->hasControlPanel();
+    }
+
+    bool showResetBtn() const
+    {
+        if (showControlPanelBtn())
+            return true;
+
+        // Also offer Reset Device when a named device is selected but currently
+        // closed (e.g. an ASIO interface unplugged and plugged back in — Windows
+        // ASIO registry enumeration does not fire hot-plug notifications, and
+        // re-clicking the already-selected ComboBox item does not fire onChange).
+        if (deviceManager.getCurrentAudioDevice() == nullptr)
+        {
+            const auto setup = deviceManager.getAudioDeviceSetup();
+            return setup.inputDeviceName.isNotEmpty() || setup.outputDeviceName.isNotEmpty();
+        }
+        return false;
+    }
+
+    void changeDeviceType()
+    {
+        if (applying)
+            return;
+
+        const auto& types = deviceManager.getAvailableDeviceTypes();
+        const int idx = deviceTypeBox.getSelectedId() - 1;
+        if (! juce::isPositiveAndBelow (idx, types.size()))
+            return;
+
+        auto* targetType = types.getUnchecked (idx);
+        const auto typeName = targetType->getTypeName();
+        if (typeName == deviceManager.getCurrentAudioDeviceType())
+            return;
+
+        applying = true;
+        targetType->scanForDevices();
+        OperatorDeviceIntent::raise();
+        deviceManager.setCurrentAudioDeviceType (typeName, true);
+        if (deviceManager.getCurrentAudioDeviceType() != typeName)
+        {
+            OperatorDeviceIntent::clear();
+            applying = false;
+            refreshFromDevice();
+            return;
+        }
+        applying = false;
+
+        if (deviceManager.getCurrentAudioDevice() != nullptr)
+            enforceModeAfterDeviceChange (true);
+        else
+            refreshFromDevice();
+    }
+
+    void openControlPanel()
+    {
+        auto* device = deviceManager.getCurrentAudioDevice();
+        if (device == nullptr || ! device->hasControlPanel())
+            return;
+
+        juce::Component::SafePointer<StandaloneAudioSettingsPanel> safeThis (this);
+
+        bool needsRestart = false;
+        {
+            // Mirror JUCE's AudioDeviceSettingsPanel: keep a desktop modal
+            // component active while the native Win32 ASIO panel runs.
+            juce::Component modalWindow;
+            modalWindow.setOpaque (true);
+            modalWindow.addToDesktop (0);
+            modalWindow.enterModalState();
+            needsRestart = device->showControlPanel();
+        }
+
+        if (safeThis == nullptr)
+            return;
+
+        if (needsRestart)
+        {
+            auto setup = safeThis->deviceManager.getAudioDeviceSetup();
+            if (setup.inputDeviceName.isNotEmpty() || setup.outputDeviceName.isNotEmpty())
+            {
+                // Leave rate and buffer size unset so JUCE picks the driver's
+                // new sample rate and preferred buffer size from Control Panel,
+                // and persist via treatAsChosenDevice=true. Do NOT raise
+                // OperatorDeviceIntent: device identity and channel masks did
+                // not change, so StandaloneDeviceLock holds (updating rate/buffer)
+                // on success and stays/goes REMOVED on failure without leaking intent.
+                setup.sampleRate = 0.0;
+                setup.bufferSize = 0;
+
+                safeThis->applying = true;
+                safeThis->deviceManager.closeAudioDevice();
+                const auto error = safeThis->deviceManager.setAudioDeviceSetup (setup, true);
+                safeThis->deviceManager.sendChangeMessage();
+                safeThis->applying = false;
+
+                if (error.isNotEmpty())
+                    juce::AlertWindow::showMessageBoxAsync (juce::AlertWindow::WarningIcon,
+                                                            "Audio device", error);
+            }
+
+            if (auto* top = safeThis->getTopLevelComponent())
+                top->toFront (true);
+
+            safeThis->refreshFromDevice();
+        }
+    }
+
+    void resetDevice()
+    {
+        auto setup = deviceManager.getAudioDeviceSetup();
+        if (setup.inputDeviceName.isEmpty() && setup.outputDeviceName.isEmpty())
+            return;
+
+        // Do NOT raise OperatorDeviceIntent: reopening the same setup must never
+        // adopt a failed/empty state or leave stale intent armed if no setup
+        // change fires. Sending an explicit change message guarantees the lock
+        // re-evaluates once (clearing REMOVED on success, holding REMOVED on failure).
+        applying = true;
+        if (auto* type = deviceManager.getCurrentDeviceTypeObject())
+            type->scanForDevices();
+        deviceManager.closeAudioDevice();
+        const auto error = deviceManager.setAudioDeviceSetup (setup, false);
+        deviceManager.sendChangeMessage();
+        applying = false;
+
+        if (error.isNotEmpty())
+            juce::AlertWindow::showMessageBoxAsync (juce::AlertWindow::WarningIcon,
+                                                    "Audio device", error);
+        refreshFromDevice();
+    }
+
     void setMono (bool shouldBeMono)
     {
         if (mono == shouldBeMono)
@@ -409,32 +577,56 @@ private:
         const auto error = applyOperatorSetup (deviceManager, setup);
         applying = false;
         if (error.isNotEmpty())
+        {
             juce::AlertWindow::showMessageBoxAsync (juce::AlertWindow::WarningIcon,
                                                     "Audio device", error);
-        enforceModeAfterDeviceChange();
+            refreshFromDevice();
+            return;
+        }
+        if (deviceManager.getCurrentAudioDevice() != nullptr)
+            enforceModeAfterDeviceChange (true);
+        else
+            refreshFromDevice();
     }
 
-    void enforceModeAfterDeviceChange()
+    void enforceModeAfterDeviceChange (bool preservePriorIntent = false)
     {
-        applying = true;
-        auto setup = deviceManager.getAudioDeviceSetup();
         auto* device = deviceManager.getCurrentAudioDevice();
-        setup.useDefaultInputChannels = false;
-        setup.useDefaultOutputChannels = false;
-        if (mono)
+        if (device == nullptr)
         {
-            setup.inputChannels  = firstBitOnly (setup.inputChannels);
-            setup.outputChannels = firstBitOnly (setup.outputChannels);
+            refreshFromDevice();
+            return;
         }
-        else
+
+        auto setup = deviceManager.getAudioDeviceSetup();
+        const bool inChanged  = reconcileSide (setup.inputChannels,  mono, numDeviceChannels (device, true));
+        const bool outChanged = reconcileSide (setup.outputChannels, mono, numDeviceChannels (device, false));
+
+        if (inChanged || outChanged)
         {
-            setup.inputChannels  = pairFromFirstBit (setup.inputChannels,
-                                                     numDeviceChannels (device, true));
-            setup.outputChannels = pairFromFirstBit (setup.outputChannels,
-                                                     numDeviceChannels (device, false));
+            applying = true;
+            if (inChanged)
+                setup.useDefaultInputChannels = false;
+            if (outChanged)
+                setup.useDefaultOutputChannels = false;
+
+            if (preservePriorIntent)
+            {
+                // The parent changeDevice/changeDeviceType call already queued an
+                // async ChangeBroadcaster update for a real operator switch. Keep
+                // OperatorDeviceIntent raised even if this secondary mask adjustment
+                // fails so the lock never bounces the operator back.
+                OperatorDeviceIntent::raise();
+                deviceManager.setAudioDeviceSetup (setup, true);
+                OperatorDeviceIntent::raise();
+            }
+            else
+            {
+                applyOperatorSetup (deviceManager, setup);
+            }
+            applying = false;
         }
-        applyOperatorSetup (deviceManager, setup);
-        applying = false;
+
         refreshFromDevice();
     }
 
@@ -504,8 +696,11 @@ private:
     void refreshFromDevice()
     {
         applying = true;
+        fillDeviceTypeBox();
+        outputLabel.setText (isSeparateIO() ? "Output:" : "Device:", juce::dontSendNotification);
         fillDeviceBox (inputDeviceBox, true);
         fillDeviceBox (outputDeviceBox, false);
+        testButton.setEnabled (deviceManager.getCurrentAudioDevice() != nullptr);
         fillRateAndBuffer();
         fillMonoChannelBox (inputChanBox, true);
         fillMonoChannelBox (outputChanBox, false);
@@ -521,14 +716,37 @@ private:
             placeControls();
     }
 
+    void fillDeviceTypeBox()
+    {
+        deviceTypeBox.clear (juce::dontSendNotification);
+        const auto& types = deviceManager.getAvailableDeviceTypes();
+        if (types.size() <= 1)
+            return;
+
+        const auto currentType = deviceManager.getCurrentAudioDeviceType();
+        int selectedId = 0;
+        for (int i = 0; i < types.size(); ++i)
+        {
+            const auto name = types.getUnchecked (i)->getTypeName();
+            deviceTypeBox.addItem (name, i + 1);
+            if (name == currentType)
+                selectedId = i + 1;
+        }
+        deviceTypeBox.setSelectedId (selectedId, juce::dontSendNotification);
+    }
+
     void fillDeviceBox (juce::ComboBox& box, bool isInput)
     {
         auto* type = deviceManager.getCurrentDeviceTypeObject();
         box.clear (juce::dontSendNotification);
         if (type == nullptr)
+        {
+            box.setTextWhenNothingSelected ("(no devices found)");
             return;
+        }
 
         const auto names = type->getDeviceNames (isInput);
+        box.setTextWhenNothingSelected (names.isEmpty() ? "(no devices found)" : "(none)");
         for (int i = 0; i < names.size(); ++i)
             box.addItem (names[i], i + 1);
 
@@ -591,18 +809,44 @@ private:
         if (holder.getProcessorHasPotentialFeedbackLoop())
             add (kItemH);
 
-        add (kItemH); // mono
-        add (kItemH); // input device
-        if (mono)
+        if (hasMultipleDeviceTypes())
             add (kItemH);
-        else
-            add (inputPairs != nullptr ? inputPairs->getBestHeight() : kItemH * 2);
 
-        add (kItemH); // output device
-        if (mono)
-            add (kItemH);
+        add (kItemH); // mono
+
+        const bool separateIO = isSeparateIO();
+        const bool showActions = showControlPanelBtn() || showResetBtn();
+
+        if (separateIO)
+        {
+            add (kItemH); // input device
+            if (mono)
+                add (kItemH);
+            else
+                add (inputPairs != nullptr ? inputPairs->getBestHeight() : kItemH * 2);
+
+            add (kItemH); // output device
+            if (showActions)
+                add (kItemH);
+            if (mono)
+                add (kItemH);
+            else
+                add (outputPairs != nullptr ? outputPairs->getBestHeight() : kItemH * 2);
+        }
         else
-            add (outputPairs != nullptr ? outputPairs->getBestHeight() : kItemH * 2);
+        {
+            add (kItemH); // shared device (e.g. ASIO)
+            if (showActions)
+                add (kItemH);
+            if (mono)
+                add (kItemH);
+            else
+                add (inputPairs != nullptr ? inputPairs->getBestHeight() : kItemH * 2);
+            if (mono)
+                add (kItemH);
+            else
+                add (outputPairs != nullptr ? outputPairs->getBestHeight() : kItemH * 2);
+        }
 
         y += kGap;
         add (kItemH); // rate
@@ -622,13 +866,72 @@ private:
             controls.removeFromTop (kGap);
         };
 
+        auto placeOutputRow = [&]
+        {
+            auto outRow = controls.removeFromTop (kItemH);
+            testButton.changeWidthToFitText (kItemH);
+            testButton.setBounds (outRow.removeFromRight (testButton.getWidth()));
+            outRow.removeFromRight (kGap);
+            outputDeviceBox.setBounds (outRow);
+            controls.removeFromTop (kGap);
+        };
+
+        const bool showCP = showControlPanelBtn();
+        const bool showReset = showResetBtn();
+        const bool showActions = showCP || showReset;
+        controlPanelButton.setVisible (showCP);
+        resetDeviceButton.setVisible (showReset);
+
+        auto placeActionsRow = [&]
+        {
+            if (! showActions)
+            {
+                controlPanelButton.setBounds ({});
+                resetDeviceButton.setBounds ({});
+                return;
+            }
+            auto actRow = controls.removeFromTop (kItemH);
+            if (showCP)
+            {
+                controlPanelButton.changeWidthToFitText (kItemH);
+                controlPanelButton.setBounds (actRow.removeFromLeft (controlPanelButton.getWidth()));
+                if (showReset)
+                    actRow.removeFromLeft (kGap);
+            }
+            else
+            {
+                controlPanelButton.setBounds ({});
+            }
+            if (showReset)
+            {
+                resetDeviceButton.changeWidthToFitText (kItemH);
+                resetDeviceButton.setBounds (actRow.removeFromLeft (resetDeviceButton.getWidth()));
+            }
+            else
+            {
+                resetDeviceButton.setBounds ({});
+            }
+            controls.removeFromTop (kGap);
+        };
+
         if (holder.getProcessorHasPotentialFeedbackLoop())
             placeRow (muteButton);
         else
             muteButton.setBounds ({});
 
+        const bool multiType = hasMultipleDeviceTypes();
+        deviceTypeBox.setVisible (multiType);
+        deviceTypeLabel.setVisible (multiType);
+        if (multiType)
+            placeRow (deviceTypeBox);
+        else
+            deviceTypeBox.setBounds ({});
+
         placeRow (monoButton);
-        placeRow (inputDeviceBox);
+
+        const bool separateIO = isSeparateIO();
+        inputDeviceBox.setVisible (separateIO);
+        inputLabel.setVisible (separateIO);
 
         const bool showMonoPickers = mono;
         inputChanBox.setVisible (showMonoPickers);
@@ -640,33 +943,49 @@ private:
         inputPairLabel.setVisible (! showMonoPickers);
         outputPairLabel.setVisible (! showMonoPickers);
 
-        if (showMonoPickers)
-            placeRow (inputChanBox);
-        else
+        auto placeInputChannels = [&]
         {
-            const int h = inputPairs->getBestHeight();
-            inputPairs->setBounds (controls.removeFromTop (h));
-            inputPairLabel.setBounds (12, inputPairs->getBounds().getCentreY() - kItemH / 2,
-                                      labelCol - 24, kItemH);
-            controls.removeFromTop (kGap);
+            if (showMonoPickers)
+                placeRow (inputChanBox);
+            else
+            {
+                const int h = inputPairs->getBestHeight();
+                inputPairs->setBounds (controls.removeFromTop (h));
+                inputPairLabel.setBounds (12, inputPairs->getBounds().getCentreY() - kItemH / 2,
+                                          labelCol - 24, kItemH);
+                controls.removeFromTop (kGap);
+            }
+        };
+
+        auto placeOutputChannels = [&]
+        {
+            if (showMonoPickers)
+                placeRow (outputChanBox);
+            else
+            {
+                const int h = outputPairs->getBestHeight();
+                outputPairs->setBounds (controls.removeFromTop (h));
+                outputPairLabel.setBounds (12, outputPairs->getBounds().getCentreY() - kItemH / 2,
+                                           labelCol - 24, kItemH);
+                controls.removeFromTop (kGap);
+            }
+        };
+
+        if (separateIO)
+        {
+            placeRow (inputDeviceBox);
+            placeInputChannels();
+            placeOutputRow();
+            placeActionsRow();
+            placeOutputChannels();
         }
-
-        auto outRow = controls.removeFromTop (kItemH);
-        testButton.changeWidthToFitText (kItemH);
-        testButton.setBounds (outRow.removeFromRight (testButton.getWidth()));
-        outRow.removeFromRight (kGap);
-        outputDeviceBox.setBounds (outRow);
-        controls.removeFromTop (kGap);
-
-        if (showMonoPickers)
-            placeRow (outputChanBox);
         else
         {
-            const int h = outputPairs->getBestHeight();
-            outputPairs->setBounds (controls.removeFromTop (h));
-            outputPairLabel.setBounds (12, outputPairs->getBounds().getCentreY() - kItemH / 2,
-                                       labelCol - 24, kItemH);
-            controls.removeFromTop (kGap);
+            inputDeviceBox.setBounds ({});
+            placeOutputRow();
+            placeActionsRow();
+            placeInputChannels();
+            placeOutputChannels();
         }
 
         controls.removeFromTop (kGap);
@@ -679,13 +998,13 @@ private:
     bool mono = false;
     bool applying = false;
 
-    juce::Label muteLabel, monoLabel, inputLabel, outputLabel;
+    juce::Label muteLabel, deviceTypeLabel, monoLabel, inputLabel, outputLabel;
     juce::Label inputChanLabel, outputChanLabel, inputPairLabel, outputPairLabel;
     juce::Label rateLabel, bufferLabel;
     juce::ToggleButton muteButton, monoButton;
-    juce::ComboBox inputDeviceBox, outputDeviceBox, inputChanBox, outputChanBox;
+    juce::ComboBox deviceTypeBox, inputDeviceBox, outputDeviceBox, inputChanBox, outputChanBox;
     juce::ComboBox rateBox, bufferBox;
-    juce::TextButton testButton;
+    juce::TextButton testButton, controlPanelButton, resetDeviceButton;
     std::unique_ptr<PairTickList> inputPairs, outputPairs;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (StandaloneAudioSettingsPanel)

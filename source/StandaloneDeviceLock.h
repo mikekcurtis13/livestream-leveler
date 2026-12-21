@@ -46,8 +46,9 @@
 //     name)                               → follow OS default changes, never
 //                                            fight them (wildcard match below).
 //
-// Every action is written to ~/Library/Logs/Livestream Leveler/io-lock.log so a
-// field incident is captured for root-cause without a local repro.
+// Every action is written to ~/Library/Logs/Livestream Leveler/io-lock.log
+// (macOS) or %APPDATA%\Livestream Leveler\io-lock.log (Windows) so a field
+// incident is captured for root-cause without a local repro.
 //
 // Construct from the StandalonePluginHolder. Plugin builds never construct
 // this — there is no holder when hosted.
@@ -139,6 +140,19 @@ public:
             state.pinned.bufferSize = liveSetup.bufferSize;
             state.removed           = false;
             state.restoreAttempts   = 0;
+            return Action::Hold;
+        }
+
+        // No device is pinned (e.g. operator switched to an empty driver type
+        // such as ASIO with no drivers installed, or no audio device was ever
+        // opened). Stay idle instead of running bogus restore attempts on later
+        // MIDI/device notifications and falsely tripping REMOVED.
+        if (! haveLiveDevice
+            && state.pinned.inputDeviceName.isEmpty()
+            && state.pinned.outputDeviceName.isEmpty())
+        {
+            state.removed         = false;
+            state.restoreAttempts = 0;
             return Action::Hold;
         }
 
@@ -334,6 +348,7 @@ private:
     {
         writeLogLine (juce::Time::getCurrentTime().toString (true, true, true, true)
                       + "  " + juce::String (action).paddedRight (' ', 8)
+                      + "  type='" + deviceManager.getCurrentAudioDeviceType() + "'"
                       + "  pin: " + describe (pinned)
                       + "  now: " + describe (now));
     }

@@ -189,9 +189,10 @@ Livestream Leveler is open source (GNU AGPLv3) and runs **fully unlocked out of 
 The standalone app is the lowest-variable live path — no DAW between the interface and the leveler.
 
 - **First launch: input is muted** to prevent accidental speaker feedback. Open **Options → Audio/MIDI Settings**, select the show interface, confirm the intended input/output channels, then click **Unmute Input** when routing is safe. The dialog lists input first. It starts in stereo pairs; check **Mono** to pick one input channel and one output channel.
+- **Windows driver types & ASIO:** On Windows, **Audio device type** lets you choose between `Windows Audio` (WASAPI Shared), `Windows Audio (Exclusive Mode)`, `Windows Audio (Low Latency Mode)`, `DirectSound`, and `ASIO`. Switching driver types while audio is active pauses briefly (~1.5 s) while Windows releases the prior driver. When an ASIO driver is selected, use **Control Panel** to configure driver-level sample rate/buffer size and **Reset Device** to reopen the interface (including after unplugging and reconnecting a USB ASIO interface, since Windows ASIO registry entries do not fire hot-plug notifications).
 - **Your device selection is pinned.** The stock behavior of most audio apps is to silently fall back to the system default device when an interface re-enumerates or a virtual driver appears — which on a live stream means the leveler quietly ends up on the built-in mic. The standalone app refuses to do that: it holds the device you chose, and changing devices in the Audio/MIDI Settings dialog is the only thing that changes the pin.
-- **If the pinned device disappears** (USB unplugged, interface power-cycled), the app goes silent and shows a red device-removed cover instead of following the OS fallback. Plug the device back in and it re-acquires it and resumes automatically.
-- Device-lock events are logged to `~/Library/Logs/Livestream Leveler/io-lock.log` (macOS) so a field incident can be diagnosed after the fact.
+- **If the pinned device disappears** (USB unplugged, interface power-cycled), the app goes silent and shows a red device-removed cover instead of following the OS fallback. On CoreAudio/WASAPI, plug the device back in and it re-acquires and resumes automatically; under ASIO, plug it back in and click **Reset Device** in **Options → Audio/MIDI Settings**.
+- Device-lock events are logged to `~/Library/Logs/Livestream Leveler/io-lock.log` (macOS) or `%APPDATA%\Livestream Leveler\io-lock.log` (Windows) so a field incident can be diagnosed after the fact.
 
 ---
 
